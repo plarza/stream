@@ -1,22 +1,23 @@
-//! One ranked list from every service, each song once. Each service ranks its own results its
-//! own way (and Spotify's Web API matches loosely, so it fills ten rows even when nothing it has
-//! is what you typed), so search ranks every result the same way.
+//! One ranked list from every service, each song once.
 //!
-//! The ranking is Meilisearch's: rules applied one after another, each only ordering what the
-//! one before it left tied. Then the most trusted service with a copy (your library, then
-//! Spotify, then SoundCloud), then reciprocal rank fusion (Cormack, Clarke and Büttcher, 2009)
-//! of the services' own orders settles the rest. One song on several services is one result,
-//! its ranks summed as the paper does: what several services agree on comes before what only
-//! one of them has.
+//! Each service's own order stands: Spotify's (its apps' own search, which knows what people
+//! play), SoundCloud's, your library's. They're merged in order of trust, your library, then
+//! Spotify, then SoundCloud: a result goes before a more trusted service's results only when
+//! it matches what you typed better than every one of them after it. How well, by
+//! Meilisearch's rules, each only ordering what the one before it left tied, with your words
+//! counting wherever they are, in its name or in who it's by:
 //!
 //! 1. **Words**: how many of the words you typed it has (the last one may be unfinished).
 //! 2. **Typo**: fewer typos. One is allowed in a word of 5 letters, two from 9.
 //! 3. **Proximity**: your words next to each other and in order, as you typed them.
-//! 4. **Attribute**: more of them in its name than in who it's by.
-//! 5. **Exactness**: words typed in full, then a name that's nothing but what you typed.
+//! 4. **Exactness**: words typed in full.
 //!
-//! A song SoundCloud has shows as Spotify's copy when Spotify has it too, even one Spotify's
-//! own ten results left out: a release with an ISRC is looked for there by it.
+//! So "kanye west" is Spotify's: Kanye West, then his songs, and SoundCloud's accounts named
+//! that after them; a song only SoundCloud has with every word you typed comes first.
+//!
+//! A song on several services is one result. A song SoundCloud has shows as Spotify's copy
+//! when Spotify has it too, even one Spotify's own results left out: a release with an ISRC
+//! is looked for there by it.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -24,59 +25,52 @@ use std::time::Duration;
 
 use crate::matching::{self, Prepared, Tags};
 use crate::spotify::api::{self, WebApi};
+use crate::spotify::session::Playback;
 use crate::*;
 
 /// The labels in front of a result's subtitle ("Song · …"), which aren't part of its name.
 const LABELS: &[&str] = &["Song", "Album", "Single", "EP", "Playlist", "Podcast", "Artist", "Compilation"];
 
-/// Words a name can have beyond what you typed and still be only what you typed.
-const NOISE: &[&str] = &["the", "a", "an", "and", "original", "mix", "version", "radio", "edit", "remastered", "remaster", "feat", "ft", "official", "audio", "video"];
-
-/// Reciprocal rank fusion's constant, from the paper.
-const RRF_K: f32 = 60.0;
-
 /// SoundCloud releases looked for on Spotify by ISRC per search, at most; the rest wait for
 /// the next search, by when the first are known.
-const LOOKUPS: usize = 8;
+const LOOKUPS: usize = 12;
 
 /// `lists` in order of trust (your library first, then the services): every result once,
-/// best match first, each as its copies (`same` says which items are one song), in the
-/// order they were found.
+/// each as its copies (`same` says which items are one song), in the order they were found.
+/// Each list keeps its own order; a result goes before a more trusted list's results only
+/// when it matches what you typed better than every one of them after it.
 pub fn rank(query: &str, lists: Vec<Vec<Item>>, same: impl Fn(&Item, &Item) -> bool) -> Vec<Vec<Item>> {
     struct Found {
         rules: Rules,
         /// The most trusted list it's in: lists come in order, so the first.
-        trust: usize,
-        fused: f32,
-        lists: HashSet<usize>,
+        list: usize,
         copies: Vec<Item>,
     }
     let asked = query_words(query);
     let mut seen = HashSet::new();
     let mut found: Vec<Found> = Vec::new();
-    for (trust, list) in lists.into_iter().enumerate() {
-        for (at, item) in list.into_iter().enumerate() {
+    for (list, items) in lists.into_iter().enumerate() {
+        for item in items {
             if !seen.insert(item.id.clone()) {
                 continue;
             }
             let rules = rules(&asked, &item);
-            let fused = 1.0 / (RRF_K + at as f32 + 1.0);
             match found.iter_mut().find(|f| f.copies.iter().any(|c| same(c, &item))) {
                 Some(f) => {
-                    // Each list counts once, at its best rank.
-                    if f.lists.insert(trust) {
-                        f.fused += fused;
-                    }
                     f.rules = f.rules.clone().max(rules);
                     f.copies.push(item);
                 }
-                None => found.push(Found { rules, trust, fused, lists: HashSet::from([trust]), copies: vec![item] }),
+                None => found.push(Found { rules, list, copies: vec![item] }),
             }
         }
     }
-    // Stable: what was found first stays first when all else ties.
-    found.sort_by(|a, b| b.rules.cmp(&a.rules).then(a.trust.cmp(&b.trust)).then(b.fused.total_cmp(&a.fused)));
-    found.into_iter().map(|f| f.copies).collect()
+    let mut out: Vec<Found> = Vec::with_capacity(found.len());
+    for f in found {
+        let after_as_good = out.iter().rposition(|o| o.list < f.list && o.rules >= f.rules).map_or(0, |i| i + 1);
+        let after_own = out.iter().rposition(|o| o.list == f.list).map_or(0, |i| i + 1);
+        out.insert(after_as_good.max(after_own), f);
+    }
+    out.into_iter().map(|f| f.copies).collect()
 }
 
 /// The songs among search results, read once to tell which are the same song.
@@ -134,14 +128,9 @@ impl StreamCore {
         let on = self.settings();
         let library = self.library_hits(q, filter);
         let web = self.web.read().clone().filter(|_| on.is_on(Service::Spotify));
+        let pb = self.playback.read().clone().filter(|_| on.is_on(Service::Spotify));
         let (spotify, soundcloud) = tokio::join!(
-            async {
-                match &web {
-                    Some(web) => Some(self.search_spotify(web, q, filter).await),
-                    None if on.is_on(Service::Spotify) => Some(Err(anyhow::Error::new(CoreError::NotSignedIn))),
-                    None => None,
-                }
-            },
+            async { if on.is_on(Service::Spotify) { Some(self.search_spotify(pb.as_deref(), web.as_deref(), q, filter).await) } else { None } },
             async { if on.is_on(Service::SoundCloud) { Some(self.soundcloud.search(q, filter).await) } else { None } },
         );
         let mut problems = Vec::new();
@@ -171,14 +160,17 @@ impl StreamCore {
             }
         }
         // SoundCloud's songs that nothing else found: Spotify may have them all the same.
-        if let Some(web) = &web {
+        if pb.is_some() || web.is_some() {
             let lone: Vec<&Item> = soundcloud
                 .iter()
                 .filter(|s| songs.get(&s.id).is_some() && !library.iter().chain(&spotify).any(|o| songs.same(o, s)))
                 .collect();
-            let found = self.spotify_copies(web, &lone, &songs).await;
+            let found = self.spotify_copies(pb.as_deref(), web.as_deref(), &lone, &songs).await;
+            // Among Spotify's songs, after its own.
+            let mut at = spotify.iter().rposition(|i| i.kind == ItemKind::Track).map_or(spotify.len().min(1), |p| p + 1);
             for t in found {
-                spotify.push(song_item(&t));
+                spotify.insert(at, song_item(&t));
+                at += 1;
                 songs.add(&self.db, t);
             }
         }
@@ -189,17 +181,22 @@ impl StreamCore {
 
     /// Spotify's copies of these SoundCloud songs, where it has them: from what's been seen
     /// before, by ISRC or by title, else asked for by ISRC.
-    async fn spotify_copies(&self, web: &WebApi, lone: &[&Item], songs: &Songs) -> Vec<Track> {
+    async fn spotify_copies(&self, pb: Option<&Playback>, web: Option<&WebApi>, lone: &[&Item], songs: &Songs) -> Vec<Track> {
         let mut found = Vec::new();
         let mut ask = Vec::new();
         for item in lone {
             let Some((sc, read)) = songs.get(&item.id) else { continue };
             let isrc = self.db.isrc(&sc.id);
             let seen = isrc.as_deref().and_then(|i| self.db.spotify_track_with_isrc(i)).or_else(|| {
+                // As titled, as "Artist - Title", and either without what's in brackets.
                 let after_dash = sc.title.split_once(" - ").map(|(_, t)| t);
-                [Some(sc.title.as_str()), after_dash]
+                let mut titles: Vec<&str> = [Some(sc.title.as_str()), after_dash].into_iter().flatten().collect();
+                titles.extend(titles.clone().into_iter().map(|t| t.split(['(', '[']).next().unwrap_or(t).trim()));
+                titles.sort_unstable();
+                titles.dedup();
+                titles
                     .into_iter()
-                    .flatten()
+                    .filter(|t| !t.is_empty())
                     .flat_map(|title| self.db.tracks_titled(title, 10))
                     .filter(|t| t.source == Source::Spotify)
                     .find(|t| read.score(&Prepared::new(&Tags::of(t, None))) >= matching::SAME)
@@ -211,7 +208,7 @@ impl StreamCore {
             }
         }
         let asked = futures_util::future::join_all(ask.into_iter().map(|(isrc, read)| async move {
-            let found = tokio::time::timeout(Duration::from_secs(3), self.spotify_by_isrc(web, &isrc, read)).await;
+            let found = tokio::time::timeout(Duration::from_secs(3), self.spotify_by_isrc(pb, web, &isrc, read)).await;
             (isrc, found)
         }))
         .await;
@@ -227,13 +224,21 @@ impl StreamCore {
     }
 
     /// Spotify's song with this ISRC, if it's the song `want` (Spotify's search filter is loose).
-    async fn spotify_by_isrc(&self, web: &WebApi, isrc: &str, want: &Prepared) -> anyhow::Result<Option<Track>> {
-        let v = web.get("/search", &[("q", format!("isrc:{isrc}")), ("type", "track".into()), ("limit", "3".into())]).await?;
-        let row = v["tracks"]["items"]
-            .as_array()
+    async fn spotify_by_isrc(&self, pb: Option<&Playback>, web: Option<&WebApi>, isrc: &str, want: &Prepared) -> anyhow::Result<Option<Track>> {
+        let q = format!("isrc:{isrc}");
+        let rows = match (pb, web) {
+            (Some(pb), web) => match self.graph(pb, &q, 3).await {
+                Ok(v) => api::graph_search(&v, &[api::SONGS]).into_iter().filter_map(|f| if let api::Found::Song(r) = f { Some(r) } else { None }).collect(),
+                Err(e) => match web {
+                    Some(web) => web_songs(web, &q).await?,
+                    None => return Err(e),
+                },
+            },
+            (None, Some(web)) => web_songs(web, &q).await?,
+            (None, None) => return Err(CoreError::NotSignedIn.into()),
+        };
+        let row = rows
             .into_iter()
-            .flatten()
-            .filter_map(|t| api::track_row(t, None))
             .find(|r| want.score(&Prepared::new(&Tags { title: r.title.clone(), artist: r.artist.clone(), duration_ms: r.duration_ms, isrc: r.isrc.clone() })) >= matching::SAME);
         let Some(mut row) = row else { return Ok(None) };
         row.isrc = Some(isrc.to_string());
@@ -241,8 +246,65 @@ impl StreamCore {
         Ok(Some(api::row_to_track(&row)))
     }
 
-    /// Spotify's own search, as one list: the best artist, a few songs, albums, then the rest.
-    async fn search_spotify(&self, web: &WebApi, q: &str, filter: SearchFilter) -> anyhow::Result<Vec<Item>> {
+    /// Spotify's results in its own order: from its apps' search over the playback session,
+    /// which ranks by what people play, else from the Web API's.
+    async fn search_spotify(&self, pb: Option<&Playback>, web: Option<&WebApi>, q: &str, filter: SearchFilter) -> anyhow::Result<Vec<Item>> {
+        if let Some(pb) = pb {
+            match self.search_spotify_app(pb, q, filter).await {
+                Ok(items) => return Ok(items),
+                Err(e) if web.is_some() => log::warn!("Spotify's own search: {e:#}; asking the Web API"),
+                Err(e) => return Err(e),
+            }
+        }
+        match web {
+            Some(web) => self.search_spotify_web(web, q, filter).await,
+            None => Err(CoreError::NotSignedIn.into()),
+        }
+    }
+
+    /// The search the Spotify apps run: its top results, then songs, albums, playlists and
+    /// artists, and podcasts last, since any name is some podcast's too.
+    async fn search_spotify_app(&self, pb: &Playback, q: &str, filter: SearchFilter) -> anyhow::Result<Vec<Item>> {
+        use api::{ALBUMS, ARTISTS, PLAYLISTS, PODCASTS, SONGS, TOP};
+        let kinds: &[&str] = match filter {
+            SearchFilter::All => &[TOP, SONGS, ALBUMS, PLAYLISTS, ARTISTS, PODCASTS],
+            SearchFilter::Songs => &[SONGS],
+            SearchFilter::Albums => &[ALBUMS],
+            SearchFilter::Artists => &[ARTISTS],
+            SearchFilter::Playlists => &[PLAYLISTS],
+            SearchFilter::Podcasts => &[PODCASTS],
+        };
+        let limit = if matches!(filter, SearchFilter::All) { 10 } else { 30 };
+        let found = api::graph_search(&self.graph(pb, q, limit).await?, kinds);
+        let rows: Vec<&db::SpotifyTrackRow> = found.iter().filter_map(|f| if let api::Found::Song(r) = f { Some(r) } else { None }).collect();
+        self.db.upsert_spotify_tracks(&rows.into_iter().cloned().collect::<Vec<_>>())?;
+        Ok(found
+            .into_iter()
+            .map(|f| match f {
+                api::Found::Song(r) => song_item(&api::row_to_track(&r)),
+                api::Found::Other(i) => {
+                    if i.kind == ItemKind::Show {
+                        let publisher = i.subtitle.trim_start_matches("Podcast").trim_start_matches(" · ").to_string();
+                        self.db.upsert_show(&Item { subtitle: publisher, ..i.clone() }, None, None);
+                    }
+                    i
+                }
+            })
+            .collect())
+    }
+
+    /// Spotify's apps' own search: `limit` of each kind.
+    async fn graph(&self, pb: &Playback, q: &str, limit: u32) -> anyhow::Result<serde_json::Value> {
+        let vars = serde_json::json!({
+            "searchTerm": q, "offset": 0, "limit": limit, "numberOfTopResults": 5, "includeAudiobooks": false,
+            "includeArtistHasConcertsField": false, "includePreReleases": false, "includeLocalConcertsField": false, "includeAuthors": false,
+        });
+        let (op, hash) = api::SEARCH_DESKTOP;
+        pb.pathfinder(op, hash, vars).await
+    }
+
+    /// The Web API's search, laid out as the apps lay out theirs.
+    async fn search_spotify_web(&self, web: &WebApi, q: &str, filter: SearchFilter) -> anyhow::Result<Vec<Item>> {
         let types = match filter {
             SearchFilter::All => "track,album,artist,playlist,show",
             SearchFilter::Podcasts => "show",
@@ -251,8 +313,25 @@ impl StreamCore {
             SearchFilter::Artists => "artist",
             SearchFilter::Playlists => "playlist",
         };
-        let v = web.get("/search", &[("q", q.to_string()), ("type", types.into()), ("limit", "10".into())]).await?;
-        let rows: Vec<_> = v["tracks"]["items"].as_array().into_iter().flatten().filter_map(|t| api::track_row(t, None)).collect();
+        // Ten of each at a time: songs alone get a second page, asked for at the same time.
+        let page = |offset: u32| async move {
+            web.get("/search", &[("q", q.to_string()), ("type", types.into()), ("limit", "10".into()), ("offset", offset.to_string())]).await
+        };
+        let (v, more) = match filter {
+            SearchFilter::Songs => {
+                let (first, second) = tokio::join!(page(0), page(10));
+                (first?, second.ok())
+            }
+            _ => (page(0).await?, None),
+        };
+        let mut ids = HashSet::new();
+        let rows: Vec<_> = [Some(&v), more.as_ref()]
+            .into_iter()
+            .flatten()
+            .flat_map(|v| v["tracks"]["items"].as_array().into_iter().flatten())
+            .filter_map(|t| api::track_row(t, None))
+            .filter(|r| ids.insert(r.id.clone()))
+            .collect();
         self.db.upsert_spotify_tracks(&rows)?;
         let mut tracks: Vec<Item> = rows.iter().map(|r| song_item(&api::row_to_track(r))).collect();
         let list = |key: &str, parse: fn(&serde_json::Value) -> Option<Item>, label: &str| -> Vec<Item> {
@@ -279,16 +358,21 @@ impl StreamCore {
         for s in &mut shows {
             s.subtitle = if s.subtitle.is_empty() { "Podcast".into() } else { format!("Podcast · {}", s.subtitle) };
         }
+        // As Spotify lays out its own results: the best artist when it's who the first song is
+        // by (you typed an artist, not a song named like one), a few songs, albums and
+        // playlists, then the rest; podcasts last, since any name is some podcast's too.
         let mut out = Vec::new();
-        out.extend(artists.drain(..artists.len().min(1)));
+        let by_first_song = |a: &Item| rows.first().is_some_and(|r| r.artists.iter().any(|c| c.id == a.id) || r.artist_id.as_deref() == Some(a.id.as_str()));
+        if artists.first().is_some_and(by_first_song) {
+            out.push(artists.remove(0));
+        }
         out.extend(tracks.drain(..tracks.len().min(4)));
         out.extend(albums.drain(..albums.len().min(3)));
         out.extend(playlists.drain(..playlists.len().min(2)));
-        out.extend(shows.drain(..shows.len().min(2)));
         out.extend(tracks);
-        out.extend(artists);
         out.extend(albums);
         out.extend(playlists);
+        out.extend(artists);
         out.extend(shows);
         Ok(out)
     }
@@ -300,9 +384,7 @@ struct Rules {
     words: usize,
     typos: Reverse<usize>,
     proximity: usize,
-    in_name: usize,
     exact: usize,
-    only_this: bool,
 }
 
 /// How one word you typed was found.
@@ -310,7 +392,6 @@ struct Rules {
 struct Hit {
     typos: usize,
     exact: bool,
-    in_name: bool,
     /// Where, among the name's words and then who it's by.
     at: usize,
 }
@@ -319,27 +400,27 @@ fn rules(asked: &[String], item: &Item) -> Rules {
     if asked.is_empty() {
         return Rules::default();
     }
+    // The name's words, a gap, then who it's by: words either side of the gap aren't together.
     let name = words(&item.title);
     let by = words(subtitle_name(&item.subtitle));
+    let all: Vec<Option<&Vec<String>>> = name.iter().map(Some).chain([None]).chain(by.iter().map(Some)).collect();
     let last = asked.len() - 1;
     let hits: Vec<Option<Hit>> = asked
         .iter()
         .enumerate()
         .map(|(n, q)| {
-            let in_name = name.iter().enumerate().filter_map(|(i, w)| found(q, w, n == last).map(|(t, e)| Hit { typos: t, exact: e, in_name: true, at: i }));
-            let in_by = by.iter().enumerate().filter_map(|(i, w)| found(q, w, n == last).map(|(t, e)| Hit { typos: t, exact: e, in_name: false, at: name.len() + 1 + i }));
-            in_name.chain(in_by).min_by_key(|h| (h.typos, !h.exact, !h.in_name))
+            all.iter()
+                .enumerate()
+                .filter_map(|(at, w)| found(q, (*w)?, n == last).map(|(typos, exact)| Hit { typos, exact, at }))
+                .min_by_key(|h| (h.typos, !h.exact))
         })
         .collect();
     let matched: Vec<Hit> = hits.iter().flatten().copied().collect();
-    let named: HashSet<usize> = matched.iter().filter(|h| h.in_name).map(|h| h.at).collect();
     Rules {
         words: matched.len(),
         typos: Reverse(matched.iter().map(|h| h.typos).sum()),
         proximity: hits.windows(2).filter(|p| matches!(p, [Some(a), Some(b)] if b.at == a.at + 1)).count(),
-        in_name: named.len(),
         exact: matched.iter().filter(|h| h.exact).count(),
-        only_this: (0..name.len()).all(|i| named.contains(&i) || name[i].iter().all(|f| NOISE.contains(&f.as_str()))),
     }
 }
 
@@ -392,4 +473,10 @@ fn words(s: &str) -> Vec<Vec<String>> {
             }
         })
         .collect()
+}
+
+/// Up to three songs from the Web API's search.
+async fn web_songs(web: &WebApi, q: &str) -> anyhow::Result<Vec<db::SpotifyTrackRow>> {
+    let v = web.get("/search", &[("q", q.to_string()), ("type", "track".into()), ("limit", "3".into())]).await?;
+    Ok(v["tracks"]["items"].as_array().into_iter().flatten().filter_map(|t| api::track_row(t, None)).collect())
 }

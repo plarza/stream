@@ -296,6 +296,93 @@ fn best_source(v: &Value) -> Option<String> {
         .map(|(u, _)| u.to_string())
 }
 
+/// A song in the Spotify apps' GraphQL.
+fn graph_track_row(t: &Value) -> Option<SpotifyTrackRow> {
+    let album = &t["albumOfTrack"];
+    let artists: Vec<&Value> = t["artists"]["items"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    Some(SpotifyTrackRow {
+        id: t["uri"].as_str().filter(|u| u.starts_with("spotify:track:"))?.to_string(),
+        title: t["name"].as_str().unwrap_or("").to_string(),
+        artist: artists.iter().filter_map(|x| x["profile"]["name"].as_str()).collect::<Vec<_>>().join(", "),
+        artist_id: artists.first().and_then(|x| x["uri"].as_str()).map(str::to_string),
+        artists: artists
+            .iter()
+            .filter_map(|x| Some(crate::types::ArtistCredit { id: x["uri"].as_str()?.to_string(), name: x["profile"]["name"].as_str()?.to_string() }))
+            .collect(),
+        album: album["name"].as_str().unwrap_or("").to_string(),
+        album_id: album["uri"].as_str().map(str::to_string),
+        art: best_source(&album["coverArt"]),
+        duration_ms: t["duration"]["totalMilliseconds"].as_u64().unwrap_or(0) as u32,
+        track_no: 0,
+        disc_no: t["discNumber"].as_u64().unwrap_or(1) as u32,
+        isrc: None,
+    })
+}
+
+// ---- Spotify's own search -----------------------------------------------------------
+
+/// The search the Spotify apps run; `variables`: searchTerm, offset, limit (per kind),
+/// numberOfTopResults. Ranks as the apps do, by what people play, which the Web API's
+/// search doesn't (nor tells developer apps how popular anything is).
+pub const SEARCH_DESKTOP: (&str, &str) = ("searchDesktop", "eef7cc54888d91bdd6802623477873caa3948ae173a0c34fd86827b267e94c03");
+
+/// One result of Spotify's own search: a song, or anything else as it shows in results.
+pub enum Found {
+    Song(SpotifyTrackRow),
+    Other(Item),
+}
+
+/// The kinds of result in Spotify's own search, by their key in its answer.
+pub const TOP: &str = "topResultsV2";
+pub const SONGS: &str = "tracksV2";
+pub const ALBUMS: &str = "albumsV2";
+pub const PLAYLISTS: &str = "playlists";
+pub const ARTISTS: &str = "artists";
+pub const PODCASTS: &str = "podcasts";
+
+/// The results of these kinds, in this order and each in Spotify's, every one once.
+pub fn graph_search(v: &Value, kinds: &[&str]) -> Vec<Found> {
+    let s = &v["data"]["searchV2"];
+    let mut seen = std::collections::HashSet::new();
+    kinds
+        .iter()
+        .flat_map(|k| {
+            let list = if *k == TOP { &s[k]["itemsV2"] } else { &s[k]["items"] };
+            list.as_array().into_iter().flatten()
+        })
+        // Some lists wrap each result once more, with what it matched.
+        .filter_map(|x| graph_found(if x["item"].is_object() { &x["item"] } else { x }))
+        .filter(|f| {
+            seen.insert(match f {
+                Found::Song(r) => r.id.clone(),
+                Found::Other(i) => i.id.clone(),
+            })
+        })
+        .collect()
+}
+
+fn graph_found(wrapper: &Value) -> Option<Found> {
+    let d = &wrapper["data"];
+    let item = |kind: ItemKind, title: &str, subtitle: String, art: Option<String>| -> Option<Found> {
+        Some(Found::Other(Item { id: d["uri"].as_str()?.to_string(), kind, source: Source::Spotify, title: title.to_string(), subtitle, art, downloaded: false }))
+    };
+    let labelled = |label: &str, by: &str| if by.is_empty() { label.to_string() } else { format!("{label} · {by}") };
+    let name = d["name"].as_str().unwrap_or("");
+    match wrapper["__typename"].as_str()? {
+        "TrackResponseWrapper" => graph_track_row(d).map(Found::Song),
+        "ArtistResponseWrapper" => item(ItemKind::Artist, d["profile"]["name"].as_str()?, "Artist".into(), best_source(&d["visuals"]["avatarImage"])),
+        "AlbumResponseWrapper" => {
+            let by = d["artists"]["items"].as_array().into_iter().flatten().filter_map(|a| a["profile"]["name"].as_str()).collect::<Vec<_>>().join(", ");
+            item(ItemKind::Album, name, labelled("Album", &by), best_source(&d["coverArt"]))
+        }
+        "PlaylistResponseWrapper" => {
+            item(ItemKind::Playlist, name, labelled("Playlist", d["ownerV2"]["data"]["name"].as_str().unwrap_or("")), best_source(&d["images"]["items"][0]))
+        }
+        "PodcastResponseWrapper" => item(ItemKind::Show, name, labelled("Podcast", d["publisher"]["name"].as_str().unwrap_or("")), best_source(&d["coverArt"])),
+        _ => None,
+    }
+}
+
 pub struct ArtistOverview {
     pub item: Item,
     pub info: crate::types::ArtistInfo,
@@ -367,28 +454,7 @@ pub fn artist_overview(v: &Value) -> Option<ArtistOverview> {
         .map(|items| {
             items
                 .iter()
-                .filter_map(|i| {
-                    let t = &i["track"];
-                    let album = &t["albumOfTrack"];
-                    let artists: Vec<&Value> = t["artists"]["items"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
-                    Some(SpotifyTrackRow {
-                        id: t["uri"].as_str().filter(|u| u.starts_with("spotify:track:"))?.to_string(),
-                        title: t["name"].as_str().unwrap_or("").to_string(),
-                        artist: artists.iter().filter_map(|x| x["profile"]["name"].as_str()).collect::<Vec<_>>().join(", "),
-                        artist_id: artists.first().and_then(|x| x["uri"].as_str()).map(str::to_string),
-                        artists: artists
-                            .iter()
-                            .filter_map(|x| Some(crate::types::ArtistCredit { id: x["uri"].as_str()?.to_string(), name: x["profile"]["name"].as_str()?.to_string() }))
-                            .collect(),
-                        album: album["name"].as_str().unwrap_or("").to_string(),
-                        album_id: album["uri"].as_str().map(str::to_string),
-                        art: best_source(&album["coverArt"]),
-                        duration_ms: t["duration"]["totalMilliseconds"].as_u64().unwrap_or(0) as u32,
-                        track_no: 0,
-                        disc_no: t["discNumber"].as_u64().unwrap_or(1) as u32,
-                        isrc: None,
-                    })
-                })
+                .filter_map(|i| graph_track_row(&i["track"]))
                 .collect()
         })
         .unwrap_or_default();

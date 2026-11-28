@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 pub struct World {
     /// Spotify's catalogue: what its search finds.
     pub spotify: Vec<Value>,
+    /// Spotify's artists, playlists and podcasts, which its search finds by name.
+    pub spotify_artists: Vec<Value>,
+    pub spotify_playlists_found: Vec<Value>,
+    pub spotify_shows: Vec<Value>,
     /// Your Spotify playlists by ID: name and song URIs.
     pub spotify_playlists: HashMap<String, (String, Vec<String>)>,
     /// SoundCloud's catalogue: what its search finds.
@@ -171,11 +175,33 @@ fn route(method: &str, path: &str, q: &HashMap<String, String>, auth: &str, body
         ("GET", ["spotify", "me", _]) => ok(json!({ "items": [], "next": null })),
         ("GET", ["spotify", "search"]) => {
             let query = q.get("q").cloned().unwrap_or_default();
+            // Songs by their name or their artists', the rest by name, each kind ten at most.
+            let named = |list: &[Value]| -> Vec<Value> { list.iter().filter(|x| words_in(&query, x["name"].as_str().unwrap_or(""))).take(10).cloned().collect() };
             let found: Vec<Value> = match query.strip_prefix("isrc:") {
                 Some(isrc) => w.spotify.iter().filter(|t| t["external_ids"]["isrc"] == isrc).cloned().collect(),
-                None => w.spotify.iter().filter(|t| words_in(&query, t["name"].as_str().unwrap_or(""))).cloned().collect(),
+                None => w
+                    .spotify
+                    .iter()
+                    .filter(|t| {
+                        let by = t["artists"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(" ");
+                        words_in(&query, t["name"].as_str().unwrap_or("")) || words_in(&query, &by)
+                    })
+                    .take(10)
+                    .cloned()
+                    .collect(),
             };
-            ok(json!({ "tracks": { "items": found, "next": null } }))
+            let types = q.get("type").cloned().unwrap_or_default();
+            let mut out = json!({ "tracks": { "items": found, "next": null } });
+            if types.contains("artist") {
+                out["artists"] = json!({ "items": named(&w.spotify_artists) });
+            }
+            if types.contains("playlist") {
+                out["playlists"] = json!({ "items": named(&w.spotify_playlists_found) });
+            }
+            if types.contains("show") {
+                out["shows"] = json!({ "items": named(&w.spotify_shows) });
+            }
+            ok(out)
         }
         ("GET", ["spotify", "tracks", id]) => match w.spotify.iter().find(|t| t["id"] == *id) {
             Some(t) => ok(t.clone()),

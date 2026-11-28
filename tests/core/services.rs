@@ -91,14 +91,47 @@ fn a_soundcloud_release_spotify_has_shows_as_spotifys_even_when_its_search_left_
 }
 
 #[test]
+fn an_artists_name_finds_the_artist_then_their_songs_not_everything_named_after_them() {
+    let fake = Fake::start();
+    {
+        let mut w = fake.world.lock();
+        let artist = |id: &str, name: &str| serde_json::json!({ "uri": format!("spotify:artist:{id}"), "name": name, "images": [] });
+        w.spotify_artists.push(artist("kanyewest", "Kanye West"));
+        w.spotify_artists.push(artist("lover", "Kanye West Lover"));
+        w.spotify_artists.push(artist("kanman", "Kanye West for KanMan Productions, Inc. and Krazy Kat Catalogue, Inc."));
+        for (id, title) in [("outofmymind", "OUT OF MY MIND"), ("mercy", "Mercy"), ("famous", "Famous"), ("runaway", "Runaway"), ("bound2", "Bound 2")] {
+            w.spotify.push(spotify_track(id, title, "Kanye West", 200000, &format!("USUM7{id}")));
+        }
+        w.spotify_playlists_found.push(serde_json::json!({ "uri": "spotify:playlist:best", "name": "The Best of Kanye West", "owner": { "display_name": "Yeezzyy" }, "images": [] }));
+        for (id, name) in [("pod1", "kanye west"), ("pod2", "KANYE WEST")] {
+            w.spotify_shows.push(serde_json::json!({ "uri": format!("spotify:show:{id}"), "name": name, "publisher": "someone", "images": [] }));
+        }
+        w.soundcloud_users.push(serde_json::json!({ "kind": "user", "id": 88, "username": "Kanye West", "followers_count": 12 }));
+    }
+    let mac = Device::online(&fake);
+    let r = search(&mac, "kanye west");
+    let found = ids(&r);
+    assert_eq!(found.first(), Some(&"spotify:artist:kanyewest"), "{found:?}");
+    let at = |id: &str| found.iter().position(|s| *s == id).unwrap_or_else(|| panic!("{id} missing from {found:?}"));
+    // Every song comes before what's only named after him: podcasts, other accounts.
+    let last_song = ["outofmymind", "mercy", "famous", "runaway", "bound2"].iter().map(|s| at(&format!("spotify:track:{s}"))).max().unwrap();
+    for named in ["spotify:show:pod1", "spotify:show:pod2", "spotify:artist:lover", "spotify:artist:kanman", "soundcloud:artist:88"] {
+        assert!(at(named) > last_song, "{named} before a song: {found:?}");
+    }
+    // His songs in Spotify's order.
+    let songs: Vec<&str> = r.items.iter().filter(|i| i.kind == ItemKind::Track).map(|i| i.id.as_str()).collect();
+    assert_eq!(songs, ["spotify:track:outofmymind", "spotify:track:mercy", "spotify:track:famous", "spotify:track:runaway", "spotify:track:bound2"]);
+}
+
+#[test]
 fn search_puts_what_you_typed_first_whichever_service_has_it() {
     let fake = Fake::start();
     {
         let mut w = fake.world.lock();
-        // Spotify matches loosely: songs that share a word or two come back first there.
+        // As Spotify answers it: its nearest song first, then ones that share a word or two.
+        w.spotify.push(spotify_track("shah", "Who Will Find Me - Original Summer Sunrise Mix", "DJ Shah", 6000, "DE0000000003"));
         w.spotify.push(spotify_track("fall", "When Will You Fall For Me", "Vika & Linda", 6000, "AU0000000001"));
         w.spotify.push(spotify_track("found", "You Will Be Found", "Ben Platt", 6000, "US0000000002"));
-        w.spotify.push(spotify_track("shah", "Who Will Find Me - Original Summer Sunrise Mix", "DJ Shah", 6000, "DE0000000003"));
         w.soundcloud.push(soundcloud_track(21, "Who Will Find Me", "K.ONE", 6000, None, false));
         w.soundcloud.push(soundcloud_track(22, "Etenee x Who Will Find Me", "Real José", 6000, None, false));
     }
@@ -106,7 +139,7 @@ fn search_puts_what_you_typed_first_whichever_service_has_it() {
     let r = search(&mac, "who will find me kone");
     let songs: Vec<&str> = r.items.iter().filter(|i| i.kind == ItemKind::Track).map(|i| i.id.as_str()).collect();
     assert_eq!(songs.first(), Some(&"soundcloud:track:21"), "{songs:?}");
-    // The rest by how much of it they match, nothing dropped.
+    // SoundCloud's other near match before Spotify's loose ones, Spotify's in its order, nothing dropped.
     let at = |id: &str| songs.iter().position(|s| *s == id).unwrap_or_else(|| panic!("{id} missing from {songs:?}"));
     assert!(at("soundcloud:track:22") < at("spotify:track:fall"), "{songs:?}");
     assert!(at("spotify:track:shah") < at("spotify:track:found"), "{songs:?}");
@@ -131,6 +164,8 @@ fn accounts_and_uploads_that_only_share_a_songs_name_come_after_the_song() {
         cover["playback_count"] = 412.into();
         w.soundcloud.push(cover);
         w.soundcloud_users.push(serde_json::json!({ "kind": "user", "id": 77, "username": "sicko mode", "followers_count": 153 }));
+        // Spotify has an artist by that name too, who isn't who the song is by.
+        w.spotify_artists.push(serde_json::json!({ "uri": "spotify:artist:sickomode", "name": "Sicko Mode", "images": [] }));
     }
     let mac = Device::online(&fake);
     let r = search(&mac, "sicko mode");
@@ -139,7 +174,7 @@ fn accounts_and_uploads_that_only_share_a_songs_name_come_after_the_song() {
     assert_eq!(found.first(), Some(&"spotify:track:sicko"), "{found:?}");
     assert!(!found.contains(&"soundcloud:track:31"), "{found:?}");
     let at = |id: &str| found.iter().position(|s| *s == id).unwrap_or_else(|| panic!("{id} missing from {found:?}"));
-    assert!(at("soundcloud:track:32") > 0 && at("soundcloud:artist:77") > 0, "{found:?}");
+    assert!(at("soundcloud:track:32") > 0 && at("soundcloud:artist:77") > 0 && at("spotify:artist:sickomode") > 0, "{found:?}");
 }
 
 #[test]
