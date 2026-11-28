@@ -13,6 +13,19 @@ use crate::types::{CollectionPage, Item, ItemKind, Source};
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
 
+/// Spotify turned down the key to a song's audio, as it does for a while after many
+/// songs fetched in a row: the same song goes through if asked again later.
+#[derive(Debug)]
+pub struct KeyRefused;
+
+impl std::fmt::Display for KeyRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Spotify turned down the audio key")
+    }
+}
+
+impl std::error::Error for KeyRefused {}
+
 /// Saves a complete, playable Vorbis file, without Spotify's custom header.
 pub async fn fetch(session: &Session, uri: &str, dest: std::path::PathBuf, progress: std::sync::Arc<dyn Fn(f32) + Send + Sync>) -> Result<()> {
     let id = SpotifyUri::from_uri(uri).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -21,9 +34,17 @@ pub async fn fetch(session: &Session, uri: &str, dest: std::path::PathBuf, progr
         .iter().find_map(|f| track.files.get(f).copied())
         .context("no Vorbis audio for this song")?;
     let SpotifyUri::Track { id: track_id } = id else { anyhow::bail!("not a Spotify track"); };
-    let key = session.audio_key().request(track_id, file_id).await?;
+    let key = session.audio_key().request(track_id, file_id).await.map_err(|e| {
+        log::warn!("audio key for {uri}: {e}");
+        anyhow::Error::new(KeyRefused)
+    })?;
     let file = AudioFile::open(session, file_id, 1 << 20).await?;
-    let size = file.get_stream_loader_controller().map(|c| c.len()).unwrap_or(0);
+    let loader = file.get_stream_loader_controller()?;
+    let size = loader.len();
+    // Streaming, the file comes in a few big ranges. Left in random access, every read
+    // is its own request, and librespot's cap of 300 requests per 30 seconds stalls the
+    // third song in a row until the read times out.
+    loader.set_stream_mode();
     tokio::task::spawn_blocking(move || -> Result<()> {
         use std::io::{Read, Seek, SeekFrom, Write};
         let mut audio = AudioDecrypt::new(Some(key), file);
@@ -124,6 +145,7 @@ pub async fn session_show(session: &Session, id: &str) -> Result<(Item, String, 
     let mut episodes: Vec<Episode> = stream::iter(show.episodes.iter().take(200).cloned().collect::<Vec<_>>())
         .map(|u| async move { Episode::get(session, &u).await.ok() })
         .buffered(16)
+        isrc: t.external_ids.iter().find(|e| e.external_type == "isrc").map(|e| e.id.to_uppercase()),
         .filter_map(|e| async move { e })
         .collect()
         .await;
@@ -166,6 +188,7 @@ fn cover_url(album: &librespot_metadata::Album) -> Option<String> {
 
 /// A playlist read over the streaming session (works for Spotify-owned ones).
 pub async fn session_playlist(session: &Session, id: &str, db: &Db) -> Result<CollectionPage> {
+                isrc: None,
     let uri = SpotifyUri::from_uri(id).map_err(|e| anyhow::anyhow!("{e}"))?;
     let list = Playlist::get(session, &uri).await.map_err(|e| anyhow::anyhow!("{e}"))?;
     let uris: Vec<SpotifyUri> = list.tracks().filter(|u| matches!(u, SpotifyUri::Track { .. })).take(300).cloned().collect();

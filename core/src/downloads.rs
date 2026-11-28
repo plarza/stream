@@ -4,8 +4,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
-
+use std::time::{Duration, Instant};
 
 use crate::types::Source;
 use crate::{CoreError, StreamCore, spotify};
@@ -138,7 +137,7 @@ impl StreamCore {
                 }
             };
             self.delegate.downloads_changed();
-            let result = self.clone().download_one(&id).await;
+            let result = self.download_patiently(&id).await;
             let cancelled = {
                 let mut q = self.downloads.lock();
                 q.current = None;
@@ -152,6 +151,7 @@ impl StreamCore {
                     self.db.set_downloaded(std::slice::from_ref(&id), true);
                     self.delegate.library_changed();
                 }
+                Err(_) if cancelled => {}
                 Err(e) => {
                     log::warn!("downloading {id}: {e:#}");
                     let title = self.db.track(&id).map(|t| t.title).unwrap_or_default();
@@ -159,6 +159,29 @@ impl StreamCore {
                 }
             }
             self.delegate.downloads_changed();
+        }
+    }
+
+    /// One song, waiting out Spotify turning down audio keys, as it does for a while after a
+    /// run of fast downloads (30 s, doubling, about 15 minutes in all), rather than failing it
+    /// and everything queued behind it. Taken off the queue meanwhile, it stops waiting.
+    async fn download_patiently(self: &Arc<Self>, id: &str) -> anyhow::Result<()> {
+        let cancelled = || self.downloads.lock().cancelled.contains(id);
+        let mut wait = 30;
+        loop {
+            let result = self.clone().download_one(id).await;
+            let refused = result.as_ref().is_err_and(|e| e.is::<spotify::download::KeyRefused>());
+            if !refused || wait > 480 || cancelled() {
+                return result;
+            }
+            log::warn!("Spotify turned down {id}'s audio key; trying again in {wait} s");
+            for _ in 0..wait {
+                if cancelled() {
+                    return result;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            wait *= 2;
         }
     }
 
