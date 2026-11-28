@@ -150,6 +150,10 @@ pub struct StreamCore {
     last_library_sync: Mutex<Option<std::time::Instant>>,
     /// The browser sign-in in flight; a new one replaces it so its ports free up.
     sign_in_task: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The search running, which the next one stops.
+    search_task: Mutex<Option<tokio::task::AbortHandle>>,
+    /// ISRCs Spotify was asked for and doesn't have (see search.rs).
+    spotify_misses: Mutex<std::collections::HashSet<String>>,
     endpoints: auth::Endpoints,
     soundcloud: Arc<soundcloud::SoundCloud>,
     /// Your playlists' copies on other services: syncing, or why they couldn't.
@@ -290,6 +294,8 @@ impl StreamCore {
             is_phone: config.is_phone,
             last_library_sync: Mutex::new(None),
             sign_in_task: Mutex::new(None),
+            search_task: Mutex::new(None),
+            spotify_misses: Mutex::new(Default::default()),
             endpoints: auth::Endpoints {
                 accounts: config.spotify_accounts_url.unwrap_or_else(|| auth::Endpoints::default().accounts),
                 api: config.spotify_api_url.unwrap_or_else(|| auth::Endpoints::default().api),
@@ -472,10 +478,12 @@ impl StreamCore {
     /// each first, then the rest of what it found.
     pub async fn search(self: Arc<Self>, query: String, filter: SearchFilter) -> SearchResults {
         let me = self.clone();
-        self.rt
-            .spawn(async move { me.search_inner(&query, filter).await })
-            .await
-            .unwrap_or(SearchResults { items: vec![], problems: vec![] })
+        let task = self.rt.spawn(async move { me.search_everywhere(&query, filter).await });
+        // Only the newest search is wanted: typing on stops the one before, and its requests.
+        if let Some(before) = self.search_task.lock().replace(task.abort_handle()) {
+            before.abort();
+        }
+        task.await.unwrap_or(SearchResults { items: vec![], problems: vec![] })
     }
 
     // ---- local library -----------------------------------------------------
@@ -705,20 +713,8 @@ impl StreamCore {
 
     /// Instant results from what's stored here, while `search` asks the services.
     pub fn search_library(&self, query: String, filter: SearchFilter) -> Vec<Item> {
-        let on = self.settings();
-        let q = query.trim().to_lowercase();
-        let own = if matches!(filter, SearchFilter::All | SearchFilter::Playlists) && !q.is_empty() {
-            self.own_playlists().into_iter().filter(|p| p.title.to_lowercase().contains(&q)).collect()
-        } else {
-            vec![]
-        };
-        let found = own.into_iter().chain(self.db.search(&query, filter, 40)).filter(|i| on.is_on(Service::of(i.source))).collect();
-        search::rank(&query, vec![found], |_, _| false).into_iter().filter_map(|copies| copies.into_iter().next()).collect()
-    }
-
-    pub async fn search_spotify(self: Arc<Self>, query: String, filter: SearchFilter) -> Result<Vec<Item>, CoreError> {
-        let me = self.clone();
-        self.rt.spawn(async move { me.search_spotify_inner(&query, filter).await }).await.map_err(err)?
+        let found = self.library_hits(&query, filter);
+        search::rank(&query, vec![found], |_, _| false).into_iter().flatten().collect()
     }
 
     /// What you picked from search results, newest first: search's page before you type.
@@ -1530,49 +1526,6 @@ impl StreamCore {
         })
     }
 
-    async fn search_inner(&self, q: &str, filter: SearchFilter) -> SearchResults {
-        let prefs = self.settings();
-        let order = Service::all();
-        let library = self.search_library(q.to_string(), filter);
-        let spotify_on = prefs.is_on(Service::Spotify);
-        let soundcloud_on = prefs.is_on(Service::SoundCloud);
-        let (spotify, soundcloud) = tokio::join!(
-            async { if spotify_on { Some(self.search_spotify_inner(q, filter).await) } else { None } },
-            async { if soundcloud_on { Some(self.soundcloud.search(q, filter).await) } else { None } },
-        );
-        let mut problems = Vec::new();
-        let mut found: std::collections::HashMap<Service, Vec<Item>> = Default::default();
-        match spotify {
-            Some(Ok(items)) => drop(found.insert(Service::Spotify, items)),
-            Some(Err(CoreError::NotSignedIn)) => problems.push(ServiceProblem { service: Service::Spotify, message: "Connect Spotify to search it too".into() }),
-            Some(Err(e)) => problems.push(ServiceProblem { service: Service::Spotify, message: e.to_string() }),
-            None => {}
-        }
-        match soundcloud {
-            Some(Ok(items)) => drop(found.insert(Service::SoundCloud, items)),
-            Some(Err(e)) => problems.push(ServiceProblem { service: Service::SoundCloud, message: format!("{e:#}") }),
-            None => {}
-        }
-        let lists: Vec<Vec<Item>> = std::iter::once(library).chain(order.into_iter().map(|s| found.remove(&s).unwrap_or_default())).collect();
-        // One song on several services is one result, shown as its best copy (see [`matching::rank`]).
-        let songs: std::collections::HashMap<String, (matching::Tags, Track)> = lists
-            .iter()
-            .flatten()
-            .filter(|i| i.kind == ItemKind::Track)
-            .filter_map(|i| self.db.track(&i.id))
-            .map(|t| (t.id.clone(), (matching::Tags { title: t.title.clone(), artist: t.artist.clone(), duration_ms: t.duration_ms, isrc: None }, t)))
-            .collect();
-        let same = |a: &Item, b: &Item| match (songs.get(&a.id), songs.get(&b.id)) {
-            (Some((ta, a)), Some((tb, b))) => a.source != b.source && matching::score(ta, tb) >= matching::SAME,
-            _ => false,
-        };
-        let items = search::rank(q, lists, same)
-            .into_iter()
-            .filter_map(|copies| copies.into_iter().min_by_key(|c| songs.get(&c.id).map(|(_, t)| matching::rank(t))))
-            .collect();
-        SearchResults { items, problems }
-    }
-
     /// A SoundCloud song's audio, or the same song elsewhere when SoundCloud only has it
     /// encrypted. Called on the player's thread.
     fn soundcloud_audio(self: &Arc<Self>, t: &Track) -> anyhow::Result<player::SoundCloudAudio> {
@@ -1591,69 +1544,6 @@ impl StreamCore {
         self.delegate.secret_set(SECRET_SOUNDCLOUD.into(), Some(serde_json::json!({ "token": token, "name": name }).to_string()));
         self.account.lock().soundcloud_user = name.or(Some("SoundCloud".into()));
         self.emit_account();
-    }
-
-    async fn search_spotify_inner(&self, q: &str, filter: SearchFilter) -> Result<Vec<Item>, CoreError> {
-        let web = self.web.read().clone().ok_or(CoreError::NotSignedIn)?;
-        let types = match filter {
-            SearchFilter::All => "track,album,artist,playlist,show",
-            SearchFilter::Podcasts => "show",
-            SearchFilter::Songs => "track",
-            SearchFilter::Albums => "album",
-            SearchFilter::Artists => "artist",
-            SearchFilter::Playlists => "playlist",
-        };
-        let v = web.get("/search", &[("q", q.to_string()), ("type", types.into()), ("limit", "10".into())]).await.map_err(err)?;
-        let rows: Vec<_> = v["tracks"]["items"].as_array().map(|a| a.iter().filter_map(|t| api::track_row(t, None)).collect()).unwrap_or_default();
-        let _ = self.db.upsert_spotify_tracks(&rows);
-        let mut tracks: Vec<Item> = rows
-            .iter()
-            .map(|r| {
-                let mut i = api::row_to_track(r).as_item();
-                i.subtitle = format!("Song · {}", r.artist);
-                i
-            })
-            .collect();
-        let list = |key: &str, f: fn(&serde_json::Value) -> Option<Item>, label: &str| -> Vec<Item> {
-            v[key]["items"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter(|x| !x.is_null())
-                        .filter_map(f)
-                        .map(|mut i| {
-                            if !label.is_empty() {
-                                i.subtitle = if i.subtitle.is_empty() { label.to_string() } else { format!("{label} · {}", i.subtitle) };
-                            }
-                            i
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let mut artists = list("artists", api::artist_item, "");
-        let mut albums = list("albums", api::album_item, "Album");
-        let mut playlists = list("playlists", api::playlist_item, "Playlist");
-        let mut shows = list("shows", api::show_item, "Podcast");
-        for s in &shows {
-            let mut plain = s.clone();
-            plain.subtitle = plain.subtitle.trim_start_matches("Podcast · ").trim_start_matches("Podcast").to_string();
-            self.db.upsert_show(&plain, None, None);
-        }
-        // One ranked list: best artist, a few songs, albums, then the rest.
-        let mut out = Vec::new();
-        if !artists.is_empty() {
-            out.push(artists.remove(0));
-        }
-        out.extend(tracks.drain(..tracks.len().min(4)));
-        out.extend(albums.drain(..albums.len().min(3)));
-        out.extend(playlists.drain(..playlists.len().min(2)));
-        out.extend(shows.drain(..shows.len().min(2)));
-        out.extend(tracks);
-        out.extend(artists);
-        out.extend(albums);
-        out.extend(playlists);
-        Ok(out)
     }
 
     async fn lyrics_inner(&self, track: Track) -> Option<Lyrics> {

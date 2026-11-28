@@ -374,7 +374,6 @@ impl StreamCore {
         Some(hash)
     }
 
-    /// The song to play: from the first service in `order` that has it, else from anywhere.
     /// The copy of a playlist song that plays: the best sounding of those on services that
     /// are on (see [`matching::rank`]), or any copy at all when none of those has it.
     fn song_track(&self, s: &Song, on: &[Service]) -> Option<Track> {
@@ -425,34 +424,22 @@ impl StreamCore {
     /// Blocks: called from the player's thread.
     pub(crate) fn playable_elsewhere(self: &Arc<Self>, t: &Track) -> Option<Track> {
         let me = self.clone();
-        let want = Tags { title: t.title.clone(), artist: t.artist.clone(), duration_ms: t.duration_ms, isrc: None };
-        let id = t.id.clone();
+        let t = t.clone();
         self.rt.handle().block_on(async move {
-            let isrc = match crate::soundcloud::number(&id) {
-                Some(n) => me.soundcloud.track(n).await.ok().and_then(|v| crate::soundcloud::isrc(&v)),
-                None => None,
+            let isrc = match (me.db.isrc(&t.id), crate::soundcloud::number(&t.id)) {
+                (Some(isrc), _) => Some(isrc),
+                (None, Some(n)) => me.soundcloud.track(n).await.ok().and_then(|v| crate::soundcloud::isrc(&v)),
+                (None, None) => None,
             };
-            let want = Tags { isrc, ..want };
-            let song = Song { title: want.title.clone(), artist: want.artist.clone(), duration_ms: want.duration_ms, isrc: want.isrc.clone(), ..Default::default() };
+            let song = Song { title: t.title, artist: t.artist, duration_ms: t.duration_ms, isrc, ..Default::default() };
             // Every copy that's here or quickly found, and the best sounding of them.
             let on = me.settings();
-            let mut copies: Vec<Track> = Vec::new();
-            if on.is_on(Service::Files)
-                && let Some(t) = me.find_file(&song).and_then(|h| me.db.track_for_hash(&h))
-            {
-                copies.push(t);
-            }
-            if on.is_on(Service::Spotify)
-                && me.web.read().is_some()
-                && let Ok(Some(id)) = me.find_on_spotify(&song).await
-                && let Some(t) = me.db.track(&id)
-            {
-                copies.push(t);
-            }
-            if let Some(best) = copies.into_iter().min_by_key(matching::rank) {
-                return Some(best);
-            }
-            None
+            let file = if on.is_on(Service::Files) { me.find_file(&song).and_then(|h| me.db.track_for_hash(&h)) } else { None };
+            let spotify = match on.is_on(Service::Spotify) && me.web.read().is_some() {
+                true => me.find_on_spotify(&song).await.ok().flatten().and_then(|id| me.db.track(&id)),
+                false => None,
+            };
+            [file, spotify].into_iter().flatten().min_by_key(matching::rank)
         })
     }
 
@@ -677,6 +664,9 @@ impl StreamCore {
         if let Some(i) = &song.isrc {
             return Some(i.clone());
         }
+        if let Some(i) = [&song.spotify, &song.soundcloud].into_iter().flatten().find_map(|id| self.db.isrc(id)) {
+            return Some(i);
+        }
         let web = self.web.read().clone();
         if let (Some(id), Some(web)) = (&song.spotify, web)
             && let Ok(v) = web.get(&format!("/tracks/{}", api::bare_id(id)), &[]).await
@@ -695,6 +685,9 @@ impl StreamCore {
     async fn find_on_spotify(&self, song: &Song) -> anyhow::Result<Option<String>> {
         let web = self.web.read().clone().ok_or_else(|| anyhow::anyhow!("Connect Spotify in Settings"))?;
         let isrc = self.isrc_of(song).await;
+        if let Some(t) = isrc.as_deref().and_then(|i| self.db.spotify_track_with_isrc(i)) {
+            return Ok(Some(t.id));
+        }
         let want = Tags { isrc: isrc.clone(), ..song.tags() };
         let mut queries = Vec::new();
         if let Some(i) = &isrc {
@@ -754,7 +747,7 @@ impl StreamCore {
             .chain(self.db.tracks_titled(&song.title, 20).into_iter().filter(|t| t.source == Source::Local))
             .filter_map(|t| {
                 let hash = self.db.track_hash(&t.id).or_else(|| self.hash_now(&t.id))?;
-                Some((Tags { title: t.title, artist: t.artist, duration_ms: t.duration_ms, isrc: None }, hash))
+                Some((Tags::of(&t, None), hash))
             })
             .collect();
         matching::best(&want, &candidates).cloned()

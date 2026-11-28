@@ -1,6 +1,6 @@
-//! Is this the same song? For keeping your playlists the same on every service: the same ISRC
-//! settles it; otherwise the title, the artist and the length have to agree, and so does the
-//! version (a remix, a live take or an edit is another song).
+//! Is this the same song? For keeping your playlists the same on every service and showing each
+//! song once in search: the same ISRC settles it; otherwise the title, the artist and the length
+//! have to agree, and so does the version (a remix, a live take or an edit is another song).
 
 use std::collections::HashSet;
 
@@ -13,47 +13,87 @@ pub struct Tags {
     pub isrc: Option<String>,
 }
 
+impl Tags {
+    pub fn of(t: &crate::types::Track, isrc: Option<String>) -> Self {
+        Self { title: t.title.clone(), artist: t.artist.clone(), duration_ms: t.duration_ms, isrc }
+    }
+}
+
 /// At least this, and it's the same song.
 pub const SAME: f32 = 0.75;
 
 /// Words that make a different recording of the same song.
 const VERSIONS: &[&str] = &[
     "remix", "rmx", "live", "acoustic", "instrumental", "edit", "extended", "slowed", "sped", "nightcore", "cover", "karaoke",
-    "demo", "flip", "bootleg", "mashup", "vip", "dub", "reprise", "unplugged", "orchestral",
+    "demo", "flip", "bootleg", "mashup", "vip", "dub", "reprise", "unplugged", "orchestral", "reverb", "loop", "looped",
 ];
 
 /// Words that say nothing about which recording it is.
 const NOISE: &[&str] = &["the", "a", "an", "and", "original", "mix", "version", "radio", "remastered", "remaster", "explicit", "clean", "mono", "stereo", "official", "audio", "video"];
 
-/// How sure, from 0 to 1, that `b` is the song `a`.
-pub fn score(a: &Tags, b: &Tags) -> f32 {
-    if let (Some(x), Some(y)) = (&a.isrc, &b.isrc)
-        && x.eq_ignore_ascii_case(y)
-    {
-        return 1.0;
-    }
-    // Uploads are often titled "Artist - Title" under someone else's name.
-    let mut best = pair(a, &b.title, &b.artist);
-    if let Some((artist, title)) = b.title.split_once(" - ") {
-        best = best.max(pair(a, title, &format!("{} {artist}", b.artist)));
-    }
-    best * length(a.duration_ms, b.duration_ms)
+/// A song's tags read once, to compare with many others.
+pub struct Prepared {
+    isrc: Option<String>,
+    duration_ms: u32,
+    /// As tagged, and for an upload titled "Artist - Title", as that.
+    readings: Vec<Reading>,
 }
 
-fn pair(a: &Tags, title: &str, artist: &str) -> f32 {
-    let (ta, va) = words(&a.title);
-    let (tb, vb) = words(title);
-    if ta.is_empty() || tb.is_empty() {
+struct Reading {
+    title: HashSet<String>,
+    versions: Vec<&'static str>,
+    artists: HashSet<String>,
+    /// The first credited artist: features are credited every which way.
+    first: HashSet<String>,
+    /// Every word that could name an artist: the artists' and the title's.
+    named: HashSet<String>,
+}
+
+impl Prepared {
+    pub fn new(t: &Tags) -> Self {
+        let mut readings = vec![Reading::new(&t.title, &t.artist)];
+        // Uploads are often titled "Artist - Title" under someone else's name.
+        if let Some((artist, title)) = t.title.split_once(" - ") {
+            readings.push(Reading::new(title, &format!("{} {artist}", t.artist)));
+        }
+        Self { isrc: t.isrc.clone(), duration_ms: t.duration_ms, readings }
+    }
+
+    /// How sure, from 0 to 1, that the two are one song. The same either way round.
+    pub fn score(&self, other: &Prepared) -> f32 {
+        if let (Some(x), Some(y)) = (&self.isrc, &other.isrc)
+            && x.eq_ignore_ascii_case(y)
+        {
+            return 1.0;
+        }
+        let best = self.readings.iter().flat_map(|a| other.readings.iter().map(move |b| pair(a, b))).fold(0.0, f32::max);
+        best * length(self.duration_ms, other.duration_ms)
+    }
+}
+
+impl Reading {
+    fn new(title: &str, artist: &str) -> Self {
+        let (title, versions) = words(title);
+        let artists = words(artist).0;
+        let first = words(artist.split([',', '&', ';']).next().unwrap_or("")).0;
+        let named = artists.union(&title).cloned().collect();
+        Self { title, versions, artists, first, named }
+    }
+}
+
+fn pair(a: &Reading, b: &Reading) -> f32 {
+    if a.title.is_empty() || b.title.is_empty() {
         return 0.0;
     }
-    let title_score = overlap(&ta, &tb);
-    let artists_a = words(&a.artist).0;
-    let artists_b: HashSet<String> = words(artist).0.into_iter().chain(words(title).0).collect();
-    // The first credited artist is enough: features are credited every which way.
-    let first = words(a.artist.split([',', '&', ';']).next().unwrap_or("")).0;
-    let artist_score = if !first.is_empty() && first.is_subset(&artists_b) { 1.0 } else { overlap(&artists_a, &artists_b) };
-    let version = if va == vb { 1.0 } else { 0.5 };
-    (0.55 * title_score + 0.45 * artist_score) * version
+    let title = overlap(&a.title, &b.title);
+    let artist = credit(a, b).max(credit(b, a));
+    let version = if a.versions == b.versions { 1.0 } else { 0.5 };
+    (0.55 * title + 0.45 * artist) * version
+}
+
+/// How far `b` credits `a`'s artists: its first is enough.
+fn credit(a: &Reading, b: &Reading) -> f32 {
+    if !a.first.is_empty() && a.first.is_subset(&b.named) { 1.0 } else { overlap(&a.artists, &b.named) }
 }
 
 /// Shared words over the smaller set, so extra words on one side cost less than missing ones.
@@ -111,7 +151,9 @@ fn without_features(s: &str) -> String {
 
 fn words_of(s: &str) -> (HashSet<String>, Vec<&'static str>) {
     let tokens: Vec<String> = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(fold).collect();
-    let mut versions: Vec<&'static str> = VERSIONS.iter().copied().filter(|v| tokens.iter().any(|t| t == v)).collect();
+    // A long version word starts a word too: "slowedNreverb", "remixed".
+    let is = |t: &str, v: &str| t == v || (v.len() >= 5 && t.starts_with(v));
+    let mut versions: Vec<&'static str> = VERSIONS.iter().copied().filter(|v| tokens.iter().any(|t| is(t, v))).collect();
     versions.sort_unstable();
     // A year on its own is a remaster's, not the song's.
     let kept = tokens.into_iter().filter(|t| !NOISE.contains(&t.as_str()) && !(t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()))).collect();
@@ -137,9 +179,10 @@ pub(crate) fn fold(w: &str) -> String {
 
 /// The best of `candidates` for `want`, if any is the same song.
 pub fn best<'a, T>(want: &Tags, candidates: &'a [(Tags, T)]) -> Option<&'a T> {
+    let want = Prepared::new(want);
     candidates
         .iter()
-        .map(|(tags, v)| (score(want, tags), v))
+        .map(|(tags, v)| (want.score(&Prepared::new(tags)), v))
         .filter(|(s, _)| *s >= SAME)
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, v)| v)
@@ -169,10 +212,8 @@ pub fn quality(label: &str) -> u32 {
     }
 }
 
-/// Which copy of the same song to play, best first. Your files (here or on the Stream node)
-/// and Spotify start about as fast, so the best sounding one wins; a SoundCloud song not yet
-/// on this device downloads whole before it plays, so it comes after them.
-pub fn rank(t: &crate::types::Track) -> (u8, std::cmp::Reverse<u32>) {
-    let slow = t.source == crate::types::Source::SoundCloud && !t.downloaded;
-    (slow as u8, std::cmp::Reverse(quality(&t.quality)))
+/// Which copy of the same song to play, best first: your files (here or on the Stream node) and
+/// Spotify, the best sounding first, then SoundCloud, whose songs download whole before they play.
+pub fn rank(t: &crate::types::Track) -> (bool, std::cmp::Reverse<u32>) {
+    (t.source == crate::types::Source::SoundCloud, std::cmp::Reverse(quality(&t.quality)))
 }

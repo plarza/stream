@@ -57,6 +57,40 @@ fn search_shows_each_song_once_as_its_best_copy() {
 }
 
 #[test]
+fn a_soundcloud_release_spotify_has_shows_as_spotifys_even_when_its_search_left_it_out() {
+    let fake = Fake::start();
+    {
+        let mut w = fake.world.lock();
+        // The single and the album: one song on Spotify.
+        w.spotify.push(spotify_track("bound2", "Bound 2", "Kanye West", 229000, "USUM71307523"));
+        w.spotify.push(spotify_track("bound2album", "Bound 2", "Kanye West", 229000, "USUM71307523"));
+        // The label's upload, which Spotify's search for these words doesn't find.
+        w.soundcloud.push(soundcloud_track(41, "Bound 2 (Album Version (Explicit))", "Kanye West", 229000, Some("USUM71307523"), true));
+        // A release Spotify doesn't have, and an upload only SoundCloud has.
+        w.soundcloud.push(soundcloud_track(42, "Lost Album Version", "Label Act", 200000, Some("QZ0000000099"), false));
+        w.soundcloud.push(soundcloud_track(43, "Album Version Freestyle", "someone", 90000, None, false));
+    }
+    let mac = Device::online(&fake);
+    let r = search(&mac, "album version");
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let found = ids(&r);
+    assert!(found.iter().any(|i| i.starts_with("spotify:track:bound2")), "{found:?}");
+    assert!(!found.contains(&"soundcloud:track:41"), "{found:?}");
+    assert!(found.contains(&"soundcloud:track:42") && found.contains(&"soundcloud:track:43"), "{found:?}");
+
+    // Known now, found or not: searching again asks Spotify only its own search.
+    let asked = fake.requests("/spotify/search");
+    let again = search(&mac, "album version");
+    assert_eq!(ids(&again), found);
+    assert_eq!(fake.requests("/spotify/search"), asked + 1);
+
+    // Spotify's two copies of it, and SoundCloud's, are one result.
+    let r = search(&mac, "bound 2");
+    assert_eq!(r.items.iter().filter(|i| i.kind == ItemKind::Track && i.title.starts_with("Bound 2")).count(), 1, "{:?}", ids(&r));
+    assert_eq!(r.items.iter().find(|i| i.title.starts_with("Bound 2")).map(|i| i.source), Some(Source::Spotify));
+}
+
+#[test]
 fn search_puts_what_you_typed_first_whichever_service_has_it() {
     let fake = Fake::start();
     {

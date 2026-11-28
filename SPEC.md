@@ -102,9 +102,10 @@ Settings → Services lists your music (files and Uploads), Spotify, SoundCloud 
 opening its own page. There's no order to set: when a song is on more than one service, it plays
 from its best copy. Your files (here or on the Stream node) and Spotify start about as fast, so the
 best sounding wins: any lossless file, then by bitrate, Ogg, AAC and Opus counting a quarter more
-than MP3 (Spotify is Ogg 320). A SoundCloud song not yet on the device downloads whole before it
-plays, so it comes after them. Search shows such a song once, as its best copy, where the first of
-them was listed: your library, then Spotify, then SoundCloud. A switch turns a service off without
+than MP3 (Spotify is Ogg 320). A SoundCloud song downloads whole before it plays, so it comes
+after them. Search shows such a song once, as its best copy: a SoundCloud song Spotify has too is
+Spotify's, even when Spotify's own results left it out (a release with an ISRC is looked for on
+Spotify by it, once). A switch turns a service off without
 signing out: it leaves search, Library, Home and playback, and Spotify drops its playback
 connection. The switches are synced `settings` (`servicesOff`). Last.fm's page signs in and turns
 scrobbling on and off.
@@ -245,7 +246,7 @@ bottom accessory.
 | Album / Playlist / Artist | `05` **C**: compact header (art + metadata), art-tinted page, actions row (play, shuffle, save, pin). Their songs sort from the ⇅ menu in the actions row (the list's own order, title, artist, album, length, reversed), the same for every playlist, every album and every artist. Artists add their header photo, the whole discography newest first with Albums / Singles / EPs pills, and About (bio, monthly listeners, followers, rank, top cities) |
 | Queue | `06` **A** without the toggle row: "Playing Next" + "Continue from …" |
 | Settings → Services | `09` **A** One Services list: a row per service and Last.fm with its status, each opening its own page |
-| Search | `07` **C**: one relevance-ranked list across library, Spotify and SoundCloud (each service's own order breaks ties, and a song several services have comes before one only one has), type chips (All, Songs, Albums, Artists, Playlists); the empty state shows recent searches: the songs, albums, artists and playlists you played or opened from results (not what you typed), newest first, each with × to remove |
+| Search | `07` **C**: one relevance-ranked list across library, Spotify and SoundCloud, each song once (ties go to your library, then Spotify, then SoundCloud, then each service's own order, a song several services have before one only one has), type chips (All, Songs, Albums, Artists, Playlists); the empty state shows recent searches: the songs, albums, artists and playlists you played or opened from results (not what you typed), newest first, each with × to remove |
 
 **Mac**
 

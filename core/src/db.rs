@@ -248,6 +248,8 @@ pub struct SpotifyTrackRow {
     pub duration_ms: u32,
     pub track_no: u32,
     pub disc_no: u32,
+    /// The recording's ISRC, when the service gave one.
+    pub isrc: Option<String>,
 }
 
 impl Db {
@@ -261,11 +263,14 @@ impl Db {
         let _ = conn.execute("ALTER TABLE tracks ADD COLUMN hash TEXT", []);
         let _ = conn.execute("ALTER TABLE tracks ADD COLUMN remote INTEGER NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE tracks ADD COLUMN uploaded INTEGER NOT NULL DEFAULT 0", []);
+        // Added for search: a streamed song's ISRC, to find it on another service.
+        let _ = conn.execute("ALTER TABLE tracks ADD COLUMN isrc TEXT", []);
         // Songs aren't liked any more: playlists hold the ones you keep.
         let _ = conn.execute("ALTER TABLE tracks DROP COLUMN liked", []);
         let _ = conn.execute("ALTER TABLE tracks DROP COLUMN saved", []);
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS tracks_hash ON tracks(hash);
+             CREATE INDEX IF NOT EXISTS tracks_isrc ON tracks(isrc);
              -- aza sync items as last read or written: the version, and for songs whether this
              -- device wrote it (it may delete it when its file goes) and what it wrote.
              CREATE TABLE IF NOT EXISTS sync_items (
@@ -788,10 +793,10 @@ impl Db {
         for t in tracks {
             tx.execute(
                 "INSERT INTO tracks(id, source, title, artist, artist_id, album, album_id, track_no, disc_no,
-                    duration_ms, quality, art, added_at, artists)
-                 VALUES(?1, ?13, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?14, ?10, ?11, ?12)
+                    duration_ms, quality, art, added_at, artists, isrc)
+                 VALUES(?1, ?13, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?14, ?10, ?11, ?12, ?15)
                  ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist, artist_id=excluded.artist_id,
-                    artists=COALESCE(excluded.artists, tracks.artists),
+                    artists=COALESCE(excluded.artists, tracks.artists), isrc=COALESCE(excluded.isrc, tracks.isrc),
                     album=COALESCE(NULLIF(excluded.album, ''), tracks.album), album_id=COALESCE(excluded.album_id, tracks.album_id),
                     track_no=CASE excluded.track_no WHEN 0 THEN tracks.track_no ELSE excluded.track_no END,
                     disc_no=excluded.disc_no, duration_ms=excluded.duration_ms, art=COALESCE(excluded.art, tracks.art)",
@@ -799,7 +804,7 @@ impl Db {
                     t.id, t.title, t.artist, t.artist_id, t.album, t.album_id, t.track_no, t.disc_no,
                     t.duration_ms, t.art, now,
                     (t.artists.len() > 1).then(|| serde_json::to_string(&t.artists).ok()).flatten(),
-                    source_num(source), quality
+                    source_num(source), quality, t.isrc
                 ],
             )?;
         }
@@ -1053,6 +1058,16 @@ impl Db {
         .optional()
         .ok()
         .flatten()
+    }
+
+    /// A streamed song's ISRC, when its service gave one.
+    pub fn isrc(&self, id: &str) -> Option<String> {
+        self.conn.lock().query_row("SELECT isrc FROM tracks WHERE id = ?1", [id], |r| r.get(0)).optional().ok().flatten().flatten()
+    }
+
+    /// Spotify's song with this ISRC, when it's been seen.
+    pub fn spotify_track_with_isrc(&self, isrc: &str) -> Option<Track> {
+        self.tracks_where("WHERE t.isrc = ?1 AND t.source = 1 LIMIT 1", &[&isrc]).into_iter().next()
     }
 
     pub fn tracks_where(&self, clause: &str, args: &[&dyn rusqlite::ToSql]) -> Vec<Track> {

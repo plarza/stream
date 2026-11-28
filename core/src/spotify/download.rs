@@ -102,6 +102,7 @@ fn row(t: &SessionTrack) -> SpotifyTrackRow {
         duration_ms: t.duration.max(0) as u32,
         track_no: t.number.max(0) as u32,
         disc_no: t.disc_number.max(0) as u32,
+        isrc: t.external_ids.iter().find(|e| e.external_type == "isrc").map(|e| e.id.to_uppercase()),
     }
 }
 
@@ -143,6 +144,7 @@ pub async fn session_show(session: &Session, id: &str) -> Result<(Item, String, 
                 duration_ms: e.duration.max(0) as u32,
                 track_no: 0,
                 disc_no: 0,
+                isrc: None,
             };
             let t = &e.publish_time;
             let released = format!("{:04}-{:02}-{:02}", t.year(), u8::from(t.month()), t.day());

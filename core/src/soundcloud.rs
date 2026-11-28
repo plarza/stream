@@ -443,6 +443,7 @@ pub fn track_row(v: &Value) -> Option<SpotifyTrackRow> {
         duration_ms: v["full_duration"].as_u64().or(v["duration"].as_u64()).unwrap_or(0) as u32,
         track_no: 0,
         disc_no: 0,
+        isrc: isrc(v),
     })
 }
 

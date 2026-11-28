@@ -162,6 +162,7 @@ pub fn track_row(v: &Value, album_fallback: Option<&Value>) -> Option<SpotifyTra
         duration_ms: v["duration_ms"].as_u64().unwrap_or(0) as u32,
         track_no: v["track_number"].as_u64().unwrap_or(0) as u32,
         disc_no: v["disc_number"].as_u64().unwrap_or(1) as u32,
+        isrc: v["external_ids"]["isrc"].as_str().filter(|s| !s.is_empty()).map(str::to_uppercase),
     })
 }
 
@@ -253,6 +254,7 @@ pub fn episode_row(v: &Value, show: &Item) -> Option<(SpotifyTrackRow, String, S
         duration_ms: v["duration_ms"].as_u64().unwrap_or(0) as u32,
         track_no: 0,
         disc_no: 0,
+        isrc: None,
     };
     let resume = v["resume_point"].is_object().then(|| {
         (v["resume_point"]["resume_position_ms"].as_u64().unwrap_or(0) as u32, v["resume_point"]["fully_played"].as_bool().unwrap_or(false))
@@ -384,6 +386,7 @@ pub fn artist_overview(v: &Value) -> Option<ArtistOverview> {
                         duration_ms: t["duration"]["totalMilliseconds"].as_u64().unwrap_or(0) as u32,
                         track_no: 0,
                         disc_no: t["discNumber"].as_u64().unwrap_or(1) as u32,
+                        isrc: None,
                     })
                 })
                 .collect()
