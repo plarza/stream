@@ -145,7 +145,6 @@ pub async fn session_show(session: &Session, id: &str) -> Result<(Item, String, 
     let mut episodes: Vec<Episode> = stream::iter(show.episodes.iter().take(200).cloned().collect::<Vec<_>>())
         .map(|u| async move { Episode::get(session, &u).await.ok() })
         .buffered(16)
-        isrc: t.external_ids.iter().find(|e| e.external_type == "isrc").map(|e| e.id.to_uppercase()),
         .filter_map(|e| async move { e })
         .collect()
         .await;
@@ -188,7 +187,6 @@ fn cover_url(album: &librespot_metadata::Album) -> Option<String> {
 
 /// A playlist read over the streaming session (works for Spotify-owned ones).
 pub async fn session_playlist(session: &Session, id: &str, db: &Db) -> Result<CollectionPage> {
-                isrc: None,
     let uri = SpotifyUri::from_uri(id).map_err(|e| anyhow::anyhow!("{e}"))?;
     let list = Playlist::get(session, &uri).await.map_err(|e| anyhow::anyhow!("{e}"))?;
     let uris: Vec<SpotifyUri> = list.tracks().filter(|u| matches!(u, SpotifyUri::Track { .. })).take(300).cloned().collect();
