@@ -32,11 +32,13 @@ budget() {
   local t=$SECONDS
   "$@" >"$log" 2>&1 &
   local pid=$!
-  ( sleep "$secs"; kill -TERM $pid 2>/dev/null && pkill -TERM -P $pid 2>/dev/null ) &
+  # Its output goes nowhere: a leftover sleep holding the script's stdout would keep
+  # `scripts/test.sh | tail` waiting out the whole budget after the stage finished.
+  ( sleep "$secs"; kill -TERM $pid 2>/dev/null && pkill -TERM -P $pid 2>/dev/null ) >/dev/null 2>&1 &
   local watchdog=$!
   local rc=0
   wait $pid || rc=$?
-  kill $watchdog 2>/dev/null || true
+  pkill -P $watchdog 2>/dev/null; kill $watchdog 2>/dev/null || true
   if (( SECONDS - t >= secs )); then
     echo "✗ $stage ran over its ${secs}s budget; see $log" >&2
     exit 1
