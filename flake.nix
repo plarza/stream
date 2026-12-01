@@ -54,6 +54,10 @@
         default = stream-node;
       };
 
+      # What nixbot builds on every push (ci.aza.network): what production runs, which the homelab
+      # pins once it has built.
+      checks.${system} = { inherit stream-node; };
+
       nixosModules.default =
         { lib, pkgs, ... }:
         {
