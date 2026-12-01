@@ -158,7 +158,7 @@ async fn session(State(app): State<Arc<App>>, Json(body): Json<SignIn>) -> R<Jso
             Refused::Bad(m) => Error(StatusCode::UNAUTHORIZED, m),
             busy => busy.into(),
         })?;
-    let token = hex::encode(rand::random::<[u8; 32]>());
+    let token = hex::encode(aza::crypto::random::<32>());
     let expires = now() + SESSION_DAYS * 86400;
     app.store.add_session(&token_hash(&token), &identity, expires, now())?;
     let mut out = json!({"token": token, "expires": expires, "identity": identity});
@@ -241,20 +241,23 @@ async fn put_file(State(app): State<Arc<App>>, Me(me): Me, Path(hash): Path<Stri
         drain(body).await;
         return Ok(StatusCode::NO_CONTENT);
     }
+    // The sums are read once, then again under the commit lock: not for every chunk.
     let quota = app.config.quota(&me);
-    let fits = |extra: u64| {
-        app.store.used(&me) + extra <= quota && (app.config.max_total == 0 || app.store.total() + extra <= app.config.max_total)
+    let room = || (app.store.used(&me), app.store.total());
+    let fits = |extra: u64, (used, total): (u64, u64)| {
+        used + extra <= quota && (app.config.max_total == 0 || total + extra <= app.config.max_total)
     };
+    let before = room();
     let declared = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     if let Some(len) = declared
-        && !fits(len)
+        && !fits(len, before)
     {
         drain(body).await;
         return Err(full(&app, &me));
     }
     let tmp_dir = app.config.data.join("tmp");
     tokio::fs::create_dir_all(&tmp_dir).await?;
-    let tmp = tmp_dir.join(hex::encode(rand::random::<[u8; 16]>()));
+    let tmp = tmp_dir.join(hex::encode(aza::crypto::random::<16>()));
     let result = async {
         let mut file = tokio::fs::File::create(&tmp).await?;
         let mut hasher = Sha256::new();
@@ -263,7 +266,7 @@ async fn put_file(State(app): State<Arc<App>>, Me(me): Me, Path(hash): Path<Stri
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| bad(format!("upload broke off: {e}")))?;
             size += chunk.len() as u64;
-            if !fits(size) {
+            if !fits(size, before) {
                 return Err(full(&app, &me));
             }
             hasher.update(&chunk);
@@ -274,7 +277,7 @@ async fn put_file(State(app): State<Arc<App>>, Me(me): Me, Path(hash): Path<Stri
             return Err(bad("the file doesn't match its SHA-256"));
         }
         let _commit = app.commit.lock().await;
-        if !fits(size) {
+        if !fits(size, room()) {
             return Err(full(&app, &me));
         }
         let dir = app.dir(&me);

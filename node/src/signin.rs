@@ -62,7 +62,7 @@ impl SignIns {
         if s.challenges.len() >= MAX {
             return Err(Refused::Busy);
         }
-        let c: [u8; 32] = rand::random();
+        let c: [u8; 32] = aza::crypto::random();
         s.challenges.insert(c, Instant::now());
         Ok(c)
     }
@@ -75,8 +75,8 @@ impl SignIns {
         let (log, _) = aza::client::fetch_identity(&cert.node, &cert.identity)
             .await
             .map_err(|e| Refused::Bad(e.to_string()))?;
-        let id = aza::app::check_sign_in_with(&log, &self.app, cert, challenge, proof).map_err(|e| Refused::Bad(e.to_string()))?;
-        Ok(hex::encode(id))
+        cert.check_sign_in(&log, &self.app, challenge, proof).map_err(|e| Refused::Bad(e.to_string()))?;
+        Ok(hex::encode(log.id))
     }
 
     /// Hosts a request (`aza:approve#req=…`) for the other-machine path. Returns its QR code payload.
@@ -91,7 +91,7 @@ impl SignIns {
         if s.requests.len() >= MAX {
             return Err(Refused::Busy);
         }
-        let id = hex::encode(rand::random::<[u8; 16]>());
+        let id = hex::encode(aza::crypto::random::<16>());
         let bytes = request.to_value().to_bytes();
         let qr = certificate::qr_payload(&Request::well_known_url(&self.app, &id), &aza::crypto::sha256(&bytes));
         s.requests.insert(id, Hosted { bytes, client: request.client, at: Instant::now() });
