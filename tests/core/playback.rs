@@ -109,13 +109,29 @@ fn a_seek_doesnt_put_the_song_in_history_again() {
     let then = second(std::time::SystemTime::now());
     until(3, "the next second", || second(std::time::SystemTime::now()) > then);
     mac.core.seek(1000);
-    listen(2500);
-    // 1 + 2.5 seconds of a 6-second song, past half: the player looks ten times a second, and
+    listen(3500);
+    // More than half of the 6-second song again: the player looks ten times a second, and
     // a second play would be added by the time it has looked a few times more.
     let heard = std::time::Instant::now();
     until(5, "a few looks", || heard.elapsed() > std::time::Duration::from_millis(500));
     mac.core.pause();
     assert_eq!(tunnels(), 1);
+}
+
+#[test]
+fn a_new_output_rate_keeps_the_place_in_the_song() {
+    let _out = OUTPUT.lock();
+    let mac = Device::mac();
+    mac.core.set_output_rate(44_100);
+    mac.core.play(mac.album("Night Drive"), 1, None, false);
+    until(5, "Tunnel to play", || playing(&mac) == "Tunnel");
+    listen(2000);
+    // Another output device, at half the rate: two seconds in is still two seconds in.
+    mac.core.set_output_rate(22_050);
+    let at = mac.core.position_ms();
+    mac.core.pause();
+    assert!((1900..=2100).contains(&at), "at {at} ms");
+    mac.core.set_output_rate(44_100);
 }
 
 #[test]

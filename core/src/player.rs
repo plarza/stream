@@ -23,6 +23,8 @@ use crate::types::*;
 /// of the same song, which counts on from here.
 #[derive(Clone, Copy, Default)]
 struct Heard {
+    /// The song's place in the queue (its entry's key).
+    key: Option<u64>,
     /// Milliseconds heard in its earlier segments, and in the audible one.
     before_ms: u64,
     segment_ms: u64,
@@ -260,10 +262,12 @@ impl Engine {
         }
         if let Some(seg) = self.audible_segment() {
             let id = (seg.key, seg.start_frame);
-            let (new_segment, new_song) = {
-                let mut a = self.audible.lock();
-                let previous = a.replace(id);
-                (previous != Some(id), previous.map(|(key, _)| key) != Some(seg.key))
+            let new_segment = self.audible.lock().replace(id) != Some(id);
+            // The same song from its start again, once played (repeat one, or Previous), is a
+            // new play.
+            let new_song = {
+                let h = self.heard.lock();
+                h.key != Some(seg.key) || (new_segment && seg.start_ms == 0 && h.played)
             };
             if new_segment {
                 let track = {
@@ -277,7 +281,7 @@ impl Engine {
                 {
                     let mut h = self.heard.lock();
                     *h = match new_song {
-                        true => Heard { started_at: crate::db::now(), ..Heard::default() },
+                        true => Heard { key: Some(seg.key), started_at: crate::db::now(), ..Heard::default() },
                         false => Heard { before_ms: h.before_ms + h.segment_ms, segment_ms: 0, ..*h },
                     };
                 }

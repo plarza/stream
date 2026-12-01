@@ -316,14 +316,15 @@ impl StreamCore {
     /// Swift reports the device's sample rate whenever the output (re)starts.
     pub fn set_output_rate(&self, rate: u32) {
         let out = self.engine.output();
-        if out.rate() != rate {
-            out.rate.store(rate, Ordering::Relaxed);
-            // Re-decode at the new rate from where we are.
-            if self.engine.status() == PlaybackStatus::Playing {
-                let pos = self.engine.position_ms();
-                let cur = self.engine.queue.lock().current;
-                self.engine.start_at(cur, pos);
-            }
+        if out.rate() == rate {
+            return;
+        }
+        // Where we are, counted at the rate it was played at; then what's buffered is decoded
+        // again at the new one, paused or not, so it plays at the right pitch.
+        let pos = self.engine.position_ms();
+        out.rate.store(rate, Ordering::Relaxed);
+        if matches!(self.engine.status(), PlaybackStatus::Playing | PlaybackStatus::Paused) {
+            self.engine.seek(pos);
         }
     }
 
