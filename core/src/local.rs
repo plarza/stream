@@ -67,11 +67,10 @@ pub fn play(
     gain: f32,
 ) -> anyhow::Result<Outcome> {
     let mut t = open(source, ext)?;
+    // A seek that fails is an error: playing from 0 would contradict where the app says it is.
     if start_ms > 0 {
-        let _ = t.format.seek(
-            SeekMode::Accurate,
-            SeekTo::Time { time: Time::from_millis(start_ms as i64), track_id: Some(t.track_id) },
-        );
+        let to = SeekTo::Time { time: Time::from_millis(start_ms as i64), track_id: Some(t.track_id) };
+        t.format.seek(SeekMode::Accurate, to).map_err(|e| anyhow::anyhow!("can't seek to {start_ms} ms: {e}"))?;
         t.decoder.reset();
     }
     let mut writer = TrackWriter::new(out, generation, t.sample_rate, gain);
@@ -88,10 +87,9 @@ pub fn play(
                 t.decoder.reset();
                 continue;
             }
-            Err(e) => {
-                log::warn!("read error: {e}");
-                break;
-            }
+            // Not the end of the song: an Upload's connection that broke, say. Said, not taken
+            // for the end.
+            Err(e) => anyhow::bail!("reading the song: {e}"),
         };
         if packet.track_id != t.track_id {
             continue;
@@ -102,10 +100,7 @@ pub fn play(
                 log::debug!("decode error (skipped): {e}");
                 continue;
             }
-            Err(e) => {
-                log::warn!("decode failed: {e}");
-                break;
-            }
+            Err(e) => anyhow::bail!("decoding the song: {e}"),
         };
         let channels = decoded.spec().channels().count();
         samples.resize(decoded.samples_interleaved(), 0.0);
