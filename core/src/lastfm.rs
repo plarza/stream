@@ -27,7 +27,7 @@ impl LastFm {
             }
         }
         s.push_str(&self.secret);
-        format!("{:x}", Md5::digest(s.as_bytes()))
+        hex::encode(Md5::digest(s.as_bytes()))
     }
 
     async fn call(&self, method: &str, mut params: BTreeMap<String, String>, post: bool) -> Result<serde_json::Value> {
