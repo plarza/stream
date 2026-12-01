@@ -341,6 +341,11 @@ impl Engine {
 
     /// Starts playing queue entry `index` at `ms`, discarding anything buffered.
     pub fn start_at(self: &Arc<Self>, index: usize, ms: u32) {
+        // Nothing there: stop, rather than flush and show Playing over silence.
+        if index >= self.queue.lock().entries.len() {
+            self.out.flush();
+            return self.set_status(PlaybackStatus::Stopped);
+        }
         let (generation, _) = self.out.flush();
         if let Some(sp) = self.spotify.read().clone() {
             sp.stop();
@@ -351,9 +356,6 @@ impl Engine {
         self.idle_position.store(ms as u64, Ordering::Relaxed);
         {
             let mut q = self.queue.lock();
-            if index >= q.entries.len() {
-                return;
-            }
             q.current = index;
             q.version += 1;
         }
