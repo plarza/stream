@@ -95,6 +95,30 @@ fn a_song_played_past_halfway_is_in_history_on_every_device() {
 }
 
 #[test]
+fn a_seek_doesnt_put_the_song_in_history_again() {
+    let _out = OUTPUT.lock();
+    let mac = Device::mac();
+    mac.core.set_output_rate(44_100);
+    mac.core.play(mac.album("Night Drive"), 1, None, false);
+    until(5, "Tunnel to play", || playing(&mac) == "Tunnel");
+    listen(4000);
+    let tunnels = || mac.core.history(0, 10).iter().filter(|p| p.track.title == "Tunnel").count();
+    until(5, "Tunnel in History", || tunnels() == 1);
+    // History keys a play by the second it started: a second play must start in another.
+    let second = |at: std::time::SystemTime| at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let then = second(std::time::SystemTime::now());
+    until(3, "the next second", || second(std::time::SystemTime::now()) > then);
+    mac.core.seek(1000);
+    listen(2500);
+    // 1 + 2.5 seconds of a 6-second song, past half: the player looks ten times a second, and
+    // a second play would be added by the time it has looked a few times more.
+    let heard = std::time::Instant::now();
+    until(5, "a few looks", || heard.elapsed() > std::time::Duration::from_millis(500));
+    mac.core.pause();
+    assert_eq!(tunnels(), 1);
+}
+
+#[test]
 fn an_album_you_play_puts_it_and_its_artist_on_home() {
     let _out = OUTPUT.lock();
     let mac = Device::mac();

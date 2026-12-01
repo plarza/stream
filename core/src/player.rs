@@ -19,6 +19,19 @@ use crate::queue::{Queue, SavedQueue};
 use crate::spotify::session::{Dropped, Playback};
 use crate::types::*;
 
+/// Listening to one song in the queue. A seek, a resume or a rate change starts a new segment
+/// of the same song, which counts on from here.
+#[derive(Clone, Copy, Default)]
+struct Heard {
+    /// Milliseconds heard in its earlier segments, and in the audible one.
+    before_ms: u64,
+    segment_ms: u64,
+    started_at: i64,
+    /// History has it; it was scrobbled.
+    played: bool,
+    scrobbled: bool,
+}
+
 #[derive(Clone, Copy)]
 struct Segment {
     start_frame: u64,
@@ -63,9 +76,8 @@ pub struct Engine {
     pub normalization: AtomicBool,
     /// Last audible segment, for change detection.
     audible: Mutex<Option<(u64, u64)>>,
-    /// Frames heard of the audible segment, whether it was scrobbled, when it started, and
-    /// whether History has it.
-    heard: Mutex<(u64, bool, i64, bool)>,
+    /// What was heard of the audible song, across its segments.
+    heard: Mutex<Heard>,
     /// Where playback stands when nothing is buffered (after a jump, at the end).
     idle_position: AtomicU64,
     /// Queue version last written to disk, and when the position last was.
@@ -101,7 +113,7 @@ impl Engine {
             feeder_done: AtomicU64::new(u64::MAX),
             normalization: AtomicBool::new(true),
             audible: Mutex::new(None),
-            heard: Mutex::new((0, false, 0, false)),
+            heard: Mutex::default(),
             idle_position: AtomicU64::new(0),
             saved_version: AtomicU64::new(0),
             position_saved_at: Mutex::new(Instant::now()),
@@ -248,13 +260,12 @@ impl Engine {
         }
         if let Some(seg) = self.audible_segment() {
             let id = (seg.key, seg.start_frame);
-            let changed = {
+            let (new_segment, new_song) = {
                 let mut a = self.audible.lock();
-                let changed = *a != Some(id);
-                *a = Some(id);
-                changed
+                let previous = a.replace(id);
+                (previous != Some(id), previous.map(|(key, _)| key) != Some(seg.key))
             };
-            if changed {
+            if new_segment {
                 let track = {
                     let mut q = self.queue.lock();
                     if let Some(i) = q.index_of(seg.key) {
@@ -263,49 +274,48 @@ impl Engine {
                     }
                     q.current().map(|e| e.track.clone())
                 };
-                *self.heard.lock() = (0, false, crate::db::now(), false);
+                {
+                    let mut h = self.heard.lock();
+                    *h = match new_song {
+                        true => Heard { started_at: crate::db::now(), ..Heard::default() },
+                        false => Heard { before_ms: h.before_ms + h.segment_ms, segment_ms: 0, ..*h },
+                    };
+                }
                 // Old segments are no longer needed.
                 let mut segs = self.segments.lock();
                 while segs.len() > 1 && segs[0].start_frame < seg.start_frame {
                     segs.pop_front();
                 }
                 drop(segs);
-                if let Some(t) = track {
+                if new_song && let Some(t) = track {
                     (self.notify)(EngineEvent::TrackStarted(t));
                 }
                 (self.notify)(EngineEvent::Changed);
             }
-            // Scrobble once past half the song or four minutes.
+            // In History once ten seconds were heard (half of a shorter song); scrobbled once
+            // half the song or four minutes were.
             let rate = self.out.rate().max(1) as u64;
             let played = self.out.frames_played.load(Ordering::Acquire).saturating_sub(seg.start_frame);
-            let mut h = self.heard.lock();
-            h.0 = played;
-            if !h.3 {
-                let track = self.queue.lock().current().map(|e| e.track.clone());
-                let at = played * 1000 / rate + seg.start_ms as u64;
-                if let Some(track) = track
-                    && (if track.duration_ms < 10_000 { at * 2 > track.duration_ms as u64 } else { at >= 10_000 })
-                {
-                    h.3 = true;
-                    let ev = EngineEvent::Played { track, started_at: h.2 };
-                    drop(h);
-                    (self.notify)(ev);
-                    h = self.heard.lock();
-                }
-            }
-            if !h.1 {
-                let q = self.queue.lock();
-                if let Some(e) = q.current() {
-                    let dur = e.track.duration_ms as u64;
-                    let heard_ms = played * 1000 / rate + seg.start_ms as u64;
-                    if dur > 30_000 && (heard_ms * 2 >= dur || heard_ms >= 240_000) && seg.start_ms == 0 {
-                        h.1 = true;
-                        let ev = EngineEvent::Heard { track: e.track.clone(), started_at: h.2 };
-                        drop(q);
-                        drop(h);
-                        (self.notify)(ev);
+            let track = self.queue.lock().current().map(|e| e.track.clone());
+            let mut events = Vec::new();
+            {
+                let mut h = self.heard.lock();
+                h.segment_ms = played * 1000 / rate;
+                let heard = h.before_ms + h.segment_ms;
+                if let Some(track) = track {
+                    let duration = track.duration_ms as u64;
+                    if !h.played && (if duration < 10_000 { heard * 2 > duration } else { heard >= 10_000 }) {
+                        h.played = true;
+                        events.push(EngineEvent::Played { track: track.clone(), started_at: h.started_at });
+                    }
+                    if !h.scrobbled && duration > 30_000 && (heard * 2 >= duration || heard >= 240_000) {
+                        h.scrobbled = true;
+                        events.push(EngineEvent::Heard { track, started_at: h.started_at });
                     }
                 }
+            }
+            for event in events {
+                (self.notify)(event);
             }
         }
         if self.position_saved_at.lock().elapsed() > Duration::from_secs(10) {
