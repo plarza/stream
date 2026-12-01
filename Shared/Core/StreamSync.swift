@@ -59,10 +59,14 @@ final class StreamSync {
         }
         running = true
         Task {
-            repeat {
+            // Again at once when another device wrote first; a write that keeps failing waits a
+            // little longer each time, and is left for the next sync after eight.
+            for round in 0 ..< 8 {
+                if round > 1 { try? await Task.sleep(for: .seconds(min(30, 1 << (round - 2)))) }
                 again = false
                 await once()
-            } while again
+                if !again { break }
+            }
             running = false
         }
     }

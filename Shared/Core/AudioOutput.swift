@@ -14,6 +14,8 @@ nonisolated final class AudioOutput: @unchecked Sendable {
     private var source: AVAudioSourceNode?
     private var stopWork: DispatchWorkItem?
     var onRateChange: ((UInt32) -> Void)?
+    /// Whether music was playing when a call or Siri took the audio: only then does it resume.
+    private var playingWhenInterrupted = false
     /// Loudness of what's playing in three bands, for the playing-song bars.
     let meter = LevelMeter()
 
@@ -21,13 +23,19 @@ nonisolated final class AudioOutput: @unchecked Sendable {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             let resume = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt)
                 .map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
             MainActor.assumeIsolated {
-                if type == .began { AppModel.shared.core.pause() } else if resume { AppModel.shared.core.resume() }
+                let core = AppModel.shared.core
+                if type == .began {
+                    self?.playingWhenInterrupted = core.playerState().status == .playing
+                    core.pause()
+                } else if resume, self?.playingWhenInterrupted == true {
+                    core.resume()
+                }
             }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
