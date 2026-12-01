@@ -252,7 +252,7 @@ impl StreamCore {
 
     /// The document as it is here, to write if it changed since it was last read or written.
     fn changed(&self, name: &str, mine: Doc) -> Option<SyncItem> {
-        let base = self.db.sync_item(name).and_then(|(_, _, d)| d).map(|d| decode(name, &d)).unwrap_or_default();
+        let base = self.base(name, self.db.sync_item(name).and_then(|(_, _, d)| d));
         (mine != base).then(|| SyncItem { name: name.into(), version: self.next_version(name), data: encode(name, &mine) })
     }
 
@@ -263,10 +263,31 @@ impl StreamCore {
         if known.as_ref().is_some_and(|(v, ..)| *v >= item.version) {
             return None;
         }
-        let base = known.and_then(|(_, _, d)| d).map(|d| decode(&item.name, &d)).unwrap_or_default();
+        let base = self.base(&item.name, known.and_then(|(_, _, d)| d));
         // Theirs is what's on aza now: what `changed` compares against to write the merge.
         self.db.set_sync_item(&item.name, item.version, false, Some(&item.data));
         Some(merge(&base, &mine, &decode(&item.name, &item.data)))
+    }
+
+    /// A document as last read or written. A song pinned before its file was hashed went by its
+    /// ID and goes by its hash once that's known: keyed as `pins_doc` keys it now, or the change
+    /// of key would read as a pin added here, and outlive its unpinning elsewhere.
+    fn base(&self, name: &str, data: Option<Vec<u8>>) -> Doc {
+        let doc = data.map(|d| decode(name, &d)).unwrap_or_default();
+        if name != PINS {
+            return doc;
+        }
+        doc.into_iter()
+            .map(|(key, mut pin)| match self.db.track_hash(&key).filter(|_| pin.get("hash").is_none()) {
+                Some(hash) => {
+                    let id = db::remote_id(&hash);
+                    pin["item"]["id"] = id.clone().into();
+                    pin["hash"] = hash.into();
+                    (id, pin)
+                }
+                None => (key, pin),
+            })
+            .collect()
     }
 
     /// The pins as synced: the same on every device. A song that's a file goes by its hash;
