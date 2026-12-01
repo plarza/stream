@@ -10,6 +10,9 @@ AUTH="-allowProvisioningUpdates -authenticationKeyPath $HOME/.appstoreconnect/pr
 BUILD="${1:-$(date +%Y%m%d%H%M)}"
 scripts/build-core.sh
 xcodegen generate >/dev/null
+# Exporting, Xcode's rsync starts another from the PATH, and only Apple's understands it: any other
+# fails the export ("Copy failed"). So from here the system's tools come first.
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 xcodebuild -project Stream.xcodeproj -scheme Stream-iOS -configuration Release -destination 'generic/platform=iOS' \
   -archivePath build/Stream.xcarchive CURRENT_PROJECT_VERSION="$BUILD" $AUTH archive | grep -E 'error:|ARCHIVE'
 cat > build/export.plist <<PLIST

@@ -53,7 +53,7 @@ final class SignInTests: StreamUITestCase {
     /// one in the same run doesn't always get iOS to open its playback sheet.
     func checkPlaylistSortArtistLinksAndReleases() {
         app.buttons["Done"].firstMatch.tap()
-        app.tabBars.buttons["Library"].tap()
+        app.buttons["Library"].tap()
 
         // A playlist sorted by title, then back in playlist order.
         wait(el("library.Playlists")).tap()

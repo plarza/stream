@@ -24,7 +24,7 @@ class StreamUITestCase: XCTestCase {
             self.app = app
             #if os(iOS)
             XCUIDevice.shared.system.open(URL(string: "network-aza-stream://reset")!)
-            let home = app.tabBars.buttons["Home"].firstMatch
+            let home = app.buttons["Home"].firstMatch
             // A fresh simulator asks once before an app opens its own link.
             let open = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
             XCTAssertTrue(poll(5) {
@@ -45,6 +45,14 @@ class StreamUITestCase: XCTestCase {
         app.launch()
         Self.running = app
     }
+
+    #if os(iOS)
+    /// Back a screen. iOS 27's navigation bar isn't a navigationBars element to XCUITest; its
+    /// back button is still `BackButton`.
+    func back() {
+        wait(app.buttons["BackButton"].firstMatch).tap()
+    }
+    #endif
 
     func el(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch

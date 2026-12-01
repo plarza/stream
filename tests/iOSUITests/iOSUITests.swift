@@ -2,7 +2,7 @@ import XCTest
 
 final class iOSUITests: StreamUITestCase {
     private func openAlbum(_ title: String) {
-        app.tabBars.buttons["Library"].tap()
+        app.buttons["Library"].tap()
         wait(el("library.Uploads")).tap()
         wait(el("pill.Albums")).tap()
         wait(el("row.\(title)")).tap()
@@ -10,7 +10,7 @@ final class iOSUITests: StreamUITestCase {
     }
 
     func testTabsAndLibrarySections() {
-        app.tabBars.buttons["Library"].tap()
+        app.buttons["Library"].tap()
         for s in ["Playlists", "Artists", "Albums", "Uploads", "Downloaded", "History"] {
             wait(el("library.\(s)"))
         }
@@ -18,14 +18,18 @@ final class iOSUITests: StreamUITestCase {
         // Albums and Artists are what you saved on Spotify; your own files' are in Uploads.
         el("library.Albums").tap()
         wait(text("No saved albums"))
-        app.navigationBars.buttons.firstMatch.tap()
+        back()
         wait(el("library.Uploads")).tap()
+        // The list only holds the rows on screen, and Tunnel is last.
+        wait(el("row.Dew"))
+        for _ in 0..<4 where !el("row.Tunnel").exists { app.swipeUp() }
         wait(el("row.Tunnel"))
+        for _ in 0..<4 where !el("pill.Artists").exists { app.swipeDown() }
         el("pill.Artists").tap()
         wait(el("row.Ada Field"))
         XCTAssertFalse(el("row.Ada Field feat. Juno").exists)
         // They're already on this device, so not Downloaded.
-        app.navigationBars.buttons.firstMatch.tap()
+        back()
         wait(el("library.Downloaded")).tap()
         wait(text("Nothing downloaded"))
     }
@@ -97,7 +101,7 @@ final class iOSUITests: StreamUITestCase {
         waitGone(el("nowPlaying.title"))
         // Already on Singles: no second copy, so Back goes straight to Albums.
         wait(el("track.Loose Song"))
-        app.navigationBars.buttons.firstMatch.tap()
+        back()
         wait(el("row.Singles"))
     }
 
@@ -112,13 +116,13 @@ final class iOSUITests: StreamUITestCase {
     func testPinShowsOnHome() {
         openAlbum("Morning Light")
         el("collection.pin").tap()
-        app.tabBars.buttons["Home"].tap()
+        app.buttons["Home"].tap()
         wait(el("pin.Morning Light")).tap()
         wait(el("track.Sunrise"))
     }
 
     func testSearchFindsSongs() {
-        app.tabBars.buttons["Search"].tap()
+        app.buttons["Search"].tap()
         let field = wait(app.searchFields.firstMatch)
         XCTAssertEqual(field.placeholderValue, "Search")
         field.tap()
@@ -140,7 +144,7 @@ final class iOSUITests: StreamUITestCase {
         wait(el("track.Tunnel")).tap()
         waitLabel(el("mini.title"), "Tunnel")
         // Past halfway through a song under 10 seconds, it counts as played.
-        app.tabBars.buttons["Library"].tap()
+        app.buttons["Library"].tap()
         wait(el("library.History")).tap()
         wait(text("Today"), 10)
         wait(el("history.Tunnel")).tap()
@@ -153,7 +157,7 @@ final class iOSUITests: StreamUITestCase {
         // Services in their order, each opening its own page.
         wait(el("settings.service.Spotify")).tap()
         wait(el("settings.spotify.signIn"))
-        app.navigationBars.buttons.firstMatch.tap()
+        back()
         let normalize = text("Normalize loudness")
         for _ in 0..<4 where !normalize.isHittable { app.swipeUp() }
         wait(normalize)
