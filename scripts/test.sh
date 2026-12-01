@@ -73,10 +73,12 @@ for rt, ds in json.load(sys.stdin)["devices"].items():
     for d in ds:
         if d["name"] == "Stream Tests": print(d["udid"]); sys.exit()')
 if [[ -z $SIM ]]; then
-  RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+  # The newest iOS, on the newest iPhone it runs on.
+  read -r RUNTIME TYPE < <(xcrun simctl list runtimes available -j | python3 -c '
 import json, sys
-print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS"][-1])')
-  SIM=$(xcrun simctl create "Stream Tests" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$RUNTIME")
+r = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS"][-1]
+print(r["identifier"], [t["identifier"] for t in r["supportedDeviceTypes"] if t["productFamily"] == "iPhone"][-1])')
+  SIM=$(xcrun simctl create "Stream Tests" "$TYPE" "$RUNTIME")
 fi
 
 if changed $T/.core core/src core/Cargo.toml core/Cargo.lock; then
