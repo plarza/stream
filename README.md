@@ -52,7 +52,7 @@ Stream talks to Spotify, SoundCloud, [LRCLIB](https://lrclib.net) for lyrics, La
 You need Xcode 27, Rust, [uv](https://docs.astral.sh/uv/), XcodeGen and CMake:
 
 ```sh
-brew install xcodegen cmake
+mise use -g xcodegen cmake
 ```
 
 Build the Rust core, then open the project:
