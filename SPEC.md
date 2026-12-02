@@ -9,7 +9,7 @@ fast startup. Built for one user and sideloaded, never shipped to the App Store
 - Bundle ID: `network.aza.stream`
 - Platforms: iOS 26+, macOS 26+ (Liquid Glass APIs only, no fallbacks)
 - Appearance: System (default), Light or Dark in Settings; on the Mac also OLED Dark, pure black behind everything (iPhone's dark mode is already black)
-- Mockups: `mockups/*.html` (each chosen option is noted below)
+- Mockups: `docs/mockups/*.html` (each chosen option is noted below)
 
 ## Architecture
 
