@@ -67,17 +67,22 @@ if [[ -z "${STREAM_TEST_LOCK:-}" ]]; then
 fi
 
 # The tests' own simulator, made on the newest iOS if it's missing.
+# Its own simulator, a regular iPhone: the newest "iPhone N Pro" on the newest iOS that runs one, never a
+# special model such as the iPhone Duo, whose runtime runs nothing else. One of any other model is replaced.
 SIM=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
-for rt, ds in json.load(sys.stdin)["devices"].items():
+import json, re, subprocess, sys
+for ds in json.load(sys.stdin)["devices"].values():
     for d in ds:
-        if d["name"] == "Stream Tests": print(d["udid"]); sys.exit()')
+        if d["name"] != "Stream Tests": continue
+        if re.search(r"iPhone-\d+-Pro$", d["deviceTypeIdentifier"]): print(d["udid"]); sys.exit()
+        subprocess.run(["xcrun", "simctl", "delete", d["udid"]], check=True)')
 if [[ -z $SIM ]]; then
-  # The newest iOS, on the newest iPhone it runs on.
   read -r RUNTIME TYPE < <(xcrun simctl list runtimes available -j | python3 -c '
-import json, sys
-r = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS"][-1]
-print(r["identifier"], [t["identifier"] for t in r["supportedDeviceTypes"] if t["productFamily"] == "iPhone"][-1])')
+import json, re, sys
+best = max((tuple(map(int, r["version"].split("."))), int(m[1]), r["identifier"], t["identifier"])
+           for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS"
+           for t in r["supportedDeviceTypes"] if (m := re.fullmatch(r"iPhone (\d+) Pro", t["name"])))
+print(best[2], best[3])')
   SIM=$(xcrun simctl create "Stream Tests" "$TYPE" "$RUNTIME")
 fi
 
