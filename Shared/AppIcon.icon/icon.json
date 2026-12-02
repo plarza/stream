@@ -1,13 +1,27 @@
 {
   "fill": {
-    "automatic-gradient": "srgb:1.00000,0.21569,0.37255,1.00000"
+    "linear-gradient": [
+      "srgb:1.00000,0.43529,0.54902,1.00000",
+      "srgb:1.00000,0.21569,0.37255,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0,
+        "y": 0
+      },
+      "stop": {
+        "x": 1,
+        "y": 1
+      }
+    }
   },
   "groups": [
     {
+      "name": "Record",
       "layers": [
         {
-          "image-name": "note.png",
-          "name": "note",
+          "name": "record",
+          "image-name": "record.png",
           "glass": false
         }
       ],
