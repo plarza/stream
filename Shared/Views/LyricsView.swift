@@ -9,6 +9,7 @@ struct LyricsView: View {
     @Environment(\.accent) private var accent
     let track: Track?
     @Environment(AppModel.self) private var model
+    @Environment(\.onScreen) private var onScreen
     @State private var lyrics: Lyrics?
     @State private var loaded = false
     @State private var userScrolling = false
@@ -54,7 +55,12 @@ struct LyricsView: View {
     }
 
     private func synced(_ lyrics: Lyrics) -> some View {
-        TimelineView(.animation(paused: model.player.status != .playing)) { _ in
+        // Which line is sung, ten times a second: a new line lights up within a tenth of a second (inside the
+        // quarter-second lead) without the whole song being laid out again every frame. The sung line sweeps
+        // through its words on frames of its own.
+        let playing = model.player.status == .playing && onScreen
+        let core = model.core
+        return TimelineView(.animation(minimumInterval: 0.1, paused: !playing)) { _ in
             let ms = Int(model.core.positionMs()) + 250 // Lead slightly, like singing along.
             let active = activeIndex(lyrics, at: ms)
             ScrollViewReader { proxy in
@@ -63,8 +69,8 @@ struct LyricsView: View {
                         Color.clear.frame(height: 40)
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
                             LyricLineView(line: line, next: i + 1 < lyrics.lines.count ? lyrics.lines[i + 1].startMs : nil,
-                                          state: i == active ? .active(ms) : .inactive(distance: abs(i - (active ?? -1))),
-                                          accent: accent)
+                                          state: i == active ? .active : .inactive(distance: abs(i - (active ?? -1))),
+                                          accent: accent, playing: playing, position: { Int(core.positionMs()) + 250 })
                                 .id(i)
                                 .onTapGesture {
                                     if let s = line.startMs { model.seek(to: s); Haptics.tap() }
@@ -115,18 +121,27 @@ struct LyricsView: View {
 }
 
 private struct LyricLineView: View {
-    enum LineState: Equatable { case active(Int), inactive(distance: Int) }
+    enum LineState: Equatable { case active, inactive(distance: Int) }
     let line: LyricLine
     let next: UInt32?
     let state: LineState
     let accent: Color
+    let playing: Bool
+    /// Where the song is, in ms, with the lead.
+    let position: () -> Int
 
     var body: some View {
-        let isActive = if case .active = state { true } else { false }
-        Text(line.text.isEmpty ? "♪" : line.text)
-            .font(.system(size: 30, weight: .bold, design: .default))
-            .tracking(-0.4)
-            .foregroundStyle(isActive ? AnyShapeStyle(fill) : AnyShapeStyle(.white.opacity(0.32)))
+        let isActive = state == .active
+        Group {
+            if isActive, !line.words.isEmpty {
+                // Sung word by word: the sweep moves 30 times a second while it plays.
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing)) { _ in
+                    text.foregroundStyle(fill(position()))
+                }
+            } else {
+                text.foregroundStyle(isActive ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(0.32)))
+            }
+        }
             .blur(radius: blur)
             .scaleEffect(isActive ? 1 : 0.97, anchor: .leading)
             .animation(.spring(response: 0.45, dampingFraction: 0.85), value: isActive)
@@ -139,9 +154,14 @@ private struct LyricLineView: View {
         return 0
     }
 
+    private var text: some View {
+        Text(line.text.isEmpty ? "♪" : line.text)
+            .font(.system(size: 30, weight: .bold, design: .default))
+            .tracking(-0.4)
+    }
+
     /// Fill that sweeps left to right through the line as words are sung.
-    private var fill: some ShapeStyle {
-        guard case let .active(ms) = state, !line.words.isEmpty else { return AnyShapeStyle(Color.white) }
+    private func fill(_ ms: Int) -> some ShapeStyle {
         let p = progress(ms)
         return AnyShapeStyle(LinearGradient(stops: [
             .init(color: .white, location: 0),

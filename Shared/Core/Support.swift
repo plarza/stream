@@ -194,6 +194,7 @@ extension ButtonStyle where Self == TextLinkStyle {
 /// loops, fading at the edges (song titles in the playing bar and Now Playing).
 struct MarqueeText: View {
     let text: String
+    @Environment(\.onScreen) private var onScreen
     @State private var full: CGFloat = 0
     @State private var box: CGFloat = 0
     private let gap: CGFloat = 32
@@ -206,13 +207,13 @@ struct MarqueeText: View {
             .lineLimit(1)
             .opacity(0)
             .overlay(alignment: .leading) {
-                TimelineView(.animation(paused: !overflow)) { ctx in
-                    HStack(spacing: gap) {
-                        Text(text)
-                        if overflow { Text(text) }
+                // Drawn only while it moves: not while it rests at the start of each lap, nor where no one sees it.
+                if overflow, onScreen {
+                    TimelineView(MarqueeSchedule(rest: pause, travel: Double((full + gap) / speed))) { ctx in
+                        lane(overflow: true).offset(x: -offset(at: ctx.date))
                     }
-                    .fixedSize()
-                    .offset(x: overflow ? -offset(at: ctx.date) : 0)
+                } else {
+                    lane(overflow: overflow)
                 }
             }
             .clipped()
@@ -234,10 +235,36 @@ struct MarqueeText: View {
             .accessibilityLabel(text)
     }
 
+    private func lane(overflow: Bool) -> some View {
+        HStack(spacing: gap) {
+            Text(text)
+            if overflow { Text(text) }
+        }
+        .fixedSize()
+    }
+
     private func offset(at date: Date) -> CGFloat {
         let distance = full + gap
         let travel = Double(distance / speed)
         let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: pause + travel)
         return t < pause ? 0 : CGFloat(t - pause) * speed
+    }
+}
+
+/// A marquee's frames: 60 a second while the text moves, and none while it rests at the start of each lap.
+struct MarqueeSchedule: TimelineSchedule {
+    let rest: Double
+    let travel: Double
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        let lap = rest + travel
+        let frame = mode == .lowFrequency ? 1.0 : 1.0 / 60
+        var next = start
+        return AnyIterator {
+            let date = next
+            let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: lap)
+            next = t < rest ? date.addingTimeInterval(rest - t) : date.addingTimeInterval(frame)
+            return date
+        }
     }
 }

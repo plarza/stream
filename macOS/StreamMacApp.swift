@@ -21,6 +21,7 @@ struct StreamMacApp: App {
         Window("Stream", id: "main") {
             Zoomed(zoom: zoom) {
                 MacRootView(showPalette: $palette)
+                    .tracksOnScreen()
                     .environment(model)
                     .azaUI(name: "Stream", accent: "FF375F", appID: StreamSync.appID, scopes: ["sign-in", "read", "write"])
             }
@@ -67,7 +68,7 @@ struct StreamMacApp: App {
         }
 
         MenuBarExtra {
-            MenuBarCard().environment(model)
+            MenuBarCard().tracksOnScreen().environment(model)
                 .azaUI(name: "Stream", accent: "FF375F", appID: StreamSync.appID, scopes: ["sign-in", "read", "write"], showsSignIn: false)
         } label: {
             MenuBarLabel()

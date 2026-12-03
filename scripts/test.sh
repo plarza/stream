@@ -93,6 +93,8 @@ if changed $T/.core core/src core/Cargo.toml core/Cargo.lock; then
 fi
 
 budget 60 "boot simulator" $T/boot.log xcrun simctl bootstatus "$SIM" -b
+# A booted simulator is a whole iOS left running: about a tenth of a core each, for as long as it's up.
+trap 'xcrun simctl shutdown "$SIM" >/dev/null 2>&1 || true' EXIT
 
 run() {
   xcodebuild -project StreamTests.xcodeproj -scheme Stream-iOS -destination "platform=iOS Simulator,id=$SIM" \

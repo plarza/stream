@@ -267,11 +267,12 @@ struct ImmersiveBackground: View {
 /// Apple Music-style scrubber: a thin bar that thickens while dragged.
 struct Scrubber: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.onScreen) private var onScreen
     @State private var dragging: Double?
 
     var body: some View {
         let duration = max(1, Double(model.player.durationMs) / 1000)
-        TimelineView(.animation(minimumInterval: 1 / 15, paused: model.player.status != .playing || dragging != nil)) { _ in
+        TimelineView(.animation(minimumInterval: 1 / 15, paused: model.player.status != .playing || dragging != nil || !onScreen)) { _ in
             let pos = dragging ?? min(duration, model.position())
             VStack(spacing: 6) {
                 GeometryReader { geo in

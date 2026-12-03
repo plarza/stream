@@ -137,14 +137,15 @@ struct ItemTile: View {
 
 /// Three bars marking the playing song. They dance on their own gentle waves,
 /// with the music setting how big and how quick (loudness) and kicking them up
-/// on each beat, redrawn every display frame (120 Hz on ProMotion screens).
-/// Paused, they rest in a little staircase.
+/// on each beat, redrawn 30 times a second: smooth for bars 14 points high, at a quarter of a ProMotion
+/// screen's frames. Paused, or where no one sees them, they rest in a little staircase.
 struct NowPlayingBars: View {
     var playing: Bool
+    @Environment(\.onScreen) private var onScreen
     private static let rest: [CGFloat] = [0.45, 0.8, 0.6]
 
     var body: some View {
-        TimelineView(.animation(paused: !playing)) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing || !onScreen)) { ctx in
             let levels = playing ? BarMotion.shared.heights(at: ctx.date).map { CGFloat($0) } : Self.rest
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<3, id: \.self) { i in

@@ -62,7 +62,7 @@ scripts/build-core.sh
 xcodegen generate && open Stream.xcodeproj
 ```
 
-To install on this Mac and a connected iPhone, run `scripts/deploy.sh` (`DEVICE=<udid>` picks another iPhone). `scripts/testflight.sh` uploads a build to TestFlight, and `scripts/release-mac.sh` publishes a signed, notarized Mac build as a [GitHub release](https://github.com/plarza/stream/releases).
+To install on this Mac, run `scripts/deploy.sh`; the iPhone gets builds through TestFlight (`scripts/testflight.sh`), and `scripts/release-mac.sh` publishes a signed, notarized Mac build as a [GitHub release](https://github.com/plarza/stream/releases).
 
 To sign in to Spotify, make an app at [developer.spotify.com](https://developer.spotify.com/dashboard) with the redirect URI `http://127.0.0.1:8989/login` and paste its Client ID in Profile. You approve twice in the sign-in sheet: once for your account, through your app, and once for playback.
 
@@ -72,6 +72,8 @@ To sign in to Spotify, make an app at [developer.spotify.com](https://developer.
 scripts/test.sh core   # the core, in about a second
 scripts/test.sh        # the core, then the UI tests in the Simulator
 ```
+
+`scripts/bench.sh out.json` measures what the Mac app costs while it sits there, in CPU seconds a minute: not playing and playing, with its window open and with the app hidden, on a library of silent songs whose titles scroll. It takes about three minutes. Everything that moves in the app (the title marquee, the playing bars, the visualizer, lyrics, the progress bars) moves only while its window can be seen (`tracksOnScreen`), and no faster than it needs to.
 
 The core tests in `tests/core` drive the same API the apps call: they scan a small fixture library, play it, work the queue and History, and sync pins, History and settings between two devices running in one process. Most tests belong here.
 

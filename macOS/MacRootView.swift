@@ -580,12 +580,14 @@ private struct ExpandableArt: View {
 /// Thin scrubber with times; thickens on hover, click or drag to seek.
 private struct BarScrubber: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.onScreen) private var onScreen
     @State private var hover = false
     @State private var dragging: Double?
 
     var body: some View {
         let dur = max(1, Double(model.player.durationMs) / 1000)
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        // Twice a second while playing and seen: the bar moves a pixel or so, the times a second at a time.
+        TimelineView(.animation(minimumInterval: 0.5, paused: model.player.status != .playing || !onScreen)) { _ in
             let pos = dragging ?? min(dur, model.position())
             HStack(spacing: 8) {
                 Text(Format.time(pos)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)

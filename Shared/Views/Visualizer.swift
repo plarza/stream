@@ -183,12 +183,13 @@ struct NowPlayingVisualizer: View {
     let url: String?
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.onScreen) private var onScreen
     @State private var colors = CoverColors.fallback
 
     private var playing: Bool { model.player.status == .playing }
 
     var body: some View {
-        TimelineView(.animation(paused: !playing || reduceMotion)) { tl in
+        TimelineView(.animation(paused: !playing || reduceMotion || !onScreen)) { tl in
             AuroraLayer(f: AudioAnalysis.shared.update(at: tl.date, playing: playing), colors: colors)
         }
         .ignoresSafeArea()
