@@ -121,10 +121,6 @@ struct ProfileView: View {
                 Button("Sign in to SoundCloud") { soundCloudSignIn = true }
                     .accessibilityIdentifier("settings.soundcloud.signIn")
             }
-        } footer: {
-            Text(model.account.soundcloudUser == nil
-                 ? "Search and play work without an account. Sign in for your playlists, and to keep playlists there."
-                 : "Songs a label has only made available encrypted play from Spotify or your files instead.")
         }
     }
 
@@ -263,10 +259,6 @@ struct ProfileView: View {
                 }
                 .disabled(!model.core.hasLastfmApi() && (lastfmKey.isEmpty || lastfmSecret.isEmpty))
             }
-        } footer: {
-            Text(model.account.lastfmUser == nil
-                 ? "Sign in to scrobble what you play, from every service. An API key and secret come from last.fm/api."
-                 : "Songs count once you've heard half of them or four minutes, from every service.")
         }
     }
 
@@ -339,8 +331,6 @@ struct ProfileView: View {
                 }
             }
             .accessibilityIdentifier("settings.downloadsFolder")
-        } footer: {
-            Text("Downloaded songs are saved here and move with the folder. Uploads keep their original names; Spotify songs are saved as playable Ogg files in the Spotify subfolder.")
         }
     }
 

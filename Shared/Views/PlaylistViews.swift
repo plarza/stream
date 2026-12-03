@@ -62,9 +62,7 @@ struct NewPlaylistSheet: View {
                             .accessibilityIdentifier("newPlaylist.name")
                     }
                 } footer: {
-                    if request.importing {
-                        Text("A playlist or album. It becomes your own, with the same songs and name.")
-                    } else if !request.tracks.isEmpty {
+                    if !request.importing, !request.tracks.isEmpty {
                         Text(request.tracks.count == 1 ? "Starts with “\(request.tracks[0].title)”" : "Starts with \(request.tracks.count) songs")
                     }
                 }
@@ -84,8 +82,6 @@ struct NewPlaylistSheet: View {
                     }
                 } header: {
                     Text("Also keep on")
-                } footer: {
-                    Text("The same songs on each, found by matching their tags. Changes made there come back here.")
                 }
             }
             .formStyle(.grouped)
@@ -272,7 +268,7 @@ struct OwnPlaylistMenu: View {
                 deleted()
             }
         } message: {
-            Text("It goes from all your devices. Copies on Spotify and SoundCloud stay there.")
+            Text("Copies on Spotify and SoundCloud stay.")
         }
     }
 }
