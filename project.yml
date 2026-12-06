@@ -42,6 +42,10 @@ targets:
         SWIFT_APPROACHABLE_CONCURRENCY: NO
   Stream-iOS:
     type: application
+    preBuildScripts:
+      - name: Icons
+        script: "$SRCROOT/scripts/icons.sh"
+        basedOnDependencyAnalysis: false
     platform: iOS
     scheme:
       testTargets: [StreamUITests-iOS]
@@ -110,6 +114,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
   Stream-macOS:
     type: application
+    preBuildScripts:
+      - name: Icons
+        script: "$SRCROOT/scripts/icons.sh"
+        basedOnDependencyAnalysis: false
     platform: macOS
     sources:
       - path: Shared
