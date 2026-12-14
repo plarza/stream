@@ -1,4 +1,3 @@
-import StreamBindings
 import Foundation
 import Security
 
@@ -24,9 +23,15 @@ nonisolated struct Keychain: Sendable {
     }
 
     func set(_ key: String, _ value: String?) {
-        SecItemDelete(query(key) as CFDictionary)
-        guard let value, let data = value.data(using: .utf8) else { return }
         var q = query(key)
+        guard let value else {
+            SecItemDelete(q as CFDictionary)
+            return
+        }
+        // Keep the item's access list intact when refreshing a grant.
+        let data = Data(value.utf8)
+        let changes = [kSecValueData as String: data]
+        guard SecItemUpdate(q as CFDictionary, changes as CFDictionary) == errSecItemNotFound else { return }
         q[kSecValueData as String] = data
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(q as CFDictionary, nil)
