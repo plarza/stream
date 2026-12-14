@@ -196,23 +196,6 @@ def wait_for(path, what, secs=30):
         time.sleep(0.05)
 
 
-def frame(path, phone=True):
-    """Phone: crops off the status bar and rounds the corners like the screen. Mac: halves the size."""
-    script = (
-        "import sys\n"
-        "from PIL import Image, ImageDraw\n"
-        "im = Image.open(sys.argv[1]).convert('RGBA')\n"
-        "w, h = im.size\n"
-        "if sys.argv[2] == 'phone':\n"
-        "    im = im.crop((0, round(h * 0.062), w, h))\n"
-        "    mask = Image.new('L', im.size, 0)\n"
-        "    ImageDraw.Draw(mask).rounded_rectangle((0, 0, im.width - 1, im.height - 1), radius=round(w * 0.12), fill=255)\n"
-        "    im.putalpha(mask)\n"
-        "im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(sys.argv[1])\n"
-    )
-    run("uv", "run", "--quiet", "--with", "pillow", "python", "-I", "-c", script, path, "phone" if phone else "mac")
-
-
 def mac_window(out):
     """Launches the Mac app in the background on the demo library and captures its window, without taking focus."""
     # The real path: build is a symlink to build.noindex, and pgrep sees the resolved one.
@@ -241,7 +224,6 @@ def mac_window(out):
         # macOS refuses window captures while the screen is locked or asleep.
         print("skipped mac: unlock the screen and run again", flush=True)
         return
-    frame(path, phone=False)
     print("shot mac", flush=True)
 
 
@@ -273,7 +255,6 @@ def shoot(name, urls, out):
     wait_for(done, name)
     path = os.path.join(out, name + ".png")
     simctl("io", SIM, "screenshot", path)
-    frame(path)
     print("shot", name, flush=True)
 
 
