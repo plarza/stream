@@ -153,8 +153,8 @@ struct MacRootView: View {
         }
         // On appear too: a launch link can ask before this window exists.
         .onAppear(perform: openPending)
-        .onChange(of: model.openRequested, openPending)
-        .onChange(of: model.libraryRequest) {
+        .onChange(of: model.openRequested, initial: true) { openPending() }
+        .onChange(of: model.libraryRequest, initial: true) {
             guard let s = model.libraryRequest else { return }
             model.libraryRequest = nil
             if let s { pick(.section(s)) }

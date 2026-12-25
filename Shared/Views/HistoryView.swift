@@ -28,6 +28,7 @@ struct HistoryView: View {
                 // Once: coming back to it, it's as it was left.
                 guard plays.total == nil else { return }
                 let core = model.core!
+                plays.cover = { $0.track.art }
                 days = Self.days(model.historyDays ?? core.daysNow())
                 plays.follow(near: { Near(core.placedPlays()) }) { await core.history() }
             }

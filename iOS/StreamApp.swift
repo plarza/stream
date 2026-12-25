@@ -97,19 +97,21 @@ struct RootView: View {
         .sheet(item: $model.newPlaylist) { NewPlaylistSheet(request: $0) }
         // Over the small player and the tabs.
         .onAppear { Passing.shared.above = Space.x64 * 2 }
-        .onChange(of: model.openRequested) {
+        // From the start: what a link asked for before there was a screen is waiting.
+        .onChange(of: model.openRequested, initial: true) {
+            guard model.openRequested > 0 else { return }
             // Deep links and search results open in the tab you're on, at once, while
             // Now Playing (if it's up) closes over the page.
             openPending()
             model.showNowPlaying = false
         }
-        .onChange(of: model.libraryRequest) {
+        .onChange(of: model.libraryRequest, initial: true) {
             guard let s = model.libraryRequest else { return }
             model.libraryRequest = nil
             tab = .library
             libraryPath = s.map { NavigationPath([$0]) } ?? NavigationPath()
         }
-        .onChange(of: model.searchRequest) {
+        .onChange(of: model.searchRequest, initial: true) {
             guard let q = model.searchRequest else { return }
             model.searchRequest = nil
             tab = .search

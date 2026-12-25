@@ -144,6 +144,16 @@ struct CoverColors: Equatable {
         guard let url else { return .fallback }
         if let c = cache[url] { return c }
         guard let cg = await Cover.picture(url, pixels: 128)?.image else { return .fallback }
+        return compute(cg, url)
+    }
+
+    /// The same, if it's known or can be told from a cover already in memory.
+    @MainActor static func now(_ url: String?) -> CoverColors? {
+        guard let url else { return nil }
+        return cache[url] ?? Cover.ready(url).map { compute($0.image, url) }
+    }
+
+    @MainActor private static func compute(_ cg: CGImage, _ url: String) -> CoverColors {
         let n = 4
         var px = [UInt8](repeating: 0, count: n * n * 4)
         guard let ctx = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
@@ -185,7 +195,13 @@ struct NowPlayingVisualizer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.onScreen) private var onScreen
-    @State private var colors = CoverColors.fallback
+    @State private var colors: CoverColors
+
+    init(url: String?) {
+        self.url = url
+        // In its own colours from the first frame.
+        _colors = State(initialValue: CoverColors.now(url) ?? .fallback)
+    }
 
     private var playing: Bool { model.player.status == .playing }
 

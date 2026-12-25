@@ -3,6 +3,7 @@ import struct AzaStore.Live
 import enum AzaStore.Window
 import struct AzaStoreRows.Change
 import struct AzaStoreRows.Row
+import AzaMedia
 import Foundation
 import Observation
 import StreamBindings
@@ -42,6 +43,12 @@ final class Listed<Element: Sendable> {
     @ObservationIgnored private var learning: Task<Void, Never>?
     /// Rows read by their places, 32 together, by which 32 they are.
     @ObservationIgnored private var chunks: [Int: [Element?]] = [:]
+
+    /// A row's cover and how large it's shown: those the list is moving towards are decoded before they're on screen.
+    @ObservationIgnored var cover: ((Element) -> String?)?
+    @ObservationIgnored var coverPixels = 144
+    @ObservationIgnored private let covers = MediaPipeline.standard.prefetcher()
+    @ObservationIgnored private var lookedAt: Int?
 
     /// Rows held at once.
     private static var size: Int { 512 }
@@ -122,6 +129,7 @@ final class Listed<Element: Sendable> {
 
     /// The row at `i` is on screen.
     func appear(_ i: Int) {
+        lookAhead(i)
         guard let live, asked == nil else { return wanted = i }
         guard let total, total > held.count else { return }
         let end = start + held.count
@@ -132,6 +140,15 @@ final class Listed<Element: Sendable> {
             try live.window(Window.at(to, Self.size))
             asked = to
         } catch {}
+    }
+
+    private func lookAhead(_ i: Int) {
+        guard let cover, let total, lookedAt.map({ abs($0 - i) >= 8 }) ?? true else { return }
+        let down = i >= lookedAt ?? 0
+        lookedAt = i
+        let next = down ? Array(i..<max(i, min(total, i + 64))) : Array((max(0, i - 64)...i).reversed())
+        let target = Cover.target(coverPixels)
+        covers.want(next.compactMap { self[$0].flatMap(cover) }.compactMap { Cover.item($0, pixels: coverPixels) }.map { ($0, target) })
     }
 
     private func take(_ change: Change, fresh: Bool) {
@@ -231,11 +248,11 @@ extension Play {
 }
 
 extension Listed where Element == SongRow {
-    convenience init() { self.init(key: \.key, SongRow.init) }
+    convenience init() { self.init(key: \.key, SongRow.init); cover = { $0.track.art } }
 }
 
 extension Listed where Element == Item {
-    convenience init() { self.init(key: \.id, Item.init) }
+    convenience init() { self.init(key: \.id, Item.init); cover = { $0.art } }
 }
 
 extension Near where Element == SongRow {

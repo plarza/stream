@@ -316,20 +316,31 @@ struct LitSymbol: View {
 struct ImmersiveBackground: View {
     let url: String?
     let palette: Palette
+    /// Made while it was looked at: a song's own is there before the player opens.
+    @State private var made: CGImage?
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [palette.top, palette.bottom], startPoint: .top, endPoint: .bottom)
-            // A tiny cover blurred is cheap and looks the same as a big one.
-            FillArtwork(url: url, pixels: 128)
-                .blur(radius: 70, opaque: true)
-                .saturation(1.5)
+            Color.clear
+                .overlay {
+                    if let blurred = Backdrop.ready(url) ?? made {
+                        Image(decorative: blurred, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                            .id(url)
+                            .transition(.opacity)
+                    }
+                }
+                .clipped()
                 .opacity(0.85)
-                .scaleEffect(1.3)
             LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
         .motion(.move, value: url)
+        .task(id: url) {
+            guard Backdrop.ready(url) == nil else { return }
+            let blurred = await Backdrop.make(url)
+            if !Task.isCancelled { move(.move) { made = blurred } }
+        }
     }
 }
 

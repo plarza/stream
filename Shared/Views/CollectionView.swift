@@ -699,9 +699,8 @@ struct ReleaseTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            FillArtwork(url: item.art, pixels: 640)
+            GeometryReader { geo in ArtworkView(url: item.art, size: geo.size.width, cornerRadius: Corner.small) }
                 .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: Corner.small, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).type(.note).lineLimit(1)
                 Text(item.subtitle).type(.note).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)

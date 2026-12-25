@@ -45,8 +45,9 @@ final class AppModel {
     var newPlaylist: NewPlaylistRequest?
     /// The page to open in Settings: `["Spotify"]`.
     var settingsPath: [String] = []
-    /// Whether there's a network.
+    /// Whether there's a network, and whether it costs money.
     var online = true
+    var metered = false
     /// SoundCloud's page gave its token and the core is trying it; what was wrong with it.
     private(set) var soundCloudSigningIn = false
     private(set) var soundCloudProblem: String?
@@ -108,6 +109,7 @@ final class AppModel {
             return
         }
         Cover.folder = URL(filePath: await core.folders().covers, directoryHint: .isDirectory)
+        await Glimpse.open(beside: Cover.folder!)
         player = core.state()
         account = core.account()
         preferences = core.preferences()
@@ -151,6 +153,11 @@ final class AppModel {
         #if os(macOS)
         if !Self.isTesting { FolderWatcher.shared.watch(await core.folders().music) }
         #endif
+        Task(priority: .background) { [core] in
+            // Once the app is in use; the network by then has said what it is.
+            try? await Task.sleep(for: .seconds(4))
+            await Glimpse.learn(core!, online: online && !metered && !Self.isTesting)
+        }
         if !launched {
             launched = true
             handleLaunchArguments()
@@ -287,6 +294,15 @@ final class AppModel {
             move(.move) { accent = palette }
         }
         updateHandoff(track)
+        // All the player shows, before it's opened: the cover at its full size, what stands behind it, and its colours.
+        Task {
+            for t in [track, core.beside().after] {
+                guard let art = t?.art else { continue }
+                await Backdrop.make(art)
+                _ = await CoverColors.load(art)
+                _ = await Cover.picture(art, pixels: FillArtwork.pixels)
+            }
+        }
         // The song's lyrics and the next one's, before anyone opens them.
         Task { for t in [track, core.beside().after] { if let t { _ = await lyrics(of: t) } } }
     }

@@ -292,6 +292,7 @@ struct SectionView: View {
                         Group {
                             if let item = covers[place.at] {
                                 NavigationLink(value: item) { GridTile(item: item) }
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { covers.coverPixels = Int(($0 * Display.scale).rounded(.up)) }
                                     .buttonStyle(.pressable)
                                     .itemMenu(item)
                                     .accessibilityIdentifier("row.\(item.title)")

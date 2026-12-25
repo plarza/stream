@@ -13,7 +13,8 @@ struct SongPager<Page: View>: View {
     @ViewBuilder let page: (Track?) -> Page
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var calm
-    @State private var shown: Track?
+    /// There from the first frame.
+    @State private var shown = AppModel.shared.player.track
     @State private var beside = Beside(before: nil, after: nil)
     @State private var at: CGFloat = 0
     @State private var seen = Seen()

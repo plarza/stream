@@ -39,7 +39,7 @@ enum Cover {
         if sizes.count > 16 { sizes.removeLast() }
     }
 
-    private static func target(_ pixels: Int) -> Target { Target(CGSize(width: pixels, height: pixels), scale: 1) }
+    static func target(_ pixels: Int) -> Target { Target(CGSize(width: pixels, height: pixels), scale: 1) }
 
     /// Spotify's CDN serves every cover at 640, 300 and 64 px (artists at 640, 320 and
     /// 160) under the same id; thumbnails fetch the 300 px file, a fifth of the bytes.
@@ -84,7 +84,7 @@ struct ArtworkView: View {
                 // As it was shown somewhere else, until this size is here.
                 Image(decorative: other.image, scale: 1).resizable().aspectRatio(contentMode: .fill)
             }
-            MediaImage(Cover.item(url, pixels: pixels))
+            MediaImage(Cover.item(url, pixels: pixels), preview: Glimpse.of(url))
                 #if os(macOS)
                 // At a zoom that puts its edge between two pixels, a row of the picture escaped the rounded top.
                 .padding(.top, 0.5)
@@ -100,10 +100,12 @@ struct ArtworkView: View {
 /// A cover that fills whatever space it is given (Now Playing, headers).
 struct FillArtwork: View {
     let url: String?
-    var pixels: Int = 1400
+    /// As the player shows it.
+    static let pixels = 1400
+    var pixels: Int = FillArtwork.pixels
     @State private var picture: AzaMedia.Picture?
 
-    init(url: String?, pixels: Int = 1400) {
+    init(url: String?, pixels: Int = FillArtwork.pixels) {
         self.url = url
         self.pixels = pixels
         // A smaller copy already in memory stands in until the full size is decoded.

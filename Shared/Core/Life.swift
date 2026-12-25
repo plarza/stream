@@ -24,9 +24,9 @@ final class Life {
         self.model = model
         network.pathUpdateHandler = { path in
             let online = path.status == .satisfied
-            Task { @MainActor in self.model.online = online }
-            guard online else { return }
             let metered = path.isExpensive || path.isConstrained
+            Task { @MainActor in (self.model.online, self.model.metered) = (online, metered) }
+            guard online else { return }
             Task { @MainActor in
                 self.model.core.setMetered(on: metered)
                 self.awake()
