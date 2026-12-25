@@ -7,7 +7,6 @@ import SwiftUI
 /// the big cover (which shrinks to a header for lyrics and queue), then the
 /// scrubber and transport on the blurred art.
 struct NowPlayingView: View {
-    @Environment(\.accent) private var accent
     @Environment(AppModel.self) private var model
     @Namespace private var art
     @AppStorage("visualizer") private var visualizer = true
@@ -29,8 +28,12 @@ struct NowPlayingView: View {
                     // Room for the window's close chevron above.
                     Color.clear.frame(height: 40)
                     #endif
-                    content(width: min(geo.size.width - Metrics.nowPlaying * 2, 520), height: geo.size.height)
-                        .frame(maxWidth: 520)
+                    if isWide(geo.size) {
+                        sideBySide(height: geo.size.height)
+                    } else {
+                        content(width: min(geo.size.width - Metrics.nowPlaying * 2, 520), height: geo.size.height)
+                            .frame(maxWidth: 520)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, Metrics.nowPlaying)
@@ -41,6 +44,58 @@ struct NowPlayingView: View {
         .foregroundStyle(.white)
     }
 
+    /// A Mac's window has room for the player and the lyrics or queue next to each other.
+    private func isWide(_ size: CGSize) -> Bool {
+        #if os(macOS)
+        model.nowPlayingMode != .artwork && size.width >= 900
+        #else
+        false
+        #endif
+    }
+
+    private func sideBySide(height: CGFloat) -> some View {
+        let cover = max(160, min(400, height - 380))
+        return HStack(alignment: .center, spacing: 72) {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                artSlot(cover)
+                titleRow.padding(.top, 28)
+                Scrubber().padding(.top, 22)
+                Transport().padding(.top, 14).padding(.bottom, 18)
+                bottomBar
+                Spacer(minLength: 0)
+            }
+            .frame(width: 420)
+            .overlay { self.cover(size: cover, expanded: true) }
+            panel
+                .frame(maxWidth: 640)
+        }
+        .animation(.player, value: model.nowPlayingMode)
+    }
+
+    /// The lyrics or the queue, fading at its edges.
+    private var panel: some View {
+        Group {
+            if model.nowPlayingMode == .lyrics { LyricsView(track: track) } else { QueueView() }
+        }
+        .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .bottom)), removal: .opacity))
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+    }
+
+    /// What's playing from, and the way back there.
+    @ViewBuilder
+    private var source: some View {
+        if let title = model.player.contextTitle, model.player.contextId != nil, title != track?.album || track?.albumId != model.player.contextId {
+            Button { model.openContext() } label: {
+                Text("From \(title)").font(.footnote.weight(.semibold)).lineLimit(1)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .accessibilityIdentifier("nowPlaying.source")
+        }
+    }
+
     @ViewBuilder
     private func content(width: CGFloat, height: CGFloat) -> some View {
         let mode = model.nowPlayingMode
@@ -48,6 +103,7 @@ struct NowPlayingView: View {
         let big = max(160, min(width - Metrics.coverInset * 2, height - 400))
         VStack(spacing: 0) {
             if mode == .artwork {
+                source.padding(.top, 4)
                 Spacer(minLength: 12)
                 artSlot(big)
                 Spacer(minLength: 20)
@@ -57,21 +113,15 @@ struct NowPlayingView: View {
                 compactHeader
                     .padding(.top, 18)
                     .transition(.opacity)
-                Group {
-                    if mode == .lyrics {
-                        LyricsView(track: track)
-                    } else {
-                        QueueView()
-                    }
-                }
-                .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .bottom)), removal: .opacity))
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06), .init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                panel
             }
+            // Reading, the words get the room; every control stays where the thumb knows it.
+            let reading = mode != .artwork
             Scrubber()
-                .padding(.top, 22)
-            Transport()
-                .padding(.top, 14)
-                .padding(.bottom, 18)
+                .padding(.top, reading ? 8 : 22)
+            Transport(size: reading ? 0.8 : 1)
+                .padding(.top, reading ? 2 : 14)
+                .padding(.bottom, reading ? 6 : 18)
             bottomBar
         }
         // One cover, flying between the big slot and the header's: it morphs
@@ -103,6 +153,8 @@ struct NowPlayingView: View {
                 DragGesture(minimumDistance: 10).onEnded { v in
                     if v.translation.height > 90 || v.predictedEndTranslation.height > 260 {
                         model.showNowPlaying = false
+                    } else if expanded {
+                        model.skip(v)
                     }
                 }
             )
@@ -209,8 +261,8 @@ struct NowPlayingView: View {
         } label: {
             Image(systemName: visualizer ? "waveform" : "waveform.slash")
                 .font(.system(size: NowPlayingMetrics.glyph, weight: .medium))
-                .foregroundStyle(visualizer ? AnyShapeStyle(accent) : AnyShapeStyle(.white.opacity(0.7)))
                 .contentTransition(.symbolEffect(.replace))
+                .lit(visualizer)
                 // The whole cell answers, not just the glyph.
                 .frame(width: 64, height: 48)
                 .contentShape(Rectangle())
@@ -228,13 +280,23 @@ struct NowPlayingView: View {
             withAnimation(.player) { model.nowPlayingMode = on ? .artwork : mode }
         } label: {
             Image(systemName: on && symbol == "quote.bubble" ? "quote.bubble.fill" : symbol)
-                .foregroundStyle(on ? AnyShapeStyle(accent) : AnyShapeStyle(.white.opacity(0.7)))
                 .contentTransition(.symbolEffect(.replace))
+                .lit(on)
                 // The whole cell answers, not just the glyph.
                 .frame(width: 64, height: 48)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)
+    }
+}
+
+private extension View {
+    /// On is a white disc with the symbol cut dark: seen at a glance on any cover, by any eye. Off is the symbol alone.
+    func lit(_ on: Bool) -> some View {
+        foregroundStyle(on ? AnyShapeStyle(.black.opacity(0.8)) : AnyShapeStyle(.white.opacity(0.8)))
+            .frame(width: 36, height: 36)
+            .background { Circle().fill(.white.opacity(0.9)).opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.6) }
+            .animation(.press, value: on)
     }
 }
 
@@ -321,7 +383,6 @@ struct Scrubber: View {
 
 /// Shuffle · previous · play · next · repeat.
 struct Transport: View {
-    @Environment(\.accent) private var accent
     @Environment(AppModel.self) private var model
     var size: CGFloat = 1
 
@@ -376,7 +437,7 @@ struct Transport: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: NowPlayingMetrics.glyph * size, weight: on ? .semibold : .medium))
-                .foregroundStyle(on ? accent : .white.opacity(0.7))
+                .lit(on)
                 .frame(width: 48 * size, height: 64 * size)
                 .contentShape(Rectangle())
         }

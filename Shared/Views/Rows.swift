@@ -9,16 +9,26 @@ struct TrackRow: View {
     var number: Int?
     /// Album pages hide the artist when it's the album's own.
     var showArtist = true
+    /// Wide song lists (the Mac's playlists) give the album its own column.
+    var showAlbum = false
+    @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo: .subheadline) private var numberWidth = 22.0
     @Environment(\.accent) private var accent
 
     var body: some View {
         HStack(spacing: Metrics.artGap) {
             if let number, !showArt {
-                Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.6))
-                    .lineLimit(1).frame(width: numberWidth)
+                ZStack {
+                    // The playing song's bars stand in for its number, so its name stays in line with the rest.
+                    if model.player.track?.id == track.id {
+                        NowPlayingBars(playing: model.player.status == .playing).foregroundStyle(accent)
+                    } else {
+                        Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
+                    }
+                }
+                .frame(width: numberWidth)
             } else if showArt {
-                ArtworkView(url: track.art, size: 48)
+                PlayingArt(id: track.id, url: track.art)
             }
             VStack(alignment: .leading, spacing: 2) {
                 SongTitle(id: track.id, title: track.title)
@@ -31,6 +41,11 @@ struct TrackRow: View {
                     .foregroundStyle(.primary.opacity(0.6)) // on the cover's colour
                 }
             }
+            .frame(maxWidth: showAlbum ? .infinity : nil, alignment: .leading)
+            if showAlbum {
+                Text(track.album).font(.subheadline).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Spacer(minLength: 8)
             if !showArtist && track.downloadable { DownloadMark(id: track.id, downloaded: track.downloaded) }
             Text(Format.time(Double(track.durationMs) / 1000))
@@ -41,7 +56,29 @@ struct TrackRow: View {
     }
 }
 
-/// A song's title in any list: pink, with the bars before it, while it's the one playing.
+/// A song's cover in a list, with the bars over it while it's the one playing.
+struct PlayingArt: View {
+    let id: String
+    let url: String?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let current = model.player.track?.id == id
+        ArtworkView(url: url, size: 48)
+            .overlay {
+                if current {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: Metrics.radius(for: 48), style: .continuous).fill(.black.opacity(0.5))
+                        NowPlayingBars(playing: model.player.status == .playing).foregroundStyle(.white)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(.snappy(duration: 0.25), value: current)
+    }
+}
+
+/// A song's title in any list: pink while it's the one playing.
 struct SongTitle: View {
     let id: String
     let title: String
@@ -55,16 +92,9 @@ struct SongTitle: View {
 
     var body: some View {
         let current = model.player.track?.id == id
-        HStack(spacing: 6) {
-            if current {
-                NowPlayingBars(playing: model.player.status == .playing)
-                    .foregroundStyle(accent)
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
-            }
-            Text(title)
-                .foregroundStyle(current ? accent : .primary)
-                .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
-        }
+        Text(title)
+            .foregroundStyle(current ? accent : .primary)
+            .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
         .animation(.snappy(duration: 0.25), value: current)
     }
 }
@@ -84,7 +114,11 @@ struct ItemRow: View {
     var body: some View {
         let song = track ?? found
         HStack(spacing: Metrics.artGap) {
-            ArtworkView(url: item.art, size: 48, circle: item.kind == .artist)
+            if item.kind == .track {
+                PlayingArt(id: item.id, url: item.art)
+            } else {
+                ArtworkView(url: item.art, size: 48, circle: item.kind == .artist)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 if item.kind == .track {
                     SongTitle(id: item.id, title: item.title)
@@ -341,6 +375,18 @@ extension View {
 
     func trackMenu(_ track: Track, songs: (() async -> SongList)? = nil, remove: (() -> Void)? = nil) -> some View {
         modifier(ItemMenu(item: track.item, track: track, songs: songs, remove: remove))
+    }
+}
+
+extension View {
+    /// Swiped right, a song plays next; left, after what's queued.
+    func queueSwipe(_ songs: SongList) -> some View {
+        swipeActions(edge: .leading) {
+            Button { AppModel.shared.playNext(songs) } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }.tint(.indigo)
+        }
+        .swipeActions(edge: .trailing) {
+            Button { AppModel.shared.playLater(songs) } label: { Label("Play Later", systemImage: "text.line.last.and.arrowtriangle.forward") }.tint(.orange)
+        }
     }
 }
 

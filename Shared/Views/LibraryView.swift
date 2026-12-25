@@ -170,7 +170,14 @@ struct SectionView: View {
         .overlay {
             if isEmpty && !(section == .downloaded && model.downloads.total > 0) {
                 if query.isEmpty {
-                    ContentUnavailableView(emptyText, systemImage: section.symbol)
+                    ContentUnavailableView {
+                        Label(emptyText, systemImage: section.symbol)
+                    } actions: {
+                        // What isn't saved may well be among his own files.
+                        if section == .albums || section == .artists {
+                            Button("See Uploads") { model.libraryRequest = .uploads }.buttonStyle(.glass)
+                        }
+                    }
                 } else {
                     ContentUnavailableView.search(text: query)
                 }
@@ -249,6 +256,7 @@ struct SectionView: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("row.\(row.track.title)")
                             .trackMenu(row.track)
+                            .queueSwipe(.these(ids: [row.track.id]))
                     } else {
                         Color.clear.frame(height: 48)
                     }

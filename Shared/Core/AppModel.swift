@@ -255,6 +255,13 @@ final class AppModel {
     func toggle() { Haptics.tap(); core.toggle() }
     func next() { Haptics.tap(); core.next() }
     func previous() { Haptics.tap(); core.previous() }
+    /// A swipe across the cover or the small player.
+    func skip(_ drag: DragGesture.Value) {
+        let across = drag.predictedEndTranslation.width
+        guard player.track != nil, abs(drag.translation.width) > 2 * abs(drag.translation.height), abs(across) > 96 else { return }
+        if across < 0 { next() } else { previous() }
+    }
+
     func seek(to ms: UInt32) { core.seek(ms: ms) }
 
     func setShuffle(_ on: Bool) {
@@ -298,6 +305,18 @@ final class AppModel {
     func openAlbum(of track: Track) {
         guard let id = track.albumId else { return }
         open(Item(id: id, kind: .album, source: track.source, title: track.album, subtitle: track.artist, art: track.art, downloaded: false))
+    }
+
+    /// The album, playlist or artist that's playing.
+    func openContext() {
+        guard let id = player.contextId else { return }
+        Task { if let item = await core.item(id: id) { open(item) } }
+    }
+
+    /// Play with nothing on: goes on with what was played last.
+    func playLast() {
+        guard let last = home?.recents.first ?? home?.songs.first else { return }
+        play(last)
     }
 
     func togglePin(_ item: Item) {

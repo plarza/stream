@@ -36,12 +36,17 @@ struct RootView: View {
     @State private var libraryPath = NavigationPath()
     @State private var searchPath = NavigationPath()
     @Namespace private var zoom
+    @FocusState private var searching: Bool
 
     enum TabID: Hashable { case home, library, search }
 
     var body: some View {
         @Bindable var model = model
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: { new in
+            // Search again while it's up: straight to typing.
+            if new == .search, tab == .search { searching = true }
+            tab = new
+        })) {
             Tab("Home", systemImage: "house.fill", value: .home) {
                 NavigationStack(path: $homePath) {
                     HomeView()
@@ -68,6 +73,7 @@ struct RootView: View {
                 // Always showing: by default it's a drawer under the title that scrolls
                 // away and comes back collapsed. (On the TabView it shows on every tab.)
                 .searchable(text: $search.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+                .searchFocused($searching)
             }
         }
         // The playing bar stays full size while lists scroll.
@@ -75,7 +81,10 @@ struct RootView: View {
         .tabViewBottomAccessory {
             MiniPlayer()
                 .matchedTransitionSource(id: "nowplaying", in: zoom)
-                .onTapGesture { model.showNowPlaying = true }
+                // Nothing on, there's nothing to open.
+                .onTapGesture { if model.player.track != nil { model.showNowPlaying = true } }
+                // Swiped aside for the next song or the one before, as the cover is.
+                .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { model.skip($0) })
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("miniPlayer")
         }
@@ -171,7 +180,7 @@ struct MiniPlayer: View {
             .id(t?.id)
             .transition(.blurReplace)
             Spacer(minLength: 4)
-            Button { model.toggle() } label: {
+            Button { if t == nil { model.playLast() } else { model.toggle() } } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 19))
                     .contentTransition(.symbolEffect(.replace))
@@ -180,7 +189,7 @@ struct MiniPlayer: View {
             }
             .buttonStyle(PressableStyle(scale: 0.8))
             .foregroundStyle(.primary)
-            .disabled(t == nil)
+            .disabled(t == nil && model.home?.recents.isEmpty != false && model.home?.songs.isEmpty != false)
             .accessibilityLabel(playing ? "Pause" : "Play")
             .accessibilityIdentifier("mini.playPause")
             Button { model.next() } label: {

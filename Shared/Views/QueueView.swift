@@ -29,9 +29,16 @@ struct QueueView: View {
                     .onDelete { idx in model.core.queueRemove(keys: idx.map { snapshot.upNext[$0].key }) }
             }
             if !snapshot.context.isEmpty {
-                Text(snapshot.contextTitle.map { "Continue from \($0)" } ?? "Up Next")
-                    .lineLimit(1)
-                    .sectionHeader()
+                Button { model.openContext() } label: {
+                    HStack(spacing: 4) {
+                        Text(snapshot.contextTitle.map { "Continue from \($0)" } ?? "Up Next").lineLimit(1)
+                        if model.player.contextId != nil { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).opacity(0.7) }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(model.player.contextId == nil)
+                .accessibilityIdentifier("queue.context")
+                .sectionHeader()
                 ForEach(snapshot.context, id: \.key) { e in row(e) }
                     .onMove { from, to in move(in: snapshot.context, from: from, to: to, end: snapshot.autoplay.first?.key) }
                     .onDelete { idx in model.core.queueRemove(keys: idx.map { snapshot.context[$0].key }) }
@@ -64,7 +71,10 @@ struct QueueView: View {
                     Text(e.track.title).lineLimit(1)
                     Text(e.track.artist).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                Text(Format.time(Double(e.track.durationMs) / 1000))
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                Image(systemName: "line.3.horizontal").font(.body).foregroundStyle(.white.opacity(0.6)).accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }

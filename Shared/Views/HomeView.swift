@@ -35,9 +35,12 @@ struct HomeView: View {
                         .padding(.top, 20)
                     LazyVStack(spacing: 0) {
                         ForEach(home.recents) { item in
-                            link(item) { ItemRow(item: item).padding(.vertical, 6) }
-                                .accessibilityIdentifier("recent.\(item.title)")
-                                .scrollPolish()
+                            HStack(spacing: 0) {
+                                link(item) { ItemRow(item: item).padding(.vertical, 6) }
+                                    .accessibilityIdentifier("recent.\(item.title)")
+                                if item.kind != .track { PlayButton(item: item) }
+                            }
+                            .scrollPolish()
                         }
                     }
                 }
@@ -58,7 +61,7 @@ struct HomeView: View {
             heading("Recent artists")
             shelf(home.artists) { item in
                 VStack(spacing: 8) {
-                    ArtworkView(url: item.art, size: 150, circle: true)
+                    ArtworkView(url: item.art, size: 150, circle: true).playsOnHover(item)
                     Text(item.title).font(.footnote.weight(.medium)).lineLimit(1)
                 }
                 .foregroundStyle(.primary)
@@ -105,19 +108,24 @@ struct HomeView: View {
 
     private func pinTile(_ item: Item) -> some View {
         link(item) {
-            GeometryReader { geo in
-                ArtworkView(url: item.art, size: geo.size.width, circle: item.kind == .artist)
-            }
-            .aspectRatio(1, contentMode: .fit)
-            .overlay(alignment: .bottomTrailing) {
-                if item.kind == .track {
-                    Image(systemName: "play.fill")
-                        .font(.caption2)
-                        .padding(6)
-                        .glassEffect(.regular, in: .circle)
-                        .padding(4)
+            VStack(spacing: 6) {
+                GeometryReader { geo in
+                    ArtworkView(url: item.art, size: geo.size.width, circle: item.kind == .artist)
                 }
+                .aspectRatio(1, contentMode: .fit)
+                .overlay(alignment: .bottomTrailing) {
+                    if item.kind == .track {
+                        Image(systemName: "play.fill")
+                            .font(.caption2)
+                            .padding(6)
+                            .glassEffect(.regular, in: .circle)
+                            .padding(4)
+                    }
+                }
+                .playsOnHover(item)
+                Text(item.title).font(.caption.weight(.medium)).lineLimit(1).foregroundStyle(.primary)
             }
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.title)
         }
     }
@@ -150,3 +158,65 @@ struct HomeView: View {
         .padding(.top, 80)
     }
 }
+
+/// Plays an album, playlist or artist from its row, without opening it. Pauses it while it's what plays.
+struct PlayButton: View {
+    let item: Item
+    @Environment(AppModel.self) private var model
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        let current = model.player.contextId == item.id && model.player.track != nil
+        let playing = current && model.player.status == .playing
+        Button { if current { model.toggle() } else { model.play(item) } } label: {
+            Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
+                .font(.title2)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(current ? AnyShapeStyle(accent) : AnyShapeStyle(.primary))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel("\(playing ? "Pause" : "Play") \(item.title)")
+        .accessibilityIdentifier("play.\(item.title)")
+    }
+}
+
+extension View {
+    /// On a Mac, a play button on the cover while the pointer is over it.
+    @ViewBuilder func playsOnHover(_ item: Item) -> some View {
+        #if os(macOS)
+        if item.kind == .track { self } else { modifier(HoverPlay(item: item)) }
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct HoverPlay: ViewModifier {
+    let item: Item
+    @State private var over = false
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        let current = model.player.contextId == item.id && model.player.track != nil
+        let playing = current && model.player.status == .playing
+        content
+            .overlay(alignment: item.kind == .artist ? .center : .bottomTrailing) {
+                if over || playing {
+                    Button { if current { model.toggle() } else { model.play(item) } } label: {
+                        Image(systemName: playing ? "pause.fill" : "play.fill").font(.body).frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .padding(8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    .accessibilityLabel("\(playing ? "Pause" : "Play") \(item.title)")
+                }
+            }
+            .onHover { h in withAnimation(.press) { over = h } }
+    }
+}
+#endif

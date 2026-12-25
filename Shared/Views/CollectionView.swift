@@ -137,12 +137,18 @@ struct CollectionView: View {
         }
     }
 
+    #if os(macOS)
+    private static let cover: CGFloat = 200
+    #else
+    private static let cover: CGFloat = 132
+    #endif
+
     private var shown: Item { page?.item ?? item }
 
     private var header: some View {
         HStack(alignment: .bottom, spacing: 16) {
             Button { showCover = true } label: {
-                ArtworkView(url: shown.art, size: 132, circle: item.kind == .artist)
+                ArtworkView(url: shown.art, size: Self.cover, circle: item.kind == .artist)
             }
             .buttonStyle(.pressable)
             #if os(iOS)
@@ -300,7 +306,9 @@ struct CollectionView: View {
         if item.kind == .artist, page.songs > 0 {
             Text("Popular").font(.title3.weight(.bold)).padding(.horizontal, Metrics.page).padding(.bottom, 4)
         }
-        LazyVStack(spacing: 0) {
+        // A Mac has the width for an artist's popular songs in two columns.
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: Self.wide && item.kind == .artist ? 2 : 1)
+        LazyVGrid(columns: columns, spacing: 0) {
             ForEach(songs.places(upTo: item.kind == .artist ? 10 : .max)) { place in
                 Group {
                     if let row = songs[place.at] { song(row, at: place.at, page) } else { Color.clear.frame(height: 64) }
@@ -319,7 +327,7 @@ struct CollectionView: View {
     private func song(_ row: SongRow, at i: Int, _ page: Page) -> some View {
         let t = row.track
         let label = TrackRow(track: t, showArt: item.kind != .album, number: item.kind == .album ? Int(t.trackNumber == 0 ? UInt32(i + 1) : t.trackNumber) : nil,
-                             showArtist: item.kind != .album || t.artist != page.item.subtitle)
+                             showArtist: item.kind != .album || t.artist != page.item.subtitle, showAlbum: Self.wide && item.kind == .playlist)
             .padding(.leading, Metrics.page)
             .padding(.trailing, Metrics.pageTrailing)
             .padding(.vertical, 8)
@@ -363,6 +371,12 @@ struct CollectionView: View {
             model.ask { await $0.removeSongs(playlist: item.id, keys: [row.key]) }
         }
     }
+
+    #if os(macOS)
+    private static let wide = true
+    #else
+    private static let wide = false
+    #endif
 
     /// How the songs are sorted, as the library is asked for them.
     private var order: SongOrder { SongOrder(sort: sort.core, reversed: reversed, find: "") }

@@ -74,6 +74,7 @@ struct HistoryView: View {
                                     .buttonStyle(.plain)
                                     .disabled(!p.playable)
                                     .trackMenu(p.track)
+                                    .queueSwipe(.these(ids: [p.track.id]))
                                     .accessibilityIdentifier("history.\(p.track.title)")
                             } else {
                                 Color.clear.frame(height: 48)
@@ -118,7 +119,7 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack(spacing: Metrics.artGap) {
-            ArtworkView(url: play.track.art, size: 48)
+            PlayingArt(id: play.track.id, url: play.track.art)
             VStack(alignment: .leading, spacing: 2) {
                 SongTitle(id: play.track.id, title: play.track.title)
                 Text("\(play.track.artist) · \(play.device)")
