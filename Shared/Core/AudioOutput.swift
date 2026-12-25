@@ -56,6 +56,14 @@ final class AudioOutput {
         }
     }
 
+    /// For good: another one takes over.
+    func stop() {
+        watching.forEach(NotificationCenter.default.removeObserver)
+        watching = []
+        stopping?.cancel()
+        engine.stop()
+    }
+
     // MARK: The engine
 
     private func connect() {

@@ -563,6 +563,9 @@ pub enum CoreError {
     NotSignedIn,
     #[error("Not found")]
     NotFound,
+    /// Signed in with another account than this library's: open the core again, and it has that account's own.
+    #[error("Another account")]
+    OtherAccount,
 }
 
 impl From<anyhow::Error> for CoreError {

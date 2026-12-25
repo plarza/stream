@@ -100,3 +100,23 @@ fn another_account_isnt_mixed_into_this_one() {
     wait(async { a.core.follow("somebody else".into(), log) });
     until(8, "it to be refused", || a.status().problem.is_some_and(|p| p.contains("another account")));
 }
+
+#[test]
+fn signed_out_the_accounts_songs_go_and_another_account_starts_afresh() {
+    let (mac, phone, _node) = mac_and_phone();
+    assert!(phone.core.is_for("ada").unwrap() && mac.core.is_for("ada").unwrap());
+    wait(phone.core.set_pinned(phone.item(Shelf::UploadedAlbums, "Night Drive"), true));
+    wait(phone.core.disconnect());
+    assert!(phone.songs(SongList::Uploads).is_empty() && phone.shelf(Shelf::UploadedAlbums).is_empty());
+    wait(mac.core.disconnect());
+    assert_eq!(mac.songs(SongList::Uploads).len(), 8, "a device keeps its own files");
+    // Somebody else on the same Mac: the folders are the Mac's, the rest is theirs.
+    assert!(!mac.core.is_for("bo").unwrap());
+    let mac = mac.again();
+    mac.scan();
+    assert_eq!((mac.songs(SongList::Uploads).len(), mac.pins().len(), mac.core.plays().len()), (8, 0, 0));
+    assert!(mac.core.is_for("bo").unwrap());
+    // And back.
+    assert!(!mac.core.is_for("ada").unwrap());
+    assert!(mac.again().core.is_for("ada").unwrap());
+}

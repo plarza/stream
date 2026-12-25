@@ -89,6 +89,15 @@ final class AppModel {
     /// Waits for the library: for what can come before any screen, as Siri and links do.
     func opened() async { await opening?.value }
 
+    /// The library again from the start: another account's, or the same one's.
+    func reopen() async {
+        core?.pause()
+        audio?.stop()
+        (isOpen, home, files, pages) = (false, nil, nil, [:])
+        opening = Task { await open() }
+        await opened()
+    }
+
     private func open() async {
         do { core = try await StreamCore.open(config: Self.config(), listener: bridge) } catch {
             cannotOpen = Self.message(error)
@@ -107,8 +116,10 @@ final class AppModel {
         let shares = !Self.isTesting
         #endif
         if shares {
-            nowPlaying = NowPlayingCenter()
-            nowPlaying?.attach(model: self)
+            if nowPlaying == nil {
+                nowPlaying = NowPlayingCenter()
+                nowPlaying?.attach(model: self)
+            }
             nowPlaying?.update(state: player)
         }
         playlists.follow { [core] in await core!.shelf(shelf: .playlists, find: "") }
@@ -120,13 +131,18 @@ final class AppModel {
         await core.start()
         if !Self.isTesting {
             SyncedDefaults.start(core)
-            life = Life(self)
+            if life == nil { life = Life(self) }
         }
         #if os(macOS)
         if !Self.isTesting { FolderWatcher.shared.watch(await core.folders().music) }
         #endif
-        handleLaunchArguments()
+        if !launched {
+            launched = true
+            handleLaunchArguments()
+        }
     }
+
+    @ObservationIgnored private var launched = false
 
     private static func config() -> Config {
         let fm = FileManager.default
@@ -208,8 +224,9 @@ final class AppModel {
 
     private func followHome() {
         Task {
-            let feed = await core.home()
-            while let next = try? await feed.next() { home = next }
+            let mine = core!
+            let feed = await mine.home()
+            while mine === core, let next = try? await feed.next() { if mine === core { home = next } }
         }
     }
 

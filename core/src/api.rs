@@ -366,7 +366,11 @@ impl StreamCore {
         // SAFETY: a handle is `Arc::into_raw` of the one library both are in.
         let client = unsafe { Arc::from_raw(client as *const aza_kit::AzaClient) };
         let identity = client.identity().await.ok_or_else(|| failed("not signed in"))?;
+        if !self.is_for(&identity)? {
+            return Err(CoreError::OtherAccount);
+        }
         let journal = client.journal().await.map_err(failed)?;
+        self.bring_back();
         self.use_old_node(client);
         self.follow(identity, journal);
         Ok(())
@@ -374,6 +378,7 @@ impl StreamCore {
     /// Signed out: this device keeps its own files, and stops following the account.
     pub async fn disconnect(&self) {
         self.unfollow();
+        self.put_away();
         put(&self.files.old, None);
     }
     /// The app came forward, or the network is back.

@@ -59,10 +59,16 @@ final class Life {
                 return
             }
             guard connected != identity else { return }
+            var again = false
             do {
                 try await model.core.connect(client: client.uniffiCloneHandle())
                 connected = identity
+            } catch CoreError.OtherAccount {
+                // Another account has a library of its own.
+                await model.reopen()
+                again = true
             } catch { /* No network: again once there is one. */ }
+            if again { Task { connect() } }
         }
     }
 
@@ -90,13 +96,15 @@ final class Life {
 enum SyncedDefaults {
     static let keys = ["appearance", "accent", "visualizer", "playlistSort", "playlistSortReversed"]
     /// Each key's value in UserDefaults as last sent to the core or taken from it, as JSON.
-    private static var known: [String: String] = [:]
+    private static var known: [String: String]?
 
     static func start(_ core: StreamCore) {
+        let first = known == nil
         known = core.appPreferences()
         send(core)
+        guard first else { return }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { send(core) }
+            MainActor.assumeIsolated { send(AppModel.shared.core) }
         }
     }
 
@@ -106,8 +114,8 @@ enum SyncedDefaults {
         let chosen = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") ?? [:]
         for key in keys {
             let value = json(chosen[key])
-            guard value != known[key] else { continue }
-            known[key] = value
+            guard value != known?[key] else { continue }
+            known?[key] = value
             Task { await core.setAppPreference(key: key, json: value) }
         }
     }
@@ -115,13 +123,13 @@ enum SyncedDefaults {
     /// What another device changed, from the core.
     static func take(_ core: StreamCore) {
         let prefs = core.appPreferences()
-        for key in keys where prefs[key] != known[key] {
+        for key in keys where prefs[key] != known?[key] {
             var value = prefs[key].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) }
             #if os(iOS)
             // OLED Dark is the Mac's; the iPhone's Dark is already black.
             if key == "appearance", value as? String == Appearance.Mode.oledDark.rawValue { value = Appearance.Mode.dark.rawValue }
             #endif
-            known[key] = json(value)
+            known?[key] = json(value)
             switch key {
             case "appearance": if let mode = (value as? String).flatMap(Appearance.Mode.init) { Appearance.shared.mode = mode }
             case "accent": if let accent = value as? String { Appearance.shared.accent = accent }

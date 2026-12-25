@@ -5,6 +5,7 @@
 uniffi::setup_scaffolding!("stream_bindings");
 
 mod account;
+mod accounts;
 mod api;
 mod core;
 mod decode;

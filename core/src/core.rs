@@ -171,8 +171,10 @@ impl StreamCore {
         }
         let rt = Handle::current();
         let http = reqwest::Client::builder().user_agent("Stream/2.0").connect_timeout(Duration::from_secs(8)).build()?;
-        let lib = Library::open(data.join("stream.db"), data.join("files"));
+        let (db, own) = crate::accounts::place(&data);
+        let lib = Library::open(db, own);
         lib.sync.ready().await?;
+        crate::accounts::begin(&data, &lib);
         crate::import::run(&lib, &config, &*listener).await?;
 
         let instead = |k: &str| config.instead.get(k).cloned();
