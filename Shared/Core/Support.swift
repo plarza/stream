@@ -13,6 +13,9 @@ enum Format {
     }
 }
 
+/// An album's, playlist's or artist's page as the core gives it, not AzaUI's view of that name.
+typealias Page = StreamBindings.Page
+
 extension Item: Identifiable {}
 extension Track: Identifiable {}
 
