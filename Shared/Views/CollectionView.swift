@@ -120,13 +120,12 @@ struct CollectionView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if item.isOwnPlaylist {
-                    OwnPlaylistMenu(item: shown, copies: page?.copies ?? []) { dismiss() }
+                    OwnPlaylistMenu(item: shown, copies: page?.copies ?? []) { dismiss() }.tint(.primary)
                 } else {
-                    Menu("More", systemImage: "ellipsis") { SongMenu(item: shown) }.accessibilityIdentifier("collection.more")
+                    Menu("More", systemImage: "ellipsis") { SongMenu(item: shown) }.tint(.primary).accessibilityIdentifier("collection.more")
                 }
             }
         }
-        .tint(.primary)
         #endif
         #if os(iOS)
         .fullScreenCover(isPresented: $showCover) {

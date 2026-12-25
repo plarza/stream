@@ -27,8 +27,6 @@ aza-swift = { path = ".deps/sync/.deps/protocol/crates/aza-swift" }
 
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
 strip = "debuginfo"
 
 [profile.dev.package."*"]

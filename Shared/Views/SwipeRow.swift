@@ -1,3 +1,4 @@
+import AzaUI
 import StreamBindings
 import SwiftUI
 
@@ -59,6 +60,7 @@ private struct Stage<Row: View>: View, Animatable {
     let done: Bool
     let row: Row
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accent) private var accent
 
     var animatableData: CGFloat {
         get { at }
@@ -86,7 +88,7 @@ private struct Stage<Row: View>: View, Animatable {
 
     private var capsule: some View {
         let on = abs(at) >= Swipe.mark || done, right = at > 0
-        let ground: AnyShapeStyle = right ? AnyShapeStyle(.tint) : AnyShapeStyle(.red)
+        let ground: AnyShapeStyle = right ? AnyShapeStyle(accent) : AnyShapeStyle(.red)
         return HStack(spacing: 6) {
             if !right, on, !done { Text("Remove").font(.subheadline.weight(.semibold)).fixedSize() }
             Image(systemName: done ? "checkmark" : right ? "text.line.first.and.arrowtriangle.forward" : "minus.circle").font(.system(size: 15, weight: .semibold))
