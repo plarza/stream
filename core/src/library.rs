@@ -140,7 +140,7 @@ CREATE TABLE misses (id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT R
 CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
 
 -- Files of this device whose songs it wrote, and whether the account's engine has seen to the file.
-CREATE TABLE given (hash TEXT PRIMARY KEY, sent INTEGER NOT NULL DEFAULT 0) STRICT, WITHOUT ROWID;
+CREATE TABLE given (hash TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 -- Songs of other devices that changed and aren't in `tracks` as they are now.
 CREATE TABLE arrived (hash TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 CREATE TRIGGER songs_in AFTER INSERT ON songs BEGIN INSERT OR IGNORE INTO arrived VALUES (new.id); END;

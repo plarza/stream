@@ -34,6 +34,8 @@ pub trait Listener: Send + Sync {
     fn downloads_changed(&self, status: DownloadStatus);
     /// Files scanned, sent or arrived: `files_status` says how it stands.
     fn files_changed(&self);
+    /// The account turned this device away for good: it was signed out from the aza app.
+    fn signed_out(&self);
     /// `preferences` or `app_preferences` changed, here or on another device.
     fn settings_changed(&self);
     /// Something to say, in words for people.
@@ -94,6 +96,8 @@ pub struct StreamCore {
     pub(crate) refreshed: Mutex<Option<std::time::Instant>>,
     pub(crate) scan: Scan,
     pub(crate) sending: Notify,
+    /// Files the engine hasn't been pointed at yet, and their bytes.
+    pub(crate) to_give: Mutex<(u32, u64)>,
     pub(crate) syncing: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub(crate) files_problem: Mutex<Option<String>>,
     /// The song autoplay last looked for others after.
@@ -213,6 +217,7 @@ impl StreamCore {
             refreshed: Mutex::default(),
             scan: Scan::default(),
             sending: Notify::new(),
+            to_give: Mutex::default(),
             syncing: Mutex::default(),
             files_problem: Mutex::default(),
             autoplay_after: AtomicU64::new(0),

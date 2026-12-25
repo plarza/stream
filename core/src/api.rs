@@ -355,7 +355,7 @@ impl StreamCore {
         .await;
     }
     pub async fn files_status(&self) -> FilesStatus {
-        self.files_state()
+        self.files_state().await
     }
 
     // ---- accounts and settings ----------------------------------------------------------------
@@ -585,6 +585,16 @@ impl PageFeed {
 /// The same lists without a window, for tests.
 #[doc(hidden)]
 impl StreamCore {
+    /// Whether every song's file is here or known to be in the account.
+    pub async fn all_sent(&self) -> bool {
+        for hash in self.lib.read(|db| db.query("SELECT id FROM songs", (), |r| r.get::<_, String>(0))) {
+            if !matches!(self.lib.sync.file(&hash).await, Ok(aza_sync::FileState::Here(_) | aza_sync::FileState::Remote { .. })) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn is_connected(&self) -> bool {
         held(&self.session).is_some()
     }

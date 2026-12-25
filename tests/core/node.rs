@@ -37,7 +37,7 @@ fn a_library_goes_through_the_real_node_and_plays_from_it() {
         phone.core.clone().connect(Arc::into_raw(signed_in(&mut app).await) as u64).await.unwrap();
         app
     });
-    until(32, "the files to be sent", || mac.status().to_send == 0 && mac.status().used > 0);
+    until(32, "the files to be sent", || mac.status().to_send == 0 && wait(mac.core.all_sent()));
     until(32, "the songs", || phone.songs(SongList::Uploads).len() == 8);
     let mut ear = Ear::on(&phone, 44_100);
     phone.play(SongList::These { ids: vec![phone.song("Tunnel").id] }, None);

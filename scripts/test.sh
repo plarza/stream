@@ -91,8 +91,7 @@ if changed $T/.core core/src core/Cargo.toml Cargo.lock deps.lock || [[ ! -d App
 fi
 
 budget 60 "boot simulator" $T/boot.log xcrun simctl bootstatus "$SIM" -b
-# A booted simulator is a whole iOS left running: about a tenth of a core each, for as long as it's up.
-trap 'xcrun simctl shutdown "$SIM" >/dev/null 2>&1 || true' EXIT
+# Left booted for the next run: starting one costs minutes of processor time, leaving it a tenth of a core.
 
 run() {
   xcodebuild -project Stream.xcodeproj -scheme Stream-iOS -destination "platform=iOS Simulator,id=$SIM" \

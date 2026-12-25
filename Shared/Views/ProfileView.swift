@@ -278,6 +278,14 @@ struct ProfileView: View {
                         Text("\(Format.bytes(f.used)) of \(Format.bytes(bytes))").monospacedDigit()
                     }
                 }
+                if !f.lost.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(f.lost.count == 1 ? "1 song wasn’t sent: its file is gone" : "\(f.lost.count) songs weren’t sent: their files are gone")
+                        Text(f.lost.prefix(8).joined(separator: "\n") + (f.lost.count > 8 ? "\nand \(f.lost.count - 8) more" : ""))
+                            .font(.footnote).foregroundStyle(.primary.opacity(0.6))
+                    }
+                    .accessibilityIdentifier("node.lost")
+                }
                 if f.songs > 0 {
                     LabeledContent("From your other devices") {
                         Text(f.downloaded > 0 ? "\(f.songs) songs, \(f.downloaded) downloaded" : "\(f.songs) songs")

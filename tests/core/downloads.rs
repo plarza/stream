@@ -18,9 +18,7 @@ pub fn mac_and_phone() -> (Device, Device, Node) {
     phone.join(&node, 2);
     until(16, "the songs on the iPhone", || phone.songs(SongList::Uploads).len() == 8);
     // Word that a song is there may come after the song itself.
-    let songs = walkdir::WalkDir::new(library()).into_iter().flatten().filter(|e| e.path().extension().is_some_and(|x| x != "jpg" && x != "lrc"));
-    let bytes: u64 = songs.map(|e| e.metadata().unwrap().len()).sum();
-    until(16, "word that the files are there", || phone.status().used >= bytes);
+    until(16, "word that the files are there", || wait(phone.core.all_sent()));
     (mac, phone, node)
 }
 
@@ -104,6 +102,30 @@ fn a_download_waits_out_the_network_goes_on_after_a_restart_and_can_be_stopped()
     let file = wait(d.core.file_path(ids[0].clone())).unwrap();
     assert!(file.ends_with("Spotify/Neon Coast - A [a].ogg"), "{file}");
     assert!(d.events.said().is_empty(), "{:?}", d.events.said());
+}
+
+#[test]
+fn your_files_are_sent_from_where_they_are_and_one_that_went_goes_once_its_back() {
+    let node = Node::new(now(), 1 << 23);
+    let folder = tempfile::tempdir().unwrap();
+    let from = std::path::Path::new(&library()).join("Neon Coast - Night Drive");
+    for f in ["01 Neon Lights.flac", "02 Tunnel.flac"] {
+        std::fs::copy(from.join(f), folder.path().join(f)).unwrap();
+    }
+    let mac = Device::new(Default::default());
+    wait(mac.core.clone().set_music_folders(vec![folder.path().display().to_string()]));
+    until(8, "two songs", || mac.songs(SongList::Uploads).len() == 2 && !mac.status().scanning);
+    // Gone between the scan and the sending, as when a disk is pulled out.
+    std::fs::rename(folder.path().join("02 Tunnel.flac"), folder.path().join("away")).unwrap();
+    mac.join(&node, 1);
+    until(16, "the other to be sent", || mac.status().to_send <= 1 && node.files() > 0);
+    assert!(folder.path().join("01 Neon Lights.flac").exists(), "never moved");
+    let copies = walkdir::WalkDir::new(mac.dir.path()).into_iter().flatten().filter(|e| e.metadata().is_ok_and(|m| m.len() > 1 << 16)).filter(|e| e.path().extension().is_none_or(|x| x != "db" && x != "db-wal"));
+    assert_eq!(copies.map(|e| e.path().display().to_string()).collect::<Vec<_>>(), Vec::<String>::new(), "never copied");
+    std::fs::rename(folder.path().join("away"), folder.path().join("02 Tunnel.flac")).unwrap();
+    wait(mac.core.clone().scan());
+    until(16, "it too, once it's back", || wait(mac.core.all_sent()));
+    assert!(mac.status().lost.is_empty() && mac.status().to_send == 0);
 }
 
 #[test]

@@ -606,6 +606,7 @@ nonisolated final class Bridge: Listener, @unchecked Sendable {
     func accountChanged(state: AccountState) { tell { $0.account = state } }
     func downloadsChanged(status: DownloadStatus) { tell { $0.downloadsChanged(status) } }
     func filesChanged() { tell { $0.filesChanged() } }
+    func signedOut() { Task { @MainActor in Account.shared.turnedAway() } }
     func settingsChanged() { tell { if $0.isOpen { $0.settingsChanged() } } }
     func message(text: String) { tell { $0.show(text) } }
 

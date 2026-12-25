@@ -47,6 +47,7 @@ impl Listener for Events {
     fn account_changed(&self, _: AccountState) {}
     fn downloads_changed(&self, _: DownloadStatus) {}
     fn files_changed(&self) {}
+    fn signed_out(&self) {}
     fn settings_changed(&self) {}
     fn message(&self, text: String) {
         self.messages.lock().unwrap().push(text);

@@ -95,7 +95,7 @@ fn another_account_isnt_mixed_into_this_one() {
     let node = Node::new(now(), 1 << 23);
     let a = Device::mac();
     a.join(&node, 1);
-    until(16, "the files to go", || a.status().to_send == 0 && a.status().used > 0);
+    until(16, "the files to go", || wait(a.core.all_sent()) && a.status().to_send == 0);
     let log = node.client(2);
     wait(async { a.core.follow("somebody else".into(), log) });
     until(8, "it to be refused", || a.status().problem.is_some_and(|p| p.contains("another account")));

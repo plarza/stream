@@ -32,9 +32,6 @@ struct NowPlaying {
     device: String,
 }
 
-/// Bytes of files waiting to be sent from other disks at once: those take up room here meanwhile.
-const AT_ONCE: u64 = 1 << 30;
-
 impl StreamCore {
     /// Follows what changes in the library, whichever device changed it.
     pub(crate) fn watch(self: &Arc<Self>) {
@@ -401,18 +398,25 @@ impl StreamCore {
     /// Keeps this device and an account the same from now on.
     pub fn follow<L: Log>(self: &Arc<Self>, identity: String, log: L) {
         let (sync, weak) = (self.lib.sync.clone(), Arc::downgrade(self));
+        // Until it's known which of them the account has.
+        let yours = self.yours();
+        *lock(&self.to_give) = (yours.len() as u32, yours.iter().map(|s| s.2).sum());
         let run = self.rt.spawn(async move {
             let going = sync.run(&identity, log);
             let send = async {
+                // What the account has is known once its changes are in: until then everything would look unsent.
+                for _ in 0..256 {
+                    match weak.upgrade().map(|me| me.lib.sync.status().state) {
+                        Some(aza_sync::State::Idle | aza_sync::State::Full) | None => break,
+                        _ => tokio::time::sleep(Duration::from_millis(256)).await,
+                    }
+                }
                 loop {
                     let Some(me) = weak.upgrade() else { break };
-                    let wait = me.send_files().await;
-                    drop(me);
-                    let Some(me) = weak.upgrade() else { break };
-                    tokio::select! {
-                        () = me.sending.notified() => {}
-                        () = tokio::time::sleep(wait) => {}
-                    }
+                    me.send_files().await;
+                    me.listener.files_changed();
+                    // Again after a scan, and now and then for what the account turned out to have lost.
+                    let _ = tokio::time::timeout(Duration::from_secs(4096), me.sending.notified()).await;
                 }
                 std::future::pending::<()>().await
             };
@@ -421,6 +425,10 @@ impl StreamCore {
                 () = send => return,
             };
             if let Some(me) = weak.upgrade() {
+                // Only when the account's home turned this device away for good.
+                if me.lib.sync.status().state == aza_sync::State::SignedOut {
+                    me.listener.signed_out();
+                }
                 *lock(&me.files_problem) = Some(end.to_string());
                 me.listener.files_changed();
             }
@@ -436,73 +444,55 @@ impl StreamCore {
         }
     }
 
-    /// Gives the account the files it hasn't got, and answers when to look again. On the disk the
-    /// library is on, a copy is a clone and takes no room; from another disk only some go at once.
-    async fn send_files(&self) -> Duration {
-        let hour = Duration::from_secs(4096);
-        let some = self.lib.read(|db| {
+    /// Files of yours here that belong in the account.
+    fn yours(&self) -> Vec<(String, String, u64)> {
+        self.lib.read(|db| {
             db.query(
-                "SELECT t.hash, t.path, ifnull(t.size, 0) FROM tracks t JOIN songs s ON s.id = t.hash LEFT JOIN given g ON g.hash = t.hash
-                 WHERE t.path IS NOT NULL AND ifnull(g.sent, 0) = 0 ORDER BY t.album_id, t.disc_no, t.track_no",
+                "SELECT t.hash, t.path, ifnull(t.size, 0) FROM tracks t JOIN songs s ON s.id = t.hash WHERE t.path IS NOT NULL ORDER BY t.album_id, t.disc_no, t.track_no",
                 (),
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u64)),
             )
-        });
-        let mut away = 0;
-        let mut waiting = false;
-        for (hash, path, size) in some {
+        })
+    }
+
+    /// Points the engine at the files the account hasn't got, where they are: it sends them from there and never touches
+    /// them. One that moved is given again from its new place, one that changed has another hash and is another song.
+    async fn send_files(&self) {
+        let mut some = vec![];
+        for (hash, path, size) in self.yours() {
             match self.lib.sync.file(&hash).await {
-                // Sent from here or from another device.
-                Ok(aza_sync::FileState::Remote { .. }) => self.sent(&hash),
-                Ok(aza_sync::FileState::Here(copy)) => {
-                    if same_disk(&copy, path.as_ref()) {
-                        self.sent(&hash);
-                    } else if self.lib.sync.unload(&hash).await == Ok(true) {
-                        self.sent(&hash);
-                    } else {
-                        (away, waiting) = (away + size, true);
-                    }
-                }
-                Ok(aza_sync::FileState::Waiting) => {
-                    if away >= AT_ONCE {
-                        waiting = true;
-                        break;
-                    }
-                    if !same_disk(&self.lib.files, path.as_ref()) {
-                        (away, waiting) = (away + size, true);
-                    }
-                    // One that changed since the scan has another hash, and nothing names it: the next scan sees to it.
-                    if self.lib.sync.add_file(path.as_ref()).await.is_err() {
-                        aza_rt::warn!("a file couldn't be given to the account");
-                    } else if same_disk(&self.lib.files, path.as_ref()) {
-                        self.sent(&hash);
-                    }
-                }
-                Err(_) => break,
+                Ok(aza_sync::FileState::Waiting) => some.push((path, size)),
+                Ok(_) => {}
+                Err(_) => return,
             }
         }
-        self.listener.files_changed();
-        if waiting { Duration::from_secs(16) } else { hour }
+        let mut left = (some.len() as u32, some.iter().map(|s| s.1).sum::<u64>());
+        *lock(&self.to_give) = left;
+        for (path, size) in some {
+            if self.lib.sync.add_file_at(path.as_ref()).await.is_err() {
+                aza_rt::warn!("a file couldn't be given to the account");
+            }
+            left = (left.0 - 1, left.1.saturating_sub(size));
+            *lock(&self.to_give) = left;
+            if left.0 % 64 == 0 {
+                self.listener.files_changed();
+            }
+        }
     }
 
-    /// The account has it, or the engine sees to that.
-    fn sent(&self, hash: &str) {
-        let hash = hash.to_owned();
-        self.lib.write(move |tx| tx.run("INSERT INTO given VALUES (?1, 1) ON CONFLICT (hash) DO UPDATE SET sent = 1", [hash]));
-    }
-
-    pub(crate) fn files_state(&self) -> FilesStatus {
+    pub(crate) async fn files_state(&self) -> FilesStatus {
         let mut s = self.lib.read(|db| {
             let sums = |sql: &str| Ok::<_, aza_store::Error>(db.one(sql, (), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?.unwrap_or_default());
-            // What the engine has and hasn't sent, by its own tables.
-            let (to_send, bytes) = sums(
-                "SELECT count(*), ifnull(sum(f.size), 0) FROM _sync_files f JOIN songs s ON s.id = f.hash
-                 WHERE NOT EXISTS (SELECT 1 FROM _files WHERE id = f.hash AND ref IS NOT NULL AND ifnull(missing, 0) <= ifnull(sent, 0))",
-            )?;
-            let (_, used) = sums("SELECT count(*), ifnull(sum(size), 0) FROM _files WHERE ref IS NOT NULL")?;
+            let (_, all) = sums("SELECT count(*), ifnull(sum(size), 0) FROM songs")?;
             let (songs, downloaded) = sums("SELECT count(*), ifnull(sum(kept > ''), 0) FROM tracks WHERE source = 0 AND path IS NULL")?;
-            Ok(FilesStatus { to_send: to_send as u32, bytes_to_send: bytes as u64, used: used as u64, songs: songs as u32, downloaded: downloaded as u32, ..Default::default() })
+            Ok(FilesStatus { used: all as u64, songs: songs as u32, downloaded: downloaded as u32, ..Default::default() })
         });
+        let (out, give) = (self.lib.sync.outgoing().await.unwrap_or_default(), *lock(&self.to_give));
+        (s.to_send, s.bytes_to_send) = (out.files as u32 + give.0, out.bytes + give.1);
+        s.used = s.used.saturating_sub(s.bytes_to_send);
+        // Of those that went or changed on their way: not the ones that are here again, in another place or as another song.
+        let gone = self.lib.sync.lost_files().await.unwrap_or_default();
+        s.lost = gone.into_iter().filter(|(_, p)| !p.exists()).filter_map(|(_, p)| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
         s.scanning = self.scan.running.load(Ordering::Acquire);
         (s.scanned, s.to_scan) = (self.scan.done.load(Ordering::Relaxed), self.scan.total.load(Ordering::Relaxed));
         s.problem = lock(&self.files_problem).clone().or_else(|| self.lib.sync.status().problem);
@@ -512,12 +502,6 @@ impl StreamCore {
     pub(crate) fn lastfm_settings(key: &str, secret: &str) -> Value {
         json!({ "key": key.trim(), "secret": secret.trim() })
     }
-}
-
-fn same_disk(a: &std::path::Path, b: &std::path::Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let disk = |p: &std::path::Path| p.ancestors().find_map(|p| p.metadata().ok()).map(|m| m.dev());
-    disk(a) == disk(b)
 }
 
 /// A song as a service would describe it, from how another device had it.

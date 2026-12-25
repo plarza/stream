@@ -527,6 +527,8 @@ pub struct FilesStatus {
     /// Songs from your other devices, and how many of them are downloaded here.
     pub songs: u32,
     pub downloaded: u32,
+    /// Files that went or changed before they were sent, by name: the account hasn't got them.
+    pub lost: Vec<String>,
     pub problem: Option<String>,
 }
 
