@@ -119,14 +119,20 @@ private struct Pull: UIGestureRecognizerRepresentable {
             return abs(v.x) > 1.5 * abs(v.y) && (v.x > 0 || leftToo)
         }
 
-        /// Back's own swipe at the edge goes first.
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-            other is UIScreenEdgePanGestureRecognizer
+        /// Going back has two swipes: from the screen's edge, and since iOS 26 from anywhere on the page.
+        private func back(_ g: UIGestureRecognizer) -> UINavigationController? {
+            sequence(first: g.view as UIResponder?, next: { $0?.next }).lazy.compactMap { $0 as? UINavigationController }.first
         }
 
-        /// What else pans here waits to hear that this isn't a pull; up and down, that's at once.
+        /// The one from the edge goes first.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+            other === back(g)?.interactivePopGestureRecognizer
+        }
+
+        /// The one from anywhere, and what else pans here, waits to hear that this isn't a pull: up and down, that's at once.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer)
+            let back = back(g)
+            return other === back?.interactiveContentPopGestureRecognizer || (other is UIPanGestureRecognizer && other !== back?.interactivePopGestureRecognizer)
         }
     }
 

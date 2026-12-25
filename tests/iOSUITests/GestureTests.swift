@@ -7,8 +7,12 @@ final class GestureTests: StreamUITestCase {
         wait(el("library.Uploads")).tap()
         wait(el("pill.Albums")).tap()
         wait(el("row.Night Drive")).tap()
-        wait(el("collection.play")).tap()
+        // The song, not Play: that would only go on with what the test before left.
+        wait(el("track.Neon Lights")).tap()
         waitLabel(el("mini.title"), "Neon Lights")
+        // The fixtures are six seconds long: paused, what's queued stays queued.
+        el("mini.playPause").tap()
+        waitLabel(el("mini.playPause"), "Play")
     }
 
     private func pull(_ row: String, by points: CGFloat, from x: CGFloat = 0.4, velocity: XCUIGestureVelocity = 180, hold: TimeInterval = 0.4) {
