@@ -224,3 +224,58 @@ fn files_from_the_first_days_become_downloads() {
     });
     until(8, "the file to be found", || d.titles(SongList::Downloaded).contains(&"Neon Lights".into()));
 }
+
+/// 8,000 songs, a play for every quarter of an hour he was awake for five years, and a playlist of 2,000.
+fn five_years(dir: &Path, _: &crate::device::Events) {
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    let mut db = Connection::open(dir.join("data/library.sqlite")).unwrap();
+    db.execute_batch(OLD).unwrap();
+    let tx = db.transaction().unwrap();
+    let id = |n: u32| if n % 2 == 0 { format!("spotify:track:t{n}") } else { format!("local:track:{n}") };
+    for n in 0..8000u32 {
+        let hash = (n % 2 == 1).then(|| format!("{n:064}"));
+        tx.execute("INSERT INTO tracks (id, source, rel_path, title, artist, artist_id, album, album_id, duration_ms, size, added_at, hash, remote) VALUES (?1, ?2, ?3, ?4, 'Lumen', 'spotify:artist:lumen', 'Dusk', 'spotify:album:dusk', 6000, 9, ?5, ?6, ?7)",
+            params![id(n), 1 - n % 2, hash.as_ref().map(|_| format!("{n}.flac")), format!("Song {n}"), n, hash, n % 2]).unwrap();
+    }
+    for n in 0..73_000u32 {
+        let song = n * 7 % 8000;
+        let hash = (song % 2 == 1).then(|| format!("{song:064}"));
+        let service = if song % 2 == 0 { "Spotify" } else { "Local" };
+        tx.execute("INSERT INTO plays VALUES ('00000000000000aa', 'iPhone', ?1, ?2, ?3)", params![1_600_000_000 + i64::from(n) * 900, track(&id(song), service, &format!("Song {song}")).to_string(), hash]).unwrap();
+    }
+    let songs: Vec<_> = (0..2000u32).map(|n| json!({ "key": format!("k{n:05}"), "title": format!("Song {n}"), "artist": "Lumen", "duration_ms": 6000,
+        "spotify": (n % 2 == 0).then(|| id(n)), "hash": (n % 2 == 1).then(|| format!("{n:064}")) })).collect();
+    tx.execute("INSERT INTO own_playlists VALUES ('long', ?1, 0)", [json!({ "name": "Long", "songs": songs }).to_string()]).unwrap();
+    tx.execute("INSERT INTO kv VALUES ('device.id', '00000000000000aa')", ()).unwrap();
+    tx.commit().unwrap();
+}
+
+#[test]
+fn five_years_of_music_open_at_once() {
+    let d = Device::new(Setup { phone: true, before: &five_years, ..Default::default() });
+    // What a page asks for before its first frame. A build for tests is several times slower than the app's.
+    let quick = |what: &str, f: &mut dyn FnMut()| {
+        let best = (0..3).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed() }).min().unwrap();
+        println!("{what}: {best:?}");
+        assert!(best.as_millis() < 128, "{what} took {best:?}");
+    };
+    let plays = d.core.placed_plays();
+    quick("History's length", &mut || assert_eq!(plays.count(), 73_000));
+    quick("its first rows", &mut || assert_eq!(plays.rows(0, 32)[0].as_ref().unwrap().track.title, format!("Song {}", 72_999 * 7 % 8000)));
+    wait(plays.learn());
+    quick("its last rows", &mut || assert_eq!(plays.rows(72_990, 32).into_iter().flatten().last().unwrap().track.title, "Song 0"));
+    quick("its days", &mut || assert!(d.core.days_now().len() > 700));
+    let songs = d.core.placed_songs(SongList::Uploads, SongOrder::default());
+    quick("the songs", &mut || assert_eq!((songs.count(), songs.rows(0, 32).len()), (4000, 32)));
+    let list = d.item(Shelf::Playlists, "Long").id;
+    let long = d.core.placed_songs(Device::of(&list), SongOrder::default());
+    quick("a long playlist", &mut || assert_eq!((long.count(), long.rows(0, 32)[31].as_ref().unwrap().track.title.as_str()), (2000, "Song 31")));
+    quick("its page", &mut || assert_eq!(d.core.page_now(list.clone()).unwrap().songs, 2000));
+    quick("Home", &mut || drop(wait(d.core.home_now())));
+    // And the live list the screen goes on with.
+    let live = wait(d.core.history());
+    let t = std::time::Instant::now();
+    assert!(wait(live.next()).unwrap().is_some());
+    println!("History, live: {:?}", t.elapsed());
+    assert!(t.elapsed().as_millis() < 512, "{:?}", t.elapsed());
+}

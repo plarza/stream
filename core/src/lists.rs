@@ -14,11 +14,13 @@ pub struct Listing {
     pub values: Vec<Value>,
     order: &'static str,
     newest: bool,
+    /// Its length, where that can be told without making the rows.
+    length: Option<&'static str>,
 }
 
 impl Listing {
     fn new(order: &'static str) -> Listing {
-        Listing { sql: String::new(), values: vec![], order, newest: false }
+        Listing { sql: String::new(), values: vec![], order, newest: false, length: None }
     }
 
     fn bind(&mut self, v: impl Into<Value>) -> String {
@@ -30,7 +32,16 @@ impl Listing {
     pub fn view(self, limit: u32) -> View {
         let q = Query::new(&self.sql, self.values).key("key");
         let q = if self.newest { q.newest(self.order) } else { q.oldest(self.order) };
-        View::new(q, Window::At { offset: 0, limit }).counted()
+        let view = View::new(q, Window::At { offset: 0, limit });
+        match self.length {
+            Some(sql) => view.counted_by(sql, []),
+            None => view.counted(),
+        }
+    }
+
+    /// The statement that counts it, and whether it takes the list's values.
+    pub fn count(&self) -> (String, bool) {
+        self.length.map_or_else(|| (format!("SELECT count(*) FROM ({})", self.sql), true), |sql| (sql.into(), false))
     }
 
     /// All of it, in order.
@@ -55,7 +66,9 @@ fn off(prefs: &Preferences) -> String {
 /// on, SoundCloud's last, since those are fetched whole first; or any copy at all.
 fn best_copy(prefs: &Preferences) -> String {
     format!(
-        "SELECT x.n FROM tracks x WHERE x.hash = e.song ->> 'hash' OR x.id = e.song ->> 'spotify' OR x.id = e.song ->> 'soundcloud'
+        // Each looked up by its own index: joined by OR, every song would be read for each of the playlist's.
+        "SELECT x.n FROM tracks x WHERE x.n IN (SELECT n FROM tracks WHERE hash = e.song ->> 'hash' UNION ALL
+            SELECT n FROM tracks WHERE id = e.song ->> 'spotify' UNION ALL SELECT n FROM tracks WHERE id = e.song ->> 'soundcloud')
          ORDER BY x.source IN ({}), x.source = 2, x.good DESC, x.path IS NULL LIMIT 1",
         off(prefs)
     )
@@ -153,8 +166,10 @@ pub fn shelf(shelf: Shelf, find: &str, prefs: &Preferences) -> Listing {
 /// this device. `p` is `plays`, `me` this device's ID.
 fn played(me: &str) -> String {
     format!(
-        "plays p LEFT JOIN tracks t ON t.n = (SELECT x.n FROM tracks x WHERE x.hash = p.hash
-            OR (x.id = p.track ->> 'id' AND (x.source > 0 OR (p.hash IS NULL AND p.id LIKE {me} || '/%'))) ORDER BY x.path IS NULL LIMIT 1)"
+        // Two questions and not one with an OR: that would read every song for every play.
+        "plays p LEFT JOIN tracks t ON t.n = coalesce(
+            (SELECT x.n FROM tracks x WHERE x.hash = p.hash ORDER BY x.path IS NULL LIMIT 1),
+            (SELECT x.n FROM tracks x WHERE x.id = p.track ->> 'id' AND (x.source > 0 OR (p.hash IS NULL AND p.id LIKE {me} || '/%'))))"
     )
 }
 
@@ -162,6 +177,7 @@ fn played(me: &str) -> String {
 /// play. One whose song is gone is as it was noted.
 pub fn history(me: &str) -> Listing {
     let mut l = Listing::new("at, key");
+    l.length = Some("SELECT count(*) FROM plays");
     let me = l.bind(me.to_owned());
     // "Local" for a file; anything else plays from its service, here or not.
     let source = "CASE p.track ->> 'source' WHEN 'Local' THEN 0 WHEN 'SoundCloud' THEN 2 ELSE 1 END";

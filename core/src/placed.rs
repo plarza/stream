@@ -18,6 +18,7 @@ type Made<T> = aza_store::rusqlite::Result<T>;
 struct Placed {
     lib: Arc<Library>,
     sql: String,
+    count: (String, bool),
     values: Vec<Value>,
     /// Every row's key in order, once `learn` has read them.
     keys: OnceLock<Vec<String>>,
@@ -25,14 +26,15 @@ struct Placed {
 
 impl Placed {
     fn new(lib: &Arc<Library>, l: Listing) -> Placed {
-        Placed { lib: lib.clone(), sql: l.ordered(), values: l.values, keys: OnceLock::new() }
+        Placed { lib: lib.clone(), sql: l.ordered(), count: l.count(), values: l.values, keys: OnceLock::new() }
     }
 
     fn count(&self) -> u32 {
         if let Some(k) = self.keys.get() {
             return k.len() as u32;
         }
-        let (sql, values) = (format!("SELECT count(*) FROM ({})", self.sql), self.values.clone());
+        let (sql, all) = self.count.clone();
+        let values = if all { self.values.clone() } else { vec![] };
         self.lib.read(move |db| Ok(db.one(&sql, params_from_iter(&values), |r| r.get::<_, i64>(0))?.unwrap_or(0) as u32))
     }
 
