@@ -9,4 +9,4 @@ iOS/Stream.entitlements
 /target/
 /bench/before/target/
 /.deps/
-/Core/
+/Apple/

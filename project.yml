@@ -10,7 +10,7 @@ packages:
   AzaUI: { path: .deps/ui }
   AzaMedia: { path: .deps/media }
   # `cargo xtask apple`: the core, with aza-store, aza-sync and AzaKit in one library. The folder's name makes it AzaUI's AzaKit too.
-  Core: { path: Core/protocol }
+  Core: { path: Apple/protocol }
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
@@ -90,6 +90,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.stream.tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Stream.app/Stream
+        BUNDLE_LOADER: $(TEST_HOST)
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1"
   StreamUITests-iOS:

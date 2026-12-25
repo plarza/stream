@@ -84,8 +84,8 @@ print(best[2], best[3])')
 fi
 
 ./deps.sh
-# Core/ holds what was asked for last: `cargo xtask apple` makes it whole again.
-if changed $T/.core core/src core/Cargo.toml Cargo.lock deps.lock || [[ ! -d Core/protocol/Library.xcframework/ios-arm64-simulator ]]; then
+# Apple/ holds what was asked for last: `cargo xtask apple` makes it whole again.
+if changed $T/.core core/src core/Cargo.toml Cargo.lock deps.lock || [[ ! -d Apple/protocol/Library.xcframework/ios-arm64-simulator ]]; then
   budget 1024 "core for the Simulator" $T/core.log cargo xtask apple --dev --only sim || { tail -20 $T/core.log; exit 1; }
   touch $T/.core
 fi

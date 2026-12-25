@@ -99,7 +99,8 @@ struct WhenOpen<Content: View>: View {
 
     var body: some View {
         if model.isOpen {
-            content
+            // The colour as it was picked, as Stream always had it: AzaUI's own is darkened to be read as text.
+            content.tint(Appearance.shared.fill)
         } else if let why = model.cannotOpen {
             ContentUnavailableView("Couldn’t open your library", systemImage: "exclamationmark.triangle", description: Text(why))
         } else {

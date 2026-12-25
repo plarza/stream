@@ -27,7 +27,10 @@ struct PlayingTests {
     }
 
     private func playing() async {
-        await until("the library is read") { !(await core.filesStatus().scanning) && !(await core.rows(list: .uploads, order: .own, at: [0])).isEmpty }
+        await until("the library is read") {
+            if await core.filesStatus().scanning { return false }
+            return await !core.rows(list: .uploads, order: .own, at: [0]).isEmpty
+        }
         model.play(.uploads)
         await until("playing") { model.player.status == .playing }
         let from = core.positionMs()
@@ -128,7 +131,18 @@ struct PlayingTests {
     private static let wav: Data = {
         let frames = 2756
         func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
-        return Data("RIFF".utf8) + le(UInt32(36 + frames * 2)) + Data("WAVEfmt ".utf8) + le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1))
-            + le(UInt32(44100)) + le(UInt32(88200)) + le(UInt16(2)) + le(UInt16(16)) + Data("data".utf8) + le(UInt32(frames * 2)) + Data(count: frames * 2)
+        var out = Data("RIFF".utf8)
+        out += le(UInt32(36 + frames * 2))
+        out += Data("WAVEfmt ".utf8)
+        out += le(UInt32(16))
+        out += le(UInt16(1))
+        out += le(UInt16(1))
+        out += le(UInt32(44100))
+        out += le(UInt32(88200))
+        out += le(UInt16(2))
+        out += le(UInt16(16))
+        out += Data("data".utf8)
+        out += le(UInt32(frames * 2))
+        return out + Data(count: frames * 2)
     }()
 }

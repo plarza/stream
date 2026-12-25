@@ -323,7 +323,7 @@ project.yml           XcodeGen project: Stream-iOS, Stream-macOS and the tests
 Shared/               SwiftUI views and app model used by both apps
 iOS/, macOS/          each app's entry point and platform extras
 core/                 the Rust core (stream-core, UniFFI)
-swift/, xtask/        the one library the apps link, and `cargo xtask apple`, which makes Core/
+swift/, xtask/        the one library the apps link, and `cargo xtask apple`, which makes Apple/
 bench/                the core's costs; bench/before runs the core of the app before under them
 vendor/               librespot-core, with an iPhone that says it's a Mac and one TLS
 tests/                the core's tests, the app's, UI tests and fixture music
