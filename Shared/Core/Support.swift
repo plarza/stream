@@ -205,16 +205,6 @@ struct Toast: View {
     }
 }
 
-/// Scroll-in effect for grid tiles and rows: a touch of scale and fade at the edges.
-extension View {
-    func scrollPolish() -> some View {
-        scrollTransition(.interactive, axis: .vertical) { content, phase in
-            // Only a fade: scaling a full-width row pulls its leading edge in, out of line.
-            content.opacity(phase.isIdentity ? 1 : 0.6)
-        }
-    }
-}
-
 /// Text that opens a page (an artist's name): plain, underlined under the pointer.
 struct TextLinkStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {

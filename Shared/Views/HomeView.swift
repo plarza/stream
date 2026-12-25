@@ -41,7 +41,6 @@ struct HomeView: View {
                                     .accessibilityIdentifier("recent.\(item.title)")
                                 if item.kind != .track { PlayButton(item: item) }
                             }
-                            .scrollPolish()
                         }
                     }
                 }
