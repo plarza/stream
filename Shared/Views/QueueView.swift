@@ -7,6 +7,7 @@ import SwiftUI
 struct QueueView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.ink) private var ink
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var snapshot = QueueSnapshot(upNext: [], context: [], autoplay: [], contextTitle: nil)
 
     var body: some View {
@@ -82,8 +83,11 @@ struct QueueView: View {
                 Text(e.track.artist).font(.subheadline).foregroundStyle(ink.opacity(0.8)).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Text(Format.time(Double(e.track.durationMs) / 1000))
-                .font(.subheadline.monospacedDigit()).foregroundStyle(ink.opacity(0.65))
+            // The biggest text sizes leave room for the name or the length, not both.
+            if !textSize.isAccessibilitySize {
+                Text(Format.time(Double(e.track.durationMs) / 1000))
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(ink.opacity(0.65))
+            }
         }
         .contentShape(Rectangle())
     }
