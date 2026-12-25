@@ -96,9 +96,12 @@ final class FilmTests: StreamUITestCase {
             step("search-field", 0.8) { app.searchFields.firstMatch.tap() }
             step("search-type", 1.2) { app.searchFields.firstMatch.typeText("harbour li") }
             step("search-flick") { flick(true) }
+            // The keyboard covers the tabs until the search is let go.
+            step("search-close") { let x = app.buttons["Cancel"].firstMatch; if x.exists { x.tap() } else { app.buttons["close"].firstMatch.tap() } }
         }
         if on("settings") {
             app.buttons["Home"].firstMatch.tap()
+            _ = el("profile").waitForExistence(timeout: 5)
             step("settings-open", 1) { el("profile").tap() }
             step("settings-half", 0.8) { point(0.5, 0.1).press(forDuration: 0.02, thenDragTo: point(0.5, 0.4), withVelocity: 600, thenHoldForDuration: 0.2) }
             step("settings-close") { if app.buttons["Done"].firstMatch.exists { app.buttons["Done"].firstMatch.tap() } }
