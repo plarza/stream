@@ -945,7 +945,7 @@ pub fn put_file(tx: &Tx<'_>, id: &str, f: &FileSong, left: &mut Left) -> aza_sto
          VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
          ON CONFLICT (id) DO UPDATE SET title = excluded.title, artist = excluded.artist, artist_id = excluded.artist_id, album = excluded.album,
             album_id = excluded.album_id, track_no = excluded.track_no, disc_no = excluded.disc_no, year = excluded.year, ms = excluded.ms,
-            quality = excluded.quality, good = excluded.good, art = excluded.art, gain = excluded.gain, peak = excluded.peak,
+            quality = excluded.quality, good = excluded.good, art = coalesce(excluded.art, art), gain = excluded.gain, peak = excluded.peak,
             hash = coalesce(excluded.hash, hash), rel = excluded.rel, size = excluded.size, mtime = excluded.mtime,
             k_title = excluded.k_title, k_artist = excluded.k_artist, k_album = excluded.k_album",
         params![

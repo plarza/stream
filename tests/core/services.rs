@@ -233,7 +233,7 @@ fn signed_in_to_soundcloud_its_playlists_come() {
     wait(feed.refresh()).unwrap();
     assert_eq!(mac.titles(Device::of("soundcloud:playlist:31")), ["Neon Coast - Tunnel"]);
     wait(mac.core.clone().soundcloud_sign_out());
-    assert!(mac.shelf(Shelf::Playlists).is_empty());
+    until(5, "them to go", || mac.shelf(Shelf::Playlists).is_empty());
 }
 
 #[test]

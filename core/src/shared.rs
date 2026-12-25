@@ -255,8 +255,9 @@ impl StreamCore {
         };
         let gone = if theirs.playing { (now_ms() - theirs.at_ms).clamp(0, i64::from(u32::MAX / 2)) as u32 } else { 0 };
         let ms = theirs.position_ms.saturating_add(gone).min(track.duration_ms.saturating_sub(1000));
-        // Taken up, it's what this device last had: there's nothing to tell.
-        let taken = NowPlaying { track: track.clone(), position_ms: ms, at_ms: now_ms(), playing: false, device: self.device.clone(), ..theirs };
+        // Taken up, it's what this device last had: there's nothing to tell. With the time it was said, not
+        // now: what they said next may be older than this moment and is newer all the same.
+        let taken = NowPlaying { track: track.clone(), position_ms: ms, at_ms: theirs.at_ms, playing: false, device: self.device.clone(), ..theirs };
         self.lib.set("playing.last", &serde_json::to_string(&taken).unwrap_or_default());
         self.player().cue(Arc::new(track), ms);
     }

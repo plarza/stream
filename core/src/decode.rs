@@ -1,6 +1,6 @@
 //! Decoding, whatever the file: FLAC, ALAC, AAC, MP3, Vorbis, Opus, WAV and AIFF.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
@@ -34,9 +34,59 @@ pub struct Decoder {
     edges: Edges,
     /// Frames before a place that have to be decoded for it to sound as it should.
     warmup: u64,
+    broke: Broke,
     /// The first frame wanted, counted as the file does, with its silence before the song.
     from: u64,
     samples: Vec<f32>,
+}
+
+/// The last thing that went wrong with a source, whole: what Symphonia passes on may say less.
+#[derive(Clone, Default)]
+struct Broke(Arc<Mutex<Option<std::io::Error>>>);
+
+impl Broke {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<std::io::Error>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn or(&self, e: anyhow::Error) -> anyhow::Error {
+        self.slot().take().map_or(e, anyhow::Error::new)
+    }
+}
+
+struct Told {
+    source: Box<dyn MediaSource>,
+    broke: Broke,
+}
+
+impl std::io::Read for Told {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.source.read(buf).map_err(|e| {
+            // One to keep and one to pass on, of the same kind: only the first has what's inside.
+            let same = std::io::Error::new(e.kind(), e.to_string());
+            if e.kind() == std::io::ErrorKind::Interrupted {
+                return e;
+            }
+            *self.broke.slot() = Some(e);
+            same
+        })
+    }
+}
+
+impl std::io::Seek for Told {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.source.seek(to)
+    }
+}
+
+impl MediaSource for Told {
+    fn is_seekable(&self) -> bool {
+        self.source.is_seekable()
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.source.byte_len()
+    }
 }
 
 /// Interleaved samples, how many channels they are of, and their rate.
@@ -52,7 +102,14 @@ pub enum At {
 
 impl Decoder {
     /// `ext` is the file's extension, a hint at its format.
-    pub fn open(mut source: Box<dyn MediaSource>, ext: Option<&str>) -> anyhow::Result<Decoder> {
+    pub fn open(source: Box<dyn MediaSource>, ext: Option<&str>) -> anyhow::Result<Decoder> {
+        // Asked what a file is, Symphonia answers that it doesn't know it, also when nothing could be read:
+        // whether to wait for the song or leave it out hangs on which of the two it was.
+        let broke = Broke::default();
+        Self::opened(Box::new(Told { source, broke: broke.clone() }), ext, broke.clone()).map_err(|e| broke.or(e))
+    }
+
+    fn opened(mut source: Box<dyn MediaSource>, ext: Option<&str>, broke: Broke) -> anyhow::Result<Decoder> {
         let edges = match ext {
             Some("m4a" | "mp4" | "aac" | "alac") => mp4::edges(&mut *source).unwrap_or_default(),
             _ => Edges::default(),
@@ -70,7 +127,7 @@ impl Decoder {
         // What Opus asks for (RFC 7845): 80 ms. The others are themselves again within a packet.
         let warmup = if params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS { 3840 } else { 0 };
         let tick = track.time_base.map_or(1.0 / f64::from(rate), |t| f64::from(t.numer.get()) / f64::from(t.denom.get()));
-        Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, warmup, decoder, format, samples: vec![] })
+        Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, warmup, broke, decoder, format, samples: vec![] })
     }
 
     /// To this place, on the frame. A seek that fails is an error: playing from the start would
@@ -82,7 +139,7 @@ impl Decoder {
         };
         self.from = frame + self.edges.lead;
         let ts = Timestamp::new((self.from.saturating_sub(self.warmup) as f64 / (self.tick * f64::from(self.rate))) as i64);
-        self.format.seek(SeekMode::Accurate, SeekTo::Timestamp { ts, track_id: self.track }).map_err(plain)?;
+        self.format.seek(SeekMode::Accurate, SeekTo::Timestamp { ts, track_id: self.track }).map_err(|e| self.broke.or(plain(e)))?;
         self.decoder.reset();
         Ok(())
     }
@@ -99,12 +156,12 @@ impl Decoder {
                     self.decoder.reset();
                     continue;
                 }
-                Err(e) => return Err(plain(e)),
+                Err(e) => return Err(self.broke.or(plain(e))),
             };
             if packet.track_id != self.track {
                 continue;
             }
-            let starts = packet.pts.get();
+            let (mut starts, lasts) = (packet.pts.get(), packet.dur.get() as i64);
             let decoded = match self.decoder.decode(&packet) {
                 Ok(d) => d,
                 Err(Failure::DecodeError(_)) => continue,
@@ -115,10 +172,16 @@ impl Decoder {
             decoded.copy_to_slice_interleaved(&mut self.samples);
             // The rate a stream turns out to have, where its header said another.
             self.rate = decoded.spec().rate();
-            // Of these frames, those of the song and after the place asked for.
-            let starts = (starts as f64 * self.tick * f64::from(self.rate)).round().max(0.0) as u64;
             let frames = (self.samples.len() / channels) as u64;
-            let early = self.from.saturating_sub(starts).min(frames);
+            // Opus counts its first packet from before the song. Opened, its decoder leaves that part out; sent back to the
+            // start, it doesn't.
+            if starts < 0 && self.warmup > 0 {
+                starts += (lasts - frames as i64).max(0);
+            }
+            // Of these frames, those of the song and after the place asked for.
+            let starts = (starts as f64 * self.tick * f64::from(self.rate)).round() as i64;
+            let early = (self.from as i64 - starts).clamp(0, frames as i64) as u64;
+            let starts = starts.max(0) as u64;
             let end = self.edges.count.map_or(u64::MAX, |n| n + self.edges.lead);
             let late = (starts + frames).saturating_sub(end).min(frames - early);
             if early + late == frames {
@@ -180,8 +243,8 @@ pub(crate) mod tests {
                 let mut d = open(&format!("{name}{}.{ext}", n + 1));
                 assert_eq!(d.rate, rate);
                 let got = left(&mut d);
-                // ffmpeg writes one frame less into these two files' last page (ffprobe says so too).
-                let whole = to - from - usize::from(name == "ogg" && n > 0);
+                // ffmpeg writes one frame less into this file's last page (ffprobe says so too).
+                let whole = to - from - usize::from(name == "ogg" && n == 1);
                 assert_eq!(got.len(), whole, "{name} {n}: as long as it was");
                 // Lossless to the bit it was cut to; lossy within what such a codec does anywhere.
                 let most = if ["flac", "alac", "wav", "aiff"].contains(&name) { 1.0 / 32_000.0 } else { 0.06 };

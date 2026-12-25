@@ -180,8 +180,8 @@ same field, and then the later one does.
   sign-in stays per device: its tokens rotate and are tied to the device that asked. So do volume,
   the Mac's zoom and its music folders.
 - `songs`: one per music file, by its SHA-256: its tags, path, size, ReplayGain, its cover and the
-  file itself. The device that has the file writes it. Deleting the file from the folder deletes it;
-  a disk that's unplugged or a folder taken off the list doesn't.
+  file itself. The device that has the file writes it. Deleting the file, or taking its folder off the
+  list, deletes it everywhere; a disk that's only unplugged doesn't.
 - `plays` is **History**. A song counts once it's 10 seconds in (past halfway, for a song shorter
   than 10 seconds). Files are matched across devices by their hash.
 - `pins`, in order. A pinned song that's a file goes by its hash.

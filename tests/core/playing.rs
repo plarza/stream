@@ -41,10 +41,20 @@ fn an_album_cut_from_one_recording_is_heard_as_the_recording() {
     d.play(SongList::These { ids }, None);
     ear.hear_out(&d);
     assert_eq!(ear.left.len(), 96_000);
+    // The filter puts all of it a part of a frame off, always the same: found in the middle of a song, it must hold at the seams.
+    let wave = |i: usize, off: f64| {
+        let t = (i as f64 + off) / 48_000.0 * std::f64::consts::TAU;
+        (0.3 * (443.0 * t).sin() + 0.2 * (997.0 * t + 0.5).sin()) as f32
+    };
+    let worst = |at: usize, off: f64| (at - 2048..at + 2048).map(|i| (ear.left[i] - wave(i, off)).abs()).fold(0.0, f32::max);
+    let (mut off, mut step) = (0.0, 0.5);
+    while step > 1e-6 {
+        off = [off - step, off, off + step].into_iter().min_by(|a, b| worst(16_000, *a).total_cmp(&worst(16_000, *b))).unwrap();
+        step /= 2.0;
+    }
     for cut in [32_003f64, 60_001.0] {
-        let at = (cut * 48.0 / 44.1) as usize;
-        let worst = (at - 2048..at + 2048).map(|i| (ear.left[i] - wave(i, 48_000)).abs()).fold(0.0, f32::max);
-        assert!(worst < 2e-4, "{worst} at a seam");
+        let at = worst((cut * 48.0 / 44.1) as usize, off);
+        assert!(at < 2e-4, "{at} at a seam, {off} off");
     }
 }
 
