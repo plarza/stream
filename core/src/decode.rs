@@ -34,6 +34,8 @@ pub struct Decoder {
     edges: Edges,
     /// Frames before a place that have to be decoded for it to sound as it should.
     warmup: u64,
+    /// Nothing was read yet: it's at its beginning by itself.
+    fresh: bool,
     broke: Broke,
     /// The first frame wanted, counted as the file does, with its silence before the song.
     from: u64,
@@ -128,7 +130,7 @@ impl Decoder {
         // by Symphonia when it comes from the one before. The others are themselves again within a packet.
         let warmup = if params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS { 1 << 16 } else { 0 };
         let tick = track.time_base.map_or(1.0 / f64::from(rate), |t| f64::from(t.numer.get()) / f64::from(t.denom.get()));
-        Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, warmup, broke, decoder, format, samples: vec![] })
+        Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, warmup, fresh: true, broke, decoder, format, samples: vec![] })
     }
 
     /// To this place, on the frame. A seek that fails is an error: playing from the start would
@@ -139,6 +141,10 @@ impl Decoder {
             At::Frame(n) => n,
         };
         self.from = frame + self.edges.lead;
+        // Sent to its beginning, a file of one page is counted wrong by Symphonia; as it was opened, it's right.
+        if self.fresh && self.warmup > self.from {
+            return Ok(());
+        }
         let ts = Timestamp::new((self.from.saturating_sub(self.warmup) as f64 / (self.tick * f64::from(self.rate))) as i64);
         self.format.seek(SeekMode::Accurate, SeekTo::Timestamp { ts, track_id: self.track }).map_err(|e| self.broke.or(plain(e)))?;
         self.decoder.reset();
@@ -148,6 +154,7 @@ impl Decoder {
     /// The next samples; `None` at the end. Damage inside a song is skipped; a source that breaks
     /// is an error, not the end.
     pub fn next(&mut self) -> anyhow::Result<Option<Samples<'_>>> {
+        self.fresh = false;
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
