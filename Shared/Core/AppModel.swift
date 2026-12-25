@@ -129,8 +129,14 @@ final class AppModel {
         // All that the first screens show, so that the app's first frame has it.
         picked = await core.picked()
         home = await core.homeNow()
-        for item in (home?.pins ?? []) + (home?.recents ?? []) { _ = page(item.id) }
         isOpen = true
+        // The pages a tap away, one between frames.
+        Task {
+            for item in (home?.pins ?? []) + (home?.recents ?? []) {
+                _ = page(item.id)
+                await Task.yield()
+            }
+        }
         trackDidChange(player.track)
         await core.start()
         if !Self.isTesting {
