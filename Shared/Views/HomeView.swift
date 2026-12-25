@@ -145,17 +145,15 @@ struct HomeView: View {
     }
 
     private var empty: some View {
-        ContentUnavailableView {
-            Label("Nothing pinned yet", systemImage: "pin")
-        } actions: {
+        Says("pin", "Nothing pinned yet", "Hold a song, an album or a playlist to pin it here") {
             #if os(iOS)
             if !model.account.spotifyWeb {
-                Button("Connect Spotify") { model.showSettings = true }
-                    .buttonStyle(.glassProminent)
+                Press("Connect Spotify") { model.connectSpotify() }
                     .accessibilityIdentifier("home.connectSpotify")
             }
             #endif
         }
+        .frame(height: 360)
         .padding(.top, 80)
     }
 }

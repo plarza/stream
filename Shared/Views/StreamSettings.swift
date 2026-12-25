@@ -194,12 +194,8 @@ struct StreamSettings: View {
                 .detail(lost.prefix(8).joined(separator: "\n") + (lost.count > 8 ? "\nand \(lost.count - 8) more" : "")).id("lost")
         }
         #if os(macOS)
-        Setting.list("Music folders", Binding { folders } set: { watch($0) }, prompt: "Add a folder") { path in
-            var folder: ObjCBool = false
-            let full = (path as NSString).expandingTildeInPath
-            return FileManager.default.fileExists(atPath: full, isDirectory: &folder) && folder.boolValue ? full : nil
-        }
-        Setting.action("Choose a music folder", symbol: "folder.badge.plus") { pickMusic() }
+        Setting.list("Music folders", Binding { folders } set: { watch($0) }, prompt: "Add a folder",
+                     about: { .init(name: ($0 as NSString).lastPathComponent, detail: ($0 as NSString).abbreviatingWithTildeInPath) }, pick: { pickMusic() })
         #endif
     }
 
@@ -210,11 +206,10 @@ struct StreamSettings: View {
         FolderWatcher.shared.watch(new)
     }
 
-    private func pickMusic() {
+    private func pickMusic() -> [String] {
         let panel = NSOpenPanel()
         (panel.canChooseDirectories, panel.canChooseFiles, panel.allowsMultipleSelection) = (true, false, true)
-        guard panel.runModal() == .OK else { return }
-        watch(folders + panel.urls.map(\.path).filter { !folders.contains($0) })
+        return panel.runModal() == .OK ? panel.urls.map(\.path).filter { !folders.contains($0) } : []
     }
 
     private func pickDownloads() {

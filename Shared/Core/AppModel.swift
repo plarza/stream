@@ -34,7 +34,6 @@ final class AppModel {
     /// Your own files between your devices.
     private(set) var files: FilesStatus?
     @ObservationIgnored private var askingFiles: Task<Void, Never>?
-    var toast: String?
     /// The download queue, as the core last told it.
     private(set) var downloads = DownloadStatus(current: nil, progress: 0, queued: [], done: 0, total: 0, secondsLeft: nil)
     /// `downloads.queued` as a set, for rows to look themselves up in.
@@ -267,13 +266,7 @@ final class AppModel {
     /// What was picked from search, read before anyone opens it.
     @ObservationIgnored var picked: [Item] = []
 
-    func show(_ message: String) {
-        move(.quick) { toast = message }
-        Task {
-            try? await Task.sleep(for: .seconds(3.5))
-            if toast == message { move(.quick) { toast = nil } }
-        }
-    }
+    func show(_ message: String) { Passing.say(message) }
 
     /// Spotify's own page in Settings, where it's connected.
     func connectSpotify() {
@@ -454,7 +447,11 @@ final class AppModel {
     func signInToSpotify(clientID: String?) async throws {
         guard !signingIn else { return }
         if let clientID { await core.setSpotifyClientId(id: clientID) }
-        do { try await core.spotifySignIn() } catch { throw Refused(Self.message(error)) }
+        // Called off, it ends without an error and without a connection.
+        do { try await core.spotifySignIn() } catch {
+            throw Refused(Self.message(error))
+        }
+        if !core.account().spotifyPlayback { throw CancellationError() }
     }
 
     func signInToSoundCloud(token: String) {

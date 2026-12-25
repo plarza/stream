@@ -68,7 +68,7 @@ struct NewPlaylistSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if working {
-                        ProgressView().controlSize(.small) // aza: importing, which he started
+                        Working()
                     } else {
                         Button(request.importing ? "Import" : "Create", action: create)
                             .disabled(!ready)
@@ -246,11 +246,10 @@ struct OwnPlaylistMenu: View {
     @Environment(AppModel.self) private var model
     @State private var renaming = false
     @State private var confirmDelete = false
-    @State private var name = ""
 
     var body: some View {
         Menu {
-            Button { name = item.title; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+            Button { renaming = true } label: { Label("Rename", systemImage: "pencil") }
             Section("Also keep on") {
                 ForEach(copies, id: \.service) { c in
                     let connected = model.connected(c.service)
@@ -277,19 +276,44 @@ struct OwnPlaylistMenu: View {
         #endif
         .accessibilityLabel("More")
         .accessibilityIdentifier("playlist.more")
-        .alert("Rename Playlist", isPresented: $renaming) {
-            TextField("Name", text: $name)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { model.ask { await $0.rename(playlist: item.id, name: name) } }
+        .sheet(isPresented: $renaming) { RenameSheet(name: item.title) { name in model.ask { await $0.rename(playlist: item.id, name: name) } } }
+        .asks($confirmDelete, Setting.Question("Delete “\(item.title)”?", "Copies on Spotify and SoundCloud stay.", yes: "Delete playlist")) {
+            model.ask { await $0.delete(playlist: item.id) }
+            deleted()
         }
-        .confirmationDialog("Delete “\(item.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete Playlist", role: .destructive) {
-                model.ask { await $0.delete(playlist: item.id) }
-                deleted()
-            }
-        } message: {
-            Text("Copies on Spotify and SoundCloud stay.")
+    }
+}
+
+/// Another name for a playlist.
+private struct RenameSheet: View {
+    @State var name: String
+    let rename: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var typing: Bool
+
+    private var ready: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var body: some View {
+        VStack(spacing: Measure.gap) {
+            Card { Field("Name", text: $name).focused($typing).onSubmit(done).accessibilityIdentifier("rename.name") }
+            Press("Rename", action: done).disabled(!ready).accessibilityIdentifier("rename.done")
         }
+        .padding(Measure.edge)
+        .padding(.top, Space.x8)
+        .frame(maxWidth: Measure.page)
+        .background(Color.sheet)
+        #if os(iOS)
+        .presentationDetents([.height(240)])
+        #else
+        .frame(width: 420)
+        #endif
+        .onAppear { typing = true }
+    }
+
+    private func done() {
+        guard ready else { return }
+        rename(name)
+        dismiss()
     }
 }
 

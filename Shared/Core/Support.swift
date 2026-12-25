@@ -88,7 +88,7 @@ struct WhenOpen<Content: View>: View {
             // The colour as it was picked, as Stream always had it: AzaUI's own is darkened to be read as text.
             content.tint(Appearance.shared.fill)
         } else if let why = model.cannotOpen {
-            ContentUnavailableView("Couldn’t open your library", systemImage: "exclamationmark.triangle", description: Text(why))
+            Says("exclamationmark.triangle", "Couldn’t open your library", why)
         } else {
             Waits().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -101,7 +101,7 @@ struct Waits: View {
     @State private var slow = false
 
     var body: some View {
-        ZStack { if slow { ProgressView().transition(.opacity) } } // aza: only for what this device has never had
+        ZStack { if slow { Working() } }
             .frame(minHeight: Space.x32)
             .task {
                 try? await Task.sleep(for: .milliseconds(512))
@@ -176,18 +176,6 @@ struct QualityChip: View {
                 .padding(.vertical, 3)
                 .glassEffect(.regular, in: .capsule)
         }
-    }
-}
-
-struct Toast: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .type(.label)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .glassEffect(.regular, in: .capsule)
-            .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
 

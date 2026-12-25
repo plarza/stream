@@ -50,11 +50,9 @@ struct LyricsView: View {
                 }
             } else {
                 // The same place and shape for both: looking, and none.
-                ContentUnavailableView(loaded ? "No lyrics" : "Looking for lyrics", systemImage: "quote.bubble")
-                    .foregroundStyle(ink.opacity(0.6))
-                    .frame(maxHeight: .infinity)
-                    .opacity(loaded || slow ? 1 : 0)
-                    .motion(.move, value: slow)
+                ZStack { if loaded { Says("quote.bubble", "No lyrics") } else if slow { Working(ink.opacity(0.6)) } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .motion(.quick, value: slow)
             }
         }
         .transition(.opacity)

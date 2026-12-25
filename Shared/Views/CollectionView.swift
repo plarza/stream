@@ -92,19 +92,14 @@ struct CollectionView: View {
         .overlay {
             if page == nil, let error {
                 if item.id.hasPrefix("local:") {
-                    ContentUnavailableView("Not found", systemImage: "music.note", description: Text("It isn’t in your music any more"))
+                    Says("music.note", "Not found", "It isn’t in your music any more")
                 } else {
-                    ContentUnavailableView {
-                        Label("Couldn’t load", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button(needsSpotify ? "Connect" : "Try again") {
+                    Says("exclamationmark.triangle", "Couldn’t load", error) {
+                        Press(needsSpotify ? "Connect" : "Try again", .quiet) {
                             if needsSpotify { return model.connectSpotify() }
                             self.error = nil
                             Task { if let feed = await model.core?.page(id: item.id) { await refresh(feed) } }
                         }
-                        .buttonStyle(.glass)
                     }
                 }
             }
@@ -389,12 +384,14 @@ struct CollectionView: View {
             .accessibilityIdentifier("track.\(t.title)")
             .trackMenu(t, songs: { await picked(or: i) }, remove: removal(row, at: i))
         #else
-        SwipeRow(next: { model.playNext(.these(ids: [t.id])) }, remove: removal(row, at: i)) {
-            Button { play(row, page) } label: { label }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("track.\(t.title)")
-                .trackMenu(t, remove: removal(row, at: i))
-        }
+        let remove = removal(row, at: i)
+        Button { play(row, page) } label: { label }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("track.\(t.title)")
+            .trackMenu(t, remove: remove)
+            .songSwipes(next: .these(ids: [t.id]), remove: remove)
+            // In a long list a place keeps its row's state: the next song there must not take over a swipe.
+            .id(row.key)
         #endif
     }
 
@@ -596,7 +593,7 @@ struct EpisodeRow: View {
                 if episode.played {
                     Label("Played", systemImage: "checkmark").type(.note)
                 } else if episode.resumeMs > 0, episode.track.durationMs > 0 {
-                    ProgressView(value: Double(episode.resumeMs), total: Double(episode.track.durationMs))
+                    Bar(Double(episode.resumeMs) / Double(episode.track.durationMs))
                         .frame(width: 44)
                     Text("\(Self.minutes(episode.track.durationMs - min(episode.resumeMs, episode.track.durationMs))) left")
                         .type(.note)

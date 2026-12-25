@@ -21,7 +21,7 @@ struct HistoryView: View {
             .navigationTitle("History")
             .overlay {
                 if plays.isEmpty {
-                    ContentUnavailableView("Nothing played yet", systemImage: "clock")
+                    Says("clock", "Nothing played yet")
                 }
             }
             .onAppear {
@@ -76,13 +76,12 @@ struct HistoryView: View {
                     ForEach(day.rows, id: \.self) { i in
                         Group {
                             if let p = plays[i] {
-                                SwipeRow { model.playNext(.these(ids: [p.track.id])) } row: {
-                                    Button { model.play(p.track.item) } label: { HistoryRow(play: p) }
-                                        .buttonStyle(.plain)
-                                        .disabled(!p.playable)
-                                        .trackMenu(p.track)
-                                        .accessibilityIdentifier("history.\(p.track.title)")
-                                }
+                                Button { model.play(p.track.item) } label: { HistoryRow(play: p) }
+                                    .buttonStyle(.plain)
+                                    .disabled(!p.playable)
+                                    .trackMenu(p.track)
+                                    .accessibilityIdentifier("history.\(p.track.title)")
+                                    .songSwipes(next: .these(ids: [p.track.id]))
                             } else {
                                 Color.clear.frame(height: 48)
                             }

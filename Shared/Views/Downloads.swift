@@ -134,8 +134,7 @@ struct DownloadQueueView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    ProgressView(value: (Double(s.done) + Double(s.progress)) / Double(max(1, s.total)))
-                        .motion(.quick, value: s.progress)
+                    Bar((Double(s.done) + Double(s.progress)) / Double(max(1, s.total)))
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("downloads.progress")

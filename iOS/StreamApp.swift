@@ -95,9 +95,8 @@ struct RootView: View {
         }
         .settings($model.showSettings) { StreamSettings().environment(model) }
         .sheet(item: $model.newPlaylist) { NewPlaylistSheet(request: $0) }
-        .overlay(alignment: .top) {
-            if let t = model.toast { Toast(text: t).padding(.top, 8) }
-        }
+        // Over the small player and the tabs.
+        .onAppear { Passing.shared.above = Space.x64 * 2 }
         .onChange(of: model.openRequested) {
             // Deep links and search results open in the tab you're on, at once, while
             // Now Playing (if it's up) closes over the page.

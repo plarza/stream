@@ -136,9 +136,7 @@ struct MacRootView: View {
                     .zIndex(2)
             }
         }
-        .overlay(alignment: .top) {
-            if let t = model.toast { Toast(text: t).padding(.top, 12).accessibilityIdentifier("toast") }
-        }
+        .onAppear { Passing.shared.above = Space.x64 }
         .background {
             // ⌘F goes to the search field from anywhere.
             Button("Search") { focusSearch() }

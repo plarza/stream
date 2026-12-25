@@ -76,7 +76,9 @@ struct SearchResultsView: View {
             .motion(.move, value: search.results.map(\.id))
             .overlay {
                 if search.foundNothing {
-                    ContentUnavailableView("Nothing found", systemImage: "magnifyingglass").allowsHitTesting(false)
+                    Says("magnifyingglass", "Nothing found").allowsHitTesting(false)
+                } else if search.query.isEmpty, recents.isEmpty {
+                    Says("magnifyingglass", "Search everything", "Your music, Spotify and SoundCloud").allowsHitTesting(false)
                 }
             }
             .onChange(of: search.query) { search.run(model) }
@@ -124,7 +126,7 @@ struct SearchResultsView: View {
                 ForEach(search.results) { item in
                     Group {
                         if item.kind == .track {
-                            SwipeRow { model.playNext(item.songs) } row: { result(item) }
+                            result(item).songSwipes(next: item.songs)
                         } else {
                             result(item).padding(.horizontal, Metrics.page)
                         }
@@ -169,10 +171,7 @@ struct SearchResultsView: View {
     /// Before you type: what you picked from results, like Spotify, not what you typed.
     @ViewBuilder
     private var recentSection: some View {
-        if recents.isEmpty {
-            ContentUnavailableView("Search your music, Spotify and SoundCloud", systemImage: "magnifyingglass")
-                .listRowSeparator(.hidden)
-        } else {
+        if !recents.isEmpty {
             #if os(macOS)
             HStack {
                 Text("Recent searches").type(.strong)

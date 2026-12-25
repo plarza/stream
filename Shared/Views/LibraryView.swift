@@ -171,16 +171,14 @@ struct SectionView: View {
         .overlay {
             if isEmpty && !(section == .downloaded && model.downloads.total > 0) {
                 if query.isEmpty {
-                    ContentUnavailableView {
-                        Label(emptyText, systemImage: section.symbol)
-                    } actions: {
+                    Says(section.symbol, emptyText) {
                         // What isn't saved may well be among his own files.
                         if section == .albums || section == .artists {
-                            Button("See Uploads") { model.libraryRequest = .uploads }.buttonStyle(.glass)
+                            Press("See Uploads", .quiet) { model.libraryRequest = .uploads }
                         }
                     }
                 } else {
-                    ContentUnavailableView.search(text: query)
+                    Says("magnifyingglass", "Nothing called “\(query)”")
                 }
             }
         }
@@ -253,12 +251,11 @@ struct SectionView: View {
             ForEach(songs.places) { place in
                 Group {
                     if let row = songs[place.at] {
-                        SwipeRow { model.playNext(.these(ids: [row.track.id])) } row: {
-                            Button { play(row) } label: { ItemRow(item: row.track.item, track: row.track) }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("row.\(row.track.title)")
-                                .trackMenu(row.track)
-                        }
+                        Button { play(row) } label: { ItemRow(item: row.track.item, track: row.track) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("row.\(row.track.title)")
+                            .trackMenu(row.track)
+                            .songSwipes(next: .these(ids: [row.track.id]))
                     } else {
                         Color.clear.frame(height: 48)
                     }
