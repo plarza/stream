@@ -421,7 +421,7 @@ final class AppModel {
         return error.localizedDescription
     }
 
-    /// network-aza-stream://play?id=…[&shuffle=1|&track=<title>] · open?id=… · seek?ms=… · nowplaying?mode=lyrics|queue · search?q=… · library?section=Uploads
+    /// network-aza-stream://play?id=…[&shuffle=1|&track=<title>] · open?id=… · seek?ms=… · nowplaying?mode=lyrics|queue · beside?mode=lyrics|queue (Mac) · search?q=… · library?section=Uploads
     func handle(url: URL) {
         Task { await perform(url) }
     }
@@ -507,6 +507,10 @@ final class AppModel {
                 pendingNavigation = try await core.createPlaylist(name: name, copies: copies, songs: songs)
                 openRequested &+= 1
             } catch { show(Self.message(error)) }
+        case "beside":
+            // The Mac's side panel: `mode=queue` or `lyrics`.
+            beside = value("mode") == "lyrics" ? .lyrics : .queue
+            if beside == .lyrics, let id = player.track?.id { await until { self.lyricsShown == id } }
         case "nowplaying":
             nowPlayingMode = switch value("mode") { case "lyrics": .lyrics; case "queue": .queue; default: .artwork }
             showNowPlaying = true

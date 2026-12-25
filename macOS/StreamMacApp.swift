@@ -28,7 +28,7 @@ struct StreamMacApp: App {
             .frame(minWidth: 900 * zoom, minHeight: 560 * zoom)
                 .onContinueUserActivity("network.aza.stream.playing") { model.continueActivity($0) }
                 .onOpenURL { model.handle(url: $0) }
-                .onAppear { NSApp.setActivationPolicy(.regular) }
+                .onAppear { if !AppModel.isTesting { NSApp.setActivationPolicy(.regular) } }
                 .onDisappear {
                     // Closing the window keeps music playing from the menu bar.
                     NSApp.setActivationPolicy(.accessory)
@@ -89,6 +89,8 @@ struct MenuBarLabel: View {
     var body: some View {
         Image(systemName: "music.note")
             .task {
+                // A test never comes to the front.
+                guard !AppModel.isTesting else { return }
                 try? await Task.sleep(for: .milliseconds(600))
                 let visible = NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }
                 if !visible {
@@ -104,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
-            NSApp.setActivationPolicy(.regular)
+            NSApp.setActivationPolicy(AppModel.isTesting ? .accessory : .regular)
             let model = AppModel.shared
             // Space plays/pauses anywhere except while typing; ⌘= zooms in like ⌘+.
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
