@@ -1,7 +1,7 @@
 import StreamBindings
+import AzaUI
 import Foundation
 import Observation
-import os
 import SwiftUI
 
 /// The app's single source of truth on the Swift side. Everything durable
@@ -11,20 +11,29 @@ import SwiftUI
 final class AppModel {
     static let shared = AppModel()
 
-    let core: StreamCore
-    private let bridge: CoreBridge
-    let audio = AudioOutput()
-    let nowPlaying = NowPlayingCenter()
+    /// There once the library is open; the app shows its screens from then on (`isOpen`).
+    private(set) var core: StreamCore!
+    private(set) var isOpen = false
+    /// Why the library couldn't be opened, in words for people.
+    private(set) var cannotOpen: String?
+    @ObservationIgnored private var opening: Task<Void, Never>?
+    private let bridge = Bridge()
+    @ObservationIgnored private(set) var audio: AudioOutput!
+    @ObservationIgnored private var nowPlaying: NowPlayingCenter?
+    @ObservationIgnored private(set) var life: Life?
 
-    var player: PlayerState
-    var account: AccountState
-    var home: Home = Home(pins: [], recents: [], artists: [], albums: [], songs: [])
-    /// Bumped whenever the library changes; views that page the library observe it.
-    var libraryVersion = 0
-    /// Bumped whenever History gains a play, here or from another device.
-    var historyVersion = 0
-    /// Bumped whenever the playback settings change, here or from another device.
-    var settingsVersion = 0
+    var player = PlayerState(status: .stopped, track: nil, positionMs: 0, atMs: 0, waiting: false, shuffle: false, repeat: false,
+                             queueVersion: 0, contextTitle: nil, contextId: nil)
+    var account = AccountState(spotifyWeb: false, spotifyPlayback: false, signIn: .idle, spotifyUser: nil, spotifyPremium: false,
+                               spotifyClientId: nil, lastfmUser: nil, lastfmKey: false, soundcloudUser: nil)
+    /// Nil until the library first answered.
+    private(set) var home: Home?
+    /// Your playlists, for "Add to Playlist", newest first.
+    let playlists = Listed<Item>()
+    private(set) var preferences = Preferences(normalization: true, autoplay: true, scrobbling: true, servicesOff: [])
+    /// Your own files between your devices.
+    private(set) var files: FilesStatus?
+    @ObservationIgnored private var askingFiles: Task<Void, Never>?
     var toast: String?
     /// The download queue, as the core last told it.
     private(set) var downloads = DownloadStatus(current: nil, progress: 0, queued: [], done: 0, total: 0, secondsLeft: nil)
@@ -43,8 +52,7 @@ final class AppModel {
     /// Output volume, 0…1 (always 0 under UI tests).
     var volume: Double = AppModel.isTesting ? 0 : (UserDefaults.standard.object(forKey: "volume") as? Double ?? 1) {
         didSet {
-            core.setVolume(volume: Float(volume))
-            audio.meter.volume = Float(volume)
+            audio?.volume = volume
             if !AppModel.isTesting { UserDefaults.standard.set(volume, forKey: "volume") }
         }
     }
@@ -63,7 +71,6 @@ final class AppModel {
         guard let i = a.firstIndex(of: name), i + 1 < a.count else { return nil }
         return a[i + 1]
     }
-    /// The app's accent everywhere.
     /// Text and icons drawn on the accent.
     let onTint = Color.white
     /// A page to open after Now Playing closes (Go to Album / Artist).
@@ -75,69 +82,89 @@ final class AppModel {
     enum NowPlayingMode: Hashable { case artwork, lyrics, queue }
 
     private init() {
-        let fm = FileManager.default
-        var support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("network.aza.stream", isDirectory: true)
-        var caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("network.aza.stream", isDirectory: true)
-        if Self.isTesting {
-            let root = fm.temporaryDirectory.appendingPathComponent("stream-uitest-\(UUID().uuidString)", isDirectory: true)
-            support = root.appendingPathComponent("data")
-            caches = root.appendingPathComponent("cache")
-            Self.forgetChoices()
-        }
-        #if os(iOS)
-        // Where the old Wi-Fi sync put the Mac's files; any that are songs on the Stream node become downloads.
-        let musicDir: URL? = Self.isTesting ? nil : fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Music", isDirectory: true)
-        let isPhone = true
-        let downloadsDir: URL? = nil
-        #else
-        let musicDir: URL? = nil
-        let isPhone = false
-        // Downloads go to Music → Stream until another folder is picked in Settings.
-        let downloadsDir: URL? = Self.isTesting ? nil : fm.urls(for: .musicDirectory, in: .userDomainMask)[0].appendingPathComponent("Stream", isDirectory: true)
-        #endif
-        let bridge = CoreBridge()
-        self.bridge = bridge
-        // UI tests stand in for Spotify's accounts service and Web API (see tests/Shared/FakeSpotify.swift).
-        let config = CoreConfig(dataDir: support.path, cacheDir: caches.path, musicDir: musicDir?.path, downloadsDir: downloadsDir?.path, isPhone: isPhone,
-                                spotifyAccountsUrl: Self.isTesting ? Self.argument("-spotifyAccounts") : nil,
-                                spotifyApiUrl: Self.isTesting ? Self.argument("-spotifyApi") : nil,
-                                // Tests and screenshots: lyrics come from the songs' own .lrc files, never the internet.
-                                lyricsUrl: Self.isTesting ? "http://127.0.0.1:9" : nil,
-                                // Tests never reach SoundCloud: nothing listens here.
-                                soundcloudUrl: Self.isTesting ? "http://127.0.0.1:9" : nil,
-                                soundcloudApiUrl: Self.isTesting ? "http://127.0.0.1:9" : nil)
-        setLogSink(sink: SystemLog())
-        // A failure here means the disk is unusable; nothing sensible to show.
-        core = try! StreamCore(config: config, delegate: bridge)
-        player = core.playerState()
-        account = core.account()
-        home = core.home()
         bridge.model = self
-        // Recording the visualizers: the meter hears the song, the speakers don't.
-        if Self.argument("-muteOutput") == "YES" {
-            audio.meter.muted = true
-            volume = 1
+        opening = Task { await open() }
+    }
+
+    /// Waits for the library: for what can come before any screen, as Siri and links do.
+    func opened() async { await opening?.value }
+
+    private func open() async {
+        do { core = try await StreamCore.open(config: Self.config(), listener: bridge) } catch {
+            cannotOpen = Self.message(error)
+            return
         }
-        core.setVolume(volume: Float(volume))
-        audio.meter.volume = Float(volume)
+        Cover.folder = URL(filePath: await core.folders().covers, directoryHint: .isDirectory)
+        player = core.state()
+        account = core.account()
+        preferences = core.preferences()
+        audio = AudioOutput(core: core, muted: Self.isTesting || Self.argument("-muteOutput") == "YES")
+        audio.volume = volume
+        // A test must not take the media keys or Now Playing from what he's listening to.
+        #if os(iOS)
+        let shares = true
+        #else
+        let shares = !Self.isTesting
+        #endif
+        if shares {
+            nowPlaying = NowPlayingCenter()
+            nowPlaying?.attach(model: self)
+            nowPlaying?.update(state: player)
+        }
+        playlists.follow { [core] in await core!.shelf(shelf: .playlists, find: "") }
+        followHome()
         // UI tests' fixture library, on both: the iPhone has no music folders of its own otherwise.
-        if Self.isTesting, let m = Self.argument("-musicFolder") {
-            core.setMusicFolders(folders: [m])
+        if Self.isTesting, let m = Self.argument("-musicFolder") { await core.setMusicFolders(folders: [m]) }
+        isOpen = true
+        trackDidChange(player.track)
+        await core.start()
+        if !Self.isTesting {
+            SyncedDefaults.start(core)
+            life = Life(self)
         }
-        audio.onRateChange = { [weak self] rate in self?.core.setOutputRate(rate: rate) }
-        audio.start()
-        nowPlaying.attach(model: self)
-        if !Self.isTesting { SyncedDefaults.start(core) }
+        #if os(macOS)
+        if !Self.isTesting { FolderWatcher.shared.watch(await core.folders().music) }
+        #endif
         handleLaunchArguments()
     }
 
-    // MARK: Delegate events (main actor)
+    private static func config() -> Config {
+        let fm = FileManager.default
+        var support = URL.applicationSupportDirectory.appending(path: "network.aza.stream")
+        var caches = URL.cachesDirectory.appending(path: "network.aza.stream")
+        if isTesting {
+            // `-dataFolder`: the same library again, for a test that starts the app twice.
+            let root = argument("-dataFolder").map { URL(filePath: $0) } ?? fm.temporaryDirectory.appending(path: "stream-uitest-\(UUID().uuidString)")
+            support = root.appending(path: "data")
+            caches = root.appending(path: "cache")
+            forgetChoices()
+        }
+        #if os(iOS)
+        // Where the old Wi-Fi sync put the Mac's files; any that are songs in the account become downloads.
+        let old: String? = isTesting ? nil : URL.documentsDirectory.appending(path: "Music").path
+        let downloads: String? = nil, phone = true
+        #else
+        let old: String? = nil, phone = false
+        // Downloads go to Music → Stream until another folder is picked in Settings.
+        let downloads: String? = isTesting ? nil : URL.musicDirectory.appending(path: "Stream").path
+        #endif
+        var instead: [String: String] = [:]
+        if isTesting {
+            // Tests never reach a service: nothing listens here, unless the test brings its own (tests/Shared/FakeSpotify.swift).
+            for name in ["spotify-accounts", "spotify", "soundcloud", "soundcloud-api", "lyrics", "lastfm", "old-node"] { instead[name] = "http://127.0.0.1:9" }
+            if let a = argument("-spotifyAccounts") { instead["spotify-accounts"] = a }
+            if let a = argument("-spotifyApi") { instead["spotify"] = a }
+        }
+        return Config(data: support.path, cache: caches.path, downloads: downloads, oldMusic: old, phone: phone, instead: instead)
+    }
+
+    // MARK: What the core says
 
     func playerChanged(_ state: PlayerState) {
         let trackChanged = state.track?.id != player.track?.id
         withAnimation(.smooth(duration: 0.35)) { player = state }
-        audio.setPlaying(state.status == .playing)
-        nowPlaying.update(state: state)
+        audio?.setPlaying(state.status == .playing)
+        nowPlaying?.update(state: state)
         if trackChanged { trackDidChange(state.track) }
         if let h = handoff {
             h.userInfo = handoffInfo()
@@ -145,8 +172,7 @@ final class AppModel {
         }
     }
 
-    func downloadsChanged() {
-        let status = core.downloadStatus()
+    func downloadsChanged(_ status: DownloadStatus) {
         queuedDownloads = Set(status.queued)
         downloads = status
     }
@@ -159,55 +185,37 @@ final class AppModel {
     }
 
     func settingsChanged() {
-        settingsVersion &+= 1
+        preferences = core.preferences()
         if !Self.isTesting { SyncedDefaults.take(core) }
     }
 
-    func libraryChanged() {
-        home = core.home()
-        sections = [:]
-        tracks = [:]
-        libraryVersion &+= 1
+    func setPreferences(_ p: Preferences) {
+        guard p != preferences else { return }
+        preferences = p
+        Task { await core.setPreferences(p: p) }
     }
 
-    // MARK: Page caches (so switching tabs and pages shows what was there at once)
+    /// Files were scanned, sent or arrived: asks how it stands, once for all that came meanwhile.
+    func filesChanged() {
+        guard isOpen, askingFiles == nil else { return }
+        askingFiles = Task {
+            files = await core.filesStatus()
+            askingFiles = nil
+        }
+    }
 
-    /// Album, playlist and artist pages already loaded this session.
-    @ObservationIgnored var pages: [String: CollectionPage] = [:]
-    /// The first page of each library section, for the current library version.
-    @ObservationIgnored private var sections: [LibrarySection: [Item]] = [:]
-
-    /// Songs looked up by id (rows ask for lengths and albums), for this library version.
-    @ObservationIgnored private var tracks: [String: Track?] = [:]
-
-    func track(_ id: String) -> Track? {
-        if let hit = tracks[id] { return hit }
-        let t = core.track(id: id)
-        tracks[id] = t
-        return t
+    private func followHome() {
+        Task {
+            let feed = await core.home()
+            while let next = try? await feed.next() { home = next }
+        }
     }
 
     /// Pins are on Home already; no need to ask the core per row.
-    func isPinned(_ id: String) -> Bool { home.pins.contains { $0.id == id } }
+    func isPinned(_ id: String) -> Bool { home?.pins.contains { $0.id == id } == true }
 
-    /// A page to open with: this session's copy, else whatever the core has on disk.
-    func cachedPage(_ id: String) -> CollectionPage? {
-        if let hit = pages[id] { return hit }
-        let page = core.cachedCollection(id: id)
-        pages[id] = page
-        return page
-    }
-
-    func sectionFirstPage(_ section: LibrarySection, limit: UInt32) -> [Item] {
-        if let hit = sections[section] { return hit }
-        let items = core.section(section: section, offset: 0, limit: limit)
-        sections[section] = items
-        return items
-    }
-
-    func accountChanged(_ state: AccountState) {
-        account = state
-    }
+    /// Pages seen lately, so one opened again has its songs and colours at once.
+    @ObservationIgnored var pages: [String: Page] = [:]
 
     func show(_ message: String) {
         withAnimation(.snappy) { toast = message }
@@ -217,9 +225,15 @@ final class AppModel {
         }
     }
 
+    /// Asks the core for something, and says so when it can't.
+    func ask(_ what: @escaping (StreamCore) async throws -> Void) {
+        Task { do { try await what(core) } catch { show(Self.message(error)) } }
+    }
+
     private func trackDidChange(_ track: Track?) {
         Task {
             let palette = await Palette.extract(from: track?.art)
+            guard track?.id == player.track?.id else { return }
             withAnimation(.smooth(duration: 0.8)) { accent = palette }
         }
         updateHandoff(track)
@@ -227,18 +241,15 @@ final class AppModel {
 
     // MARK: Actions
 
-    func play(_ tracks: [Track], at index: Int = 0, from context: Item? = nil, shuffle: Bool = false) {
+    /// Plays a list as it's shown, from one of its rows on.
+    func play(_ list: SongList, _ order: SongOrder = .own, at key: String? = nil, from: Item? = nil, shuffle: Bool = false) {
         Haptics.tap()
-        core.play(tracks: tracks, start: UInt32(index), context: context, shuffle: shuffle)
-        home = core.home()
+        ask { try await $0.play(list: list, order: order, key: key, from: from, shuffle: shuffle) }
     }
 
     func play(_ item: Item, shuffle: Bool = false) {
         Haptics.tap()
-        Task {
-            do { try await core.playItem(item: item, shuffle: shuffle) } catch { show(error.localizedDescription) }
-            home = core.home()
-        }
+        ask { try await $0.playItem(id: item.id, shuffle: shuffle) }
     }
 
     func toggle() { Haptics.tap(); core.toggle() }
@@ -255,8 +266,8 @@ final class AppModel {
     /// Repeat is one thing here: this song, forever.
     func setRepeat(_ on: Bool) {
         Haptics.tap()
-        player.repeat = on ? .one : .off
-        core.setRepeat(mode: on ? .one : .off)
+        player.repeat = on
+        core.setRepeat(on: on)
     }
 
     /// Opens a page from anywhere, closing Now Playing first if it's up.
@@ -291,36 +302,40 @@ final class AppModel {
 
     func togglePin(_ item: Item) {
         Haptics.success()
-        if isPinned(item.id) { core.unpin(id: item.id) } else { core.pin(item: item) }
+        let on = !isPinned(item.id)
+        ask { await $0.setPinned(item: item, pinned: on) }
     }
 
     /// Downloads a song, album or playlist to play offline, or removes the download.
     func setDownloaded(_ item: Item, _ on: Bool) {
         Haptics.tap()
-        Task {
-            do {
-                // Downloading shows on the songs themselves, and on Library → Downloaded.
-                switch (item.kind, on) {
-                case (.track, true): try await core.downloadSongs(trackIds: [item.id])
-                case (.track, false): core.removeDownloads(trackIds: [item.id])
-                case (_, true): try await core.download(collectionId: item.id)
-                case (_, false): try await core.removeDownload(collectionId: item.id)
-                }
-                if !on { show("Removed download") }
-            } catch { show(Self.message(error)) }
+        ask { core in
+            // Downloading shows on the songs themselves, and on Library → Downloaded.
+            if on { return try await core.download(songs: item.songs) }
+            await core.removeDownload(songs: item.songs)
+            self.show("Removed download")
         }
     }
 
     #if os(macOS)
     /// Opens a Finder window with the song's file selected.
     func showInFinder(_ track: Track) {
-        guard let path = core.filePath(trackId: track.id) else { return show("“\(track.title)” isn’t on this Mac") }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        Task {
+            guard let path = await core.filePath(track: track.id) else { return show("“\(track.title)” isn’t on this Mac") }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        }
     }
     #endif
 
-    func playNext(_ tracks: [Track]) { Haptics.tap(); core.playNext(tracks: tracks); show("Playing next") }
-    func playLater(_ tracks: [Track]) { Haptics.tap(); core.playLater(tracks: tracks); show("Added to queue") }
+    func playNext(_ songs: SongList) {
+        Haptics.tap()
+        ask { try await $0.playNext(songs: songs); self.show("Playing next") }
+    }
+
+    func playLater(_ songs: SongList) {
+        Haptics.tap()
+        ask { try await $0.playLater(songs: songs); self.show("Added to queue") }
+    }
 
     /// Current position, cheap enough to call every frame.
     func position() -> Double { Double(core.positionMs()) / 1000 }
@@ -328,7 +343,7 @@ final class AppModel {
     /// Pull to refresh: fetches the Spotify library now (no-op when signed out).
     func refreshSpotify() async {
         guard account.spotifyWeb else { return }
-        do { try await core.refreshSpotify(force: true) } catch { show(Self.message(error)) }
+        do { try await core.refreshLibrary(force: true) } catch { show(Self.message(error)) }
     }
 
     /// True while a Spotify sign-in is under way (the core reports each step).
@@ -341,9 +356,12 @@ final class AppModel {
 
     /// Signs in to Spotify: the core does whichever steps are still missing and
     /// reports them in `account.signIn`, failures included, so there's nothing to catch.
-    func signInToSpotify() {
+    func signInToSpotify(clientID: String?) {
         guard !signingIn else { return }
-        Task { try? await core.spotifySignIn() }
+        Task {
+            if let clientID { await core.setSpotifyClientId(id: clientID) }
+            try? await core.spotifySignIn()
+        }
     }
 
     /// The core's own message rather than Swift's generic description of the error enum.
@@ -361,38 +379,45 @@ final class AppModel {
     /// playing, so a `seek` after it lands.
     func perform(_ url: URL) async {
         guard url.scheme == "network-aza-stream" else { return }
+        await opened()
+        guard isOpen else { return }
         let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let value = { (name: String) in q.first { $0.name == name }?.value }
         switch url.host() {
         case "reset" where Self.isTesting:
             // UI tests share one launch; this puts the app back on Home, silent and with nothing open.
             core.pause()
-            core.spotifySignOut()
+            await core.spotifySignOut()
             Self.forgetChoices()
             showNowPlaying = false
             resetRequested &+= 1
         case "play":
             guard let id = value("id") else { return }
-            let item = Item(id: id, kind: Self.kind(of: id), source: Self.source(of: id), title: "", subtitle: "", art: nil, downloaded: false)
-            let before = core.playerState().queueVersion
-            if let title = value("track") {
-                // An album or playlist from one of its songs.
-                guard let page = try? await core.collection(id: id),
-                      let i = page.tracks.firstIndex(where: { $0.title == title }) else { return }
-                play(page.tracks, at: i, from: page.item)
-            } else {
-                do { try await core.playItem(item: item, shuffle: value("shuffle") == "1") } catch { show(Self.message(error)); return }
-                home = core.home()
-            }
-            await until { let p = self.core.playerState(); return p.queueVersion != before && p.status == .playing }
+            let before = core.state().queueVersion
+            do {
+                if let title = value("track") {
+                    // An album or playlist from one of its songs.
+                    var rows = await core.rows(list: .of(id: id), order: .own, at: Array(0..<1024))
+                    if rows.isEmpty {
+                        try await core.page(id: id).refresh()
+                        rows = await core.rows(list: .of(id: id), order: .own, at: Array(0..<1024))
+                    }
+                    guard let key = rows.first(where: { $0.track.title == title })?.key else { return }
+                    try await core.play(list: .of(id: id), order: .own, key: key, from: await core.item(id: id), shuffle: false)
+                } else {
+                    try await core.playItem(id: id, shuffle: value("shuffle") == "1")
+                }
+            } catch { return show(Self.message(error)) }
+            await until { let p = self.core.state(); return p.queueVersion != before && p.status == .playing }
         case "open":
             guard let id = value("id") else { return }
-            pendingNavigation = Item(id: id, kind: Self.kind(of: id), source: Self.source(of: id), title: "", subtitle: "", art: nil, downloaded: false)
+            pendingNavigation = await core.item(id: id)
+                ?? Item(id: id, kind: Self.kind(of: id), source: Self.source(of: id), title: "", subtitle: "", art: nil, downloaded: false)
             openRequested &+= 1
         case "pin":
             guard let id = value("id") else { return }
-            if let t = core.track(id: id) { core.pin(item: t.item) }
-            else if let page = try? await core.collection(id: id) { core.pin(item: page.item) }
+            if await core.item(id: id) == nil { try? await core.page(id: id).refresh() }
+            if let item = await core.item(id: id) { await core.setPinned(item: item, pinned: true) }
         case "seek":
             guard let ms = value("ms").flatMap(UInt32.init) else { return }
             seek(to: ms)
@@ -415,20 +440,22 @@ final class AppModel {
                 return
             }
             do {
-                pendingNavigation = try await core.importPlaylist(link: link, copies: [])
+                pendingNavigation = try await core.importFromLink(link: link, copies: [])
                 openRequested &+= 1
             } catch { show(Self.message(error)) }
         case "newplaylist":
             // With a name, made straight away (with an album's or playlist's songs from `from`) and opened.
             let from = value("from")
-            let tracks = from == nil ? [] : ((try? await core.collection(id: from!))?.tracks ?? [])
+            let songs = from.map { SongList.of(id: $0) }
             guard let name = value("name") else {
-                newPlaylist = NewPlaylistRequest(tracks: tracks)
+                newPlaylist = NewPlaylistRequest(songs: songs)
                 return
             }
             let copies = (value("copies") ?? "").split(separator: ",").compactMap { c in [Service.spotify, .soundCloud].first { $0.title == c } }
-            pendingNavigation = core.createPlaylist(name: name, copies: copies, tracks: tracks)
-            openRequested &+= 1
+            do {
+                pendingNavigation = try await core.createPlaylist(name: name, copies: copies, songs: songs)
+                openRequested &+= 1
+            } catch { show(Self.message(error)) }
         case "nowplaying":
             nowPlayingMode = switch value("mode") { case "lyrics": .lyrics; case "queue": .queue; default: .artwork }
             showNowPlaying = true
@@ -455,7 +482,7 @@ final class AppModel {
         let done = FileManager.default.temporaryDirectory.appendingPathComponent("links-done")
         try? FileManager.default.removeItem(at: done)
         Task {
-            await until { self.core.scanProgress().finished }
+            while await core.filesStatus().scanning { try? await Task.sleep(for: .milliseconds(64)) }
             for u in urls { await perform(u) }
             // Let the last screen settle into place.
             try? await Task.sleep(for: .milliseconds(600))
@@ -490,6 +517,7 @@ final class AppModel {
         if id.contains(":album:") { return .album }
         if id.contains(":artist:") { return .artist }
         if id.contains(":playlist:") { return .playlist }
+        if id.contains(":show:") { return .show }
         return .track
     }
 
@@ -513,7 +541,7 @@ final class AppModel {
     func handoffInfo() -> [String: Any] {
         var info: [String: Any] = ["position": core.positionMs()]
         if let t = player.track { info["track"] = t.id }
-        if let c = core.queue().contextTitle { info["contextTitle"] = c }
+        if let c = player.contextTitle { info["contextTitle"] = c }
         return info
     }
 
@@ -521,84 +549,44 @@ final class AppModel {
         guard let track = activity.userInfo?["track"] as? String else { return }
         let position = (activity.userInfo?["position"] as? NSNumber)?.uint32Value ?? 0
         Task {
-            do { try await core.resumeHandoff(trackId: track, positionMs: position, contextId: nil) } catch { show(error.localizedDescription) }
+            await opened()
+            guard isOpen else { return }
+            ask { try await $0.handOff(track: track, ms: position, context: nil) }
         }
     }
 }
 
-/// The core's warnings and errors in the system log, readable later with
-/// `log show --predicate 'subsystem == "network.aza.stream"'` (or `log collect` off the iPhone).
-final class SystemLog: LogSink, @unchecked Sendable {
-    private let logger = Logger(subsystem: "network.aza.stream", category: "core")
-
-    func log(level: String, line: String) {
-        if level == "error" {
-            logger.error("\(line, privacy: .public)")
-        } else {
-            logger.warning("\(line, privacy: .public)")
-        }
-    }
-}
-
-/// Receives core callbacks on Rust threads and hops to the main actor.
-final class CoreBridge: CoreDelegate, @unchecked Sendable {
-    weak var model: AppModel?
-    private let keychain = Keychain(service: "network.aza.stream")
+/// Receives what the core says on its own threads and hops to the main actor.
+nonisolated final class Bridge: Listener, @unchecked Sendable {
+    @MainActor weak var model: AppModel?
+    private let keychain = StreamKeychain(service: "network.aza.stream")
     private let testing = ProcessInfo.processInfo.arguments.contains("-uiTesting")
     private var memory: [String: String] = [:]
     private let lock = NSLock()
 
-    func playerChanged(state: PlayerState) {
-        Task { @MainActor in self.model?.playerChanged(state) }
+    private func tell(_ what: @escaping @MainActor (AppModel) -> Void) {
+        Task { @MainActor in if let model = self.model { what(model) } }
     }
 
-    func libraryChanged() {
-        Task { @MainActor in self.model?.libraryChanged() }
-    }
-
-    func accountChanged(state: AccountState) {
-        Task { @MainActor in self.model?.accountChanged(state) }
-    }
+    func playerChanged(state: PlayerState) { tell { $0.playerChanged(state) } }
+    func accountChanged(state: AccountState) { tell { $0.account = state } }
+    func downloadsChanged(status: DownloadStatus) { tell { $0.downloadsChanged(status) } }
+    func filesChanged() { tell { $0.filesChanged() } }
+    func settingsChanged() { tell { if $0.isOpen { $0.settingsChanged() } } }
+    func message(text: String) { tell { $0.show(text) } }
 
     func openUrl(url: String) {
         guard let u = URL(string: url) else { return }
-        Task { @MainActor in
-            WebAuth.shared.open(u) { self.model?.core.cancelSignIn() }
-        }
+        tell { model in WebAuth.shared.open(u) { model.core.spotifyCancel() } }
     }
 
-    func secretGet(key: String) -> String? {
+    func secret(key: String) -> String? {
         guard testing else { return keychain.get(key) }
         return lock.withLock { memory[key] }
     }
 
-    func secretSet(key: String, value: String?) {
+    func setSecret(key: String, value: String?) {
         guard testing else { return keychain.set(key, value) }
         lock.withLock { memory[key] = value }
-    }
-
-    func message(text: String) {
-        Task { @MainActor in self.model?.show(text) }
-    }
-
-    func historyChanged() {
-        Task { @MainActor in
-            guard let model = self.model else { return }
-            model.historyVersion &+= 1
-            // Home's recent songs, albums and artists come from History.
-            model.home = model.core.home()
-        }
-    }
-
-    func syncNeeded() {
-        Task { @MainActor in StreamSync.shared.run() }
-    }
-
-    func settingsChanged() {
-        Task { @MainActor in self.model?.settingsChanged() }
-    }
-
-    func downloadsChanged() {
-        Task { @MainActor in self.model?.downloadsChanged() }
     }
 }

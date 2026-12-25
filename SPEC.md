@@ -7,7 +7,7 @@ fast startup. Built for one user and sideloaded, never shipped to the App Store
 
 - Name: **Stream** (App Store: azaStream)
 - Bundle ID: `network.aza.stream`
-- Platforms: iOS 26+, macOS 26+ (Liquid Glass APIs only, no fallbacks)
+- Platforms: iOS 27+, macOS 27+ (Liquid Glass APIs only, no fallbacks)
 - Appearance: System (default), Light or Dark in Settings; on the Mac also OLED Dark, pure black behind everything (iPhone's dark mode is already black)
 - Mockups: `docs/mockups/*.html` (each chosen option is noted below)
 
@@ -15,33 +15,34 @@ fast startup. Built for one user and sideloaded, never shipped to the App Store
 
 ```
 SwiftUI app (iOS + macOS, one shared codebase)
-  │  UniFFI (async + callback interfaces)
-  ▼
-Rust core  (static lib, packed as StreamCore.xcframework)
-  ├─ spotify   librespot 0.8 session + Web API client + PKCE sign-in
-  ├─ library   SQLite (FTS5) index of local files + cached Spotify library
-  ├─ engine    decoding (symphonia / librespot), queue, gapless, normalization
-  ├─ lyrics    Spotify synced lyrics + embedded lyrics + LRCLIB, "best sync wins"
-  ├─ scrobble  Last.fm (Spotify and local files), offline queue
-  ├─ soundcloud  search, HLS playback and playlists through api-v2
-  ├─ playlists your own playlists, kept with aza and copied to Spotify and SoundCloud
-  ├─ node      your own files on the Stream node, streamed or downloaded
-  └─ sync      aza sync items: settings, pins, what's playing, History
-  │  C ABI render callback (lock-free ring buffer)
-  ▼
-AVAudioEngine (AVAudioSourceNode) → system output, Now Playing, AirPlay
+  │  UniFFI (async, live lists)            │  C function, on the device's own thread
+  ▼                                        ▼
+Rust core (`core/`)  ── one library with aza-store, aza-sync and AzaKit in it (`swift/`)
+  ├─ player     decoder, ring, queue: the only path from any source to the speaker
+  ├─ library    aza-store: one SQLite of everything known here, its word index, live lists
+  ├─ files      songs that aren't here: arriving while they play, the cache, downloads
+  ├─ shared     aza-sync: settings, pins, History, playlists, what's playing, and the files
+  ├─ spotify, soundcloud, lastfm, lyrics    services, each behind its own module
+  ├─ search, matching, playlists, pages     one answer out of all of them
+  └─ import     what the app before 2.0 kept. Goes once every device has moved
 ```
 
 - **Swift** owns the UI, the AVAudioSession/AVAudioEngine output, MPNowPlayingInfoCenter and
   remote commands, App Intents (Siri/Shortcuts), Handoff (NSUserActivity), the Mac menu bar
   item, and sign-in browser sheets.
-- **Rust** owns everything else. There is one audio pipeline for every source, so gapless
-  playback and loudness normalization behave the same for Spotify and local files.
-- Audio crosses the FFI as interleaved `f32` frames pulled by the render callback. No
-  allocation and no locks on the audio thread.
-- **Memory:** artwork goes through a size-bounded on-disk cache and is downsampled with ImageIO
-  at display size. The library is paged out of SQLite, never held in RAM in full. Lists are
-  lazy.
+- **Rust** owns everything else.
+- **Sound.** Every song is decoded by the same decoder into a lock-free ring of 2^19 stereo `f32`
+  frames at the device's rate (11 s at 48 kHz). The device's thread takes them out: no lock, no
+  allocation, no system call. The decoder sleeps until the ring is half empty, and what watches the
+  clock sleeps until the next thing is due, so playing wakes the processor a few times a second and
+  a paused player not at all. The next song is decoded right behind the last, on the frame: encoder
+  padding is cut by what the file says about it (iTunSMPB, edit lists, LAME, Opus pre-skip).
+- **Spotify is one source among others:** something that gives bytes and a gain
+  (`spotify::Session`). Your own files need nothing of it, and playing goes on without it.
+- **Lists are live windows.** A screen names a list, an order and what to find; the library finds,
+  sorts and counts it, and hands over at most 1,024 rows around what's on screen, then only what
+  changed. Nothing is read whole, and nothing polls.
+- **Pictures** are AzaMedia's: decoded once, to the size they're shown at, in fixed budgets.
 
 ## Spotify
 
@@ -67,8 +68,7 @@ says "iPhone" is turned away by every access point ("Try another access point").
 Rules:
 
 - librespot only. Spotify tops out at OGG Vorbis 320 kbps; no Soloist.
-- The app is **not** a Spotify Connect receiver. It can control and transfer to other Connect
-  devices (device picker).
+- The app is **not** a Spotify Connect receiver.
 - Mixed playlists live **on Spotify**, using `spotify:local:` entries that resolve to your files.
 - Made For You, Discover Weekly and Daily Mixes are tucked inside Library → Playlists.
 - **Offline:** manual "Download" on a song, album or playlist (its page, or a long-press). Uses
@@ -100,7 +100,7 @@ Through soundcloud.com's own web player API (api-v2), with no developer app (cor
 
 Settings → Services lists your music (files and Uploads), Spotify, SoundCloud and Last.fm, each
 opening its own page. There's no order to set: when a song is on more than one service, it plays
-from its best copy. Your files (here or on the Stream node) and Spotify start about as fast, so the
+from its best copy. Your files (here or in your account) and Spotify start about as fast, so the
 best sounding wins: any lossless file, then by bitrate, Ogg, AAC and Opus counting a quarter more
 than MP3 (Spotify is Ogg 320). A SoundCloud song downloads whole before it plays, so it comes
 after them. Search shows such a song once, as its best copy: a SoundCloud song Spotify has too is
@@ -145,11 +145,11 @@ entry, and written empty when deleted. Each one can also be kept on Spotify and 
 - **Mac:** watched folders (FSEvents), linked in place and never copied. Formats: FLAC, ALAC,
   AAC/M4A, MP3, Ogg Vorbis, Opus, WAV, AIFF. Tags read with `lofty`. Artwork comes from
   embedded images or `cover.jpg`/`folder.jpg`.
-- **iPhone:** has no music folders. It plays the Mac's files from the Stream node (below):
+- **iPhone:** has no music folders. It plays the Mac's files from your account (below):
   streamed while they play, or downloaded from an album or playlist to play offline.
 - The library is **merged but not deduplicated**: Spotify and local versions show as separate
   items.
-- **Uploads** (Library → Uploads) are your own music files, on the Stream node, and the one
+- **Uploads** (Library → Uploads) are your own music files, in your account, and the one
   place to find them: its Songs / Albums / Artists pills list them by song, album and artist.
   They're in search, stream when played, and can be downloaded. **Albums** and **Artists** are
   only what you saved and follow on Spotify. **Downloaded** is only what's on this device to
@@ -165,53 +165,61 @@ entry, and written empty when deleted. Each one can also be kept on Spotify and 
   and reversed. The choice is kept per kind of list.
 - Artist info comes from Spotify only. An artist that exists only locally gets a plain page.
 
-## aza sync and the Stream node
+## aza: what your devices share
 
 Stream signs in with aza (app ID `stream.aza.network`, scopes `sign-in`, `read`, `write`). The
 iPhone approves in the aza app on the same phone; the Mac shows a QR code that the aza app scans.
 
-- **aza sync data** (encrypted on your aza home node): `settings` holds the Spotify client ID,
-  the Last.fm API key and sign-in, the playback switches (normalization, autoplay, scrobbling)
-  and the apps' own preferences (theme, accent, the Now Playing visualizer, how playlists sort),
-  so you set them once. A switch or preference is there only when it isn't the default.
-  Spotify's own sign-in stays per device: its tokens rotate and are tied to the device that
-  asked. So do volume, the Mac's zoom and its music folders. `songs/<sha256>` is one item
-  per music file: its tags, path, size, ReplayGain and cover hash, written by the device that has
-  the file and written empty when the file goes.
-- **History** is synced as `history/<device>/<day>` items, one per device per UTC day, written only
-  by that device. A song counts once it's 10 seconds in (past halfway, for a song shorter than 10 seconds). Files are
-  matched across devices by their hash.
-- **Pins** are the `pins` item: every pin in order. A pinned song that's a file goes by its hash.
-- `settings` and `pins` are merged three ways: what a device changed since the version it last
-  read or wrote (added, changed, taken out) is kept, the rest comes from the newer version, and
-  where both changed the same entry the newer version wins. The first time a device syncs, its
-  pins join the ones already synced and it takes your settings over its defaults.
-- **What's playing** is the `playing` item: the song, its position, when that was, and whether it
-  was playing. Each device writes it when it changes song, plays, pauses or seeks. A device that
-  isn't playing takes up a newer one, paused where the other device is (or would be by now).
-- **The Stream node** (`node/`, at `stream.aza.network` on azalab-0) stores the files themselves,
-  by SHA-256, one folder per aza identity, up to each identity's quota: 10 MB by default, 10 GB for
-  aiden. Stream signs in to it with its aza certificate and a signed challenge for a 90-day
-  token. Every device uploads its own music folders' files (and covers) the node doesn't have yet,
-  then writes their items. A file over the quota stays off the node and Profile says so.
-- **Playing a song from the node** streams it: the file arrives into the cache and plays as it
-  arrives, and the last 2 GB streamed stay cached. **Download** on an album or playlist keeps its
-  songs on the device. A device's own file always wins over the same song from the node.
-- Profile → Stream node shows the storage used, uploads in progress and how many songs came from
-  other devices.
+Everything below is a collection of aza-sync's, in the account's own journal, encrypted on your aza
+node. Two devices' changes merge by the record and by the field: both stay unless they changed the
+same field, and then the later one does.
+
+- `settings` holds the Spotify client ID, the Last.fm API key and sign-in, SoundCloud's token, the
+  playback switches and the apps' own preferences (theme, accent, the Now Playing visualizer, how
+  playlists sort), so you set them once. One is there only when it isn't the default. Spotify's own
+  sign-in stays per device: its tokens rotate and are tied to the device that asked. So do volume,
+  the Mac's zoom and its music folders.
+- `songs`: one per music file, by its SHA-256: its tags, path, size, ReplayGain, its cover and the
+  file itself. The device that has the file writes it. Deleting the file from the folder deletes it;
+  a disk that's unplugged or a folder taken off the list doesn't.
+- `plays` is **History**. A song counts once it's 10 seconds in (past halfway, for a song shorter
+  than 10 seconds). Files are matched across devices by their hash.
+- `pins`, in order. A pinned song that's a file goes by its hash.
+- `playlists` and `entries`: your playlists, and each song in them with its place.
+- `playing`: the song, its position, when that was, and whether it was playing. Each device writes
+  it when it changes song, plays, pauses or seeks. A device that isn't playing takes up a newer one,
+  paused where the other device is (or would be by now).
+- **The files** go into the account too, read from your folders and not kept twice where a hard link
+  will do. **Playing a song that isn't here** streams it: it arrives into the cache and plays as it
+  arrives, and the last 2 GB streamed stay. **Download** keeps an album's or playlist's songs on the
+  device. A device's own file always wins over the same song from the account.
+- **The node before.** Until every Mac has sent its files, a song the account doesn't have is read
+  from the old Stream node (`old_node.rs`), which nothing writes to any more.
+- Profile → Your music shows what the account holds, what's still to be sent and how many songs came
+  from other devices.
+
+## The app before 2.0
+
+`import.rs` reads its database once, the first time 2.0 opens: settings, pins, recents, History,
+playlists, the queue, episodes and what was downloaded, whose files stay where they are. Old synced
+items come over with aza-sync's importer. The old files are left alone, and what can't be read is
+said and tried again. This, `old_node.rs` and `aza-sync-import` are the only old code there is.
 
 ## Playback
 
-- Gapless by default. Crossfade is a setting, off by default.
+- Gapless, always. Pausing, seeking and skipping fade over 512 frames, so nothing clicks.
 - Loudness normalization is one toggle, on by default: ReplayGain tags for local files,
   Spotify's normalization data for Spotify tracks.
-- **Mac bit-perfect:** when enabled, the output device's nominal sample rate follows the
-  track, with optional hog mode. No resampling and no volume scaling in that mode.
+- What the file has is what's played: nothing is changed but its rate, when the device's is another
+  (sinc, kept running from song to song), its gain, and a limiter that only works above full scale.
+- **Mac:** the device takes 4,096 frames at a time, a dozen times a second rather than a hundred.
+- A call or Siri pauses, and it goes on after if it was playing. Unplugged headphones pause. A new
+  device, another rate and the system's audio starting afresh go on where it was.
 - No EQ.
 - **Queue:** Play Next / Play Later above the remaining context (album or playlist).
   Shuffle sits left of the transport and repeat right of it; repeat only loops the current
   song forever. Toggles and saves change on screen at once and roll back if the
-  core or Spotify refuses. Autoplay is a setting, off by default.
+  core or Spotify refuses. Autoplay is a setting, on by default.
 - **Handoff:** Spotify tracks only (track, position, context URI).
 
 ## Lyrics
@@ -290,13 +298,16 @@ Everything should feel like Apple's own apps:
 
 ## Testing
 
-- End-to-end UI tests run in the **iOS Simulator** (`tests/iOSUITests`), which never touches
-  the Mac's own mouse or keyboard. Most screens are shared SwiftUI code, so they cover the
-  Mac too. macOS XCUITest is not used: it drives the real cursor.
-- Tests launch the app with `-musicFolder <tests/fixtures/Music> -uiTesting YES`: an isolated
-  library, silent output, nothing persisted. Regenerate the fixtures with
-  `tests/make-fixtures.sh`.
-- `TourTests` walks every screen and saves screenshots to `/tmp/stream-tour` for layout review.
+- `scripts/test.sh core`: the core through what the apps call, with invented Spotify, SoundCloud,
+  Last.fm and lyrics servers, a real aza node, and real files in every format. Sound is compared
+  sample by sample. Most tests belong here.
+- `scripts/test.sh ui`: the app in the **iOS Simulator** (`tests/AppTests`: calls, headphones,
+  memory, long lists; `tests/iOSUITests`: every screen), on a simulator of its own. The Mac app is
+  never driven by XCUITest, which takes the real cursor.
+- Under `-uiTesting YES` the app has a library of its own in a temporary folder, keeps nothing,
+  reaches no service and is silent; on a Mac it opens no audio device and leaves the media keys and
+  Now Playing alone. `tests/make-fixtures.sh` makes the music.
+- `scripts/bench.sh`: the core against the one before it, under the same scenes.
 
 ## Out of scope
 
@@ -308,13 +319,14 @@ Connect receiver, Handoff for local tracks, transcoding, lyrics outside the app.
 
 ```
 SPEC.md
-project.yml           XcodeGen project: Stream-iOS, Stream-macOS, StreamUITests-iOS
+project.yml           XcodeGen project: Stream-iOS, Stream-macOS and the tests
 Shared/               SwiftUI views and app model used by both apps
 iOS/, macOS/          each app's entry point and platform extras
-core/                 Rust core (stream-core crate, UniFFI)
-node/                 the Stream node (stream-node crate), deployed from .forgejo/workflows/node.yml
-Generated/            StreamCore.xcframework + Swift bindings (built, not committed)
-tests/                Simulator UI tests and fixture music
-scripts/              build-core.sh, deploy.sh, test.sh, demo.py
+core/                 the Rust core (stream-core, UniFFI)
+swift/, xtask/        the one library the apps link, and `cargo xtask apple`, which makes Core/
+bench/                the core's costs; bench/before runs the core of the app before under them
+vendor/               librespot-core, with an iPhone that says it's a Mac and one TLS
+tests/                the core's tests, the app's, UI tests and fixture music
+scripts/, deps.sh     build, test, demo and release; our own libraries at the commits in deps.lock
 docs/                 screenshots for the README, design mockups
 ```

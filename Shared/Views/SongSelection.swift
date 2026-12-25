@@ -4,8 +4,8 @@ import StreamBindings
 import SwiftUI
 
 /// The songs picked in a Mac list: click plays one without picking it, ⇧-click picks a run from
-/// the song last clicked, ⌘-click adds or takes one away, ⌘A picks them all. Rows are keyed by their place
-/// in the page as the core gave it (a playlist can hold a song twice).
+/// the song last clicked, ⌘-click adds or takes one away, ⌘A picks them all. Rows go by their place
+/// in the list as it's shown (a playlist can hold a song twice, and a long list isn't here whole).
 @MainActor
 @Observable
 final class SongSelection {
@@ -13,11 +13,11 @@ final class SongSelection {
     private var anchor: Int?
 
     /// Picks for a click on `key`; true when the click should play it (no ⇧ or ⌘ held).
-    func click(_ key: Int, in order: [Int]) -> Bool {
+    func click(_ key: Int) -> Bool {
         let flags = NSEvent.modifierFlags
         if flags.contains(.shift) {
-            if let a = anchor, let from = order.firstIndex(of: a), let to = order.firstIndex(of: key) {
-                keys = Set(order[min(from, to)...max(from, to)])
+            if let a = anchor {
+                keys = Set(min(a, key)...max(a, key))
             } else {
                 keys = [key]
                 anchor = key
@@ -65,10 +65,11 @@ extension AppModel {
 /// `remove` and `paste` are for your own playlists; elsewhere cut copies and paste says where it can go.
 struct SongClipboard: ViewModifier {
     let selection: SongSelection
-    /// Every row's key, in the order shown.
-    let order: [Int]
-    let tracks: ([Int]) -> [Track]
-    var remove: (([Int]) -> Void)?
+    /// How many rows there are.
+    let count: Int
+    /// The songs in some of them.
+    let tracks: ([Int]) async -> [SongRow]
+    var remove: (([SongRow]) -> Void)?
     var paste: (([Track]) -> Void)?
     @Environment(AppModel.self) private var model
     @FocusState private var focused: Bool
@@ -79,14 +80,15 @@ struct SongClipboard: ViewModifier {
             .focusEffectDisabled()
             .focused($focused)
             .onCommand(#selector(NSResponder.selectAll(_:))) {
-                selection.keys = Set(order)
+                selection.keys = Set(0..<count)
             }
-            .onCommand(#selector(NSText.copy(_:))) { copy() }
+            .onCommand(#selector(NSText.copy(_:))) { Task { await copy() } }
             .onCommand(#selector(NSText.cut(_:))) {
-                copy()
-                guard let remove, !selection.keys.isEmpty else { return }
-                remove(picked)
-                selection.clear()
+                Task {
+                    guard let rows = await copy() else { return }
+                    remove?(rows)
+                    if remove != nil { selection.clear() }
+                }
             }
             .onCommand(#selector(NSText.paste(_:))) {
                 guard let paste else { return model.show("Paste songs into one of your playlists") }
@@ -96,30 +98,33 @@ struct SongClipboard: ViewModifier {
             }
             .onDeleteCommand {
                 guard let remove, !selection.keys.isEmpty else { return }
-                remove(picked)
+                let picked = picked
+                Task { remove(await tracks(picked)) }
                 selection.clear()
             }
             .onExitCommand { selection.clear() }
             .onChange(of: selection.keys) { if !selection.keys.isEmpty { focused = true } }
             // Your own playlist takes ⌘V as soon as it's open, even before it has a song to click.
-            .frame(minHeight: paste != nil && order.isEmpty ? 120 : nil, alignment: .top)
+            .frame(minHeight: paste != nil && count == 0 ? 120 : nil, alignment: .top)
             .onAppear { if paste != nil { focused = true } }
     }
 
     /// The picked rows in the order shown.
-    private var picked: [Int] { order.filter(selection.keys.contains) }
+    private var picked: [Int] { selection.keys.sorted() }
 
-    private func copy() {
-        guard !selection.keys.isEmpty else { return }
-        let songs = tracks(picked)
+    @discardableResult
+    private func copy() async -> [SongRow]? {
+        guard !selection.keys.isEmpty else { return nil }
+        let rows = await tracks(picked), songs = rows.map(\.track)
         model.copy(songs)
         model.show(songs.count == 1 ? "Copied “\(songs[0].title)”" : "Copied \(songs.count) songs")
+        return rows
     }
 }
 
 extension View {
     /// One row: a click plays it, ⇧- and ⌘-click only pick; tinted while picked.
-    func pickable(_ key: Int, in selection: SongSelection, order: [Int], play: @escaping () -> Void) -> some View {
+    func pickable(_ key: Int, in selection: SongSelection, play: @escaping () -> Void) -> some View {
         self
             .background {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -127,12 +132,12 @@ extension View {
                     .padding(.horizontal, 8)
             }
             .contentShape(Rectangle())
-            .onTapGesture { if selection.click(key, in: order) { play() } }
+            .onTapGesture { if selection.click(key) { play() } }
     }
 
-    func songClipboard(_ selection: SongSelection, order: [Int], tracks: @escaping ([Int]) -> [Track],
-                       remove: (([Int]) -> Void)? = nil, paste: (([Track]) -> Void)? = nil) -> some View {
-        modifier(SongClipboard(selection: selection, order: order, tracks: tracks, remove: remove, paste: paste))
+    func songClipboard(_ selection: SongSelection, count: Int, tracks: @escaping ([Int]) async -> [SongRow],
+                       remove: (([SongRow]) -> Void)? = nil, paste: (([Track]) -> Void)? = nil) -> some View {
+        modifier(SongClipboard(selection: selection, count: count, tracks: tracks, remove: remove, paste: paste))
     }
 }
 #endif

@@ -9,11 +9,11 @@ struct CollectionView: View {
     let item: Item
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
-    @State private var page: CollectionPage?
+    @State private var page: Page?
+    /// Its songs, as they're sorted.
+    @State private var songs = Listed<SongRow>()
     @State private var palette: Palette = .fallback
     @State private var error: String?
-    @State private var pinned = false
-    @State private var saved = false
     @State private var showCover = false
     /// Artist pages: the release kind picked, or nil for all of them.
     @State private var releaseFilter: ReleaseKind?
@@ -37,10 +37,8 @@ struct CollectionView: View {
         _sort = AppStorage(wrappedValue: .playlist, "\(kind)Sort")
         _reversed = AppStorage(wrappedValue: false, "\(kind)SortReversed")
         // Open with what we had last time or what's on disk (page and colors), then refresh.
-        let cached = AppModel.shared.cachedPage(item.id)
+        let cached = AppModel.shared.pages[item.id]
         _page = State(initialValue: cached)
-        _saved = State(initialValue: cached?.saved ?? false)
-        _pinned = State(initialValue: cached?.pinned ?? false)
         _palette = State(initialValue: Palette.cached(cached?.item.art ?? item.art) ?? .fallback)
     }
 
@@ -54,7 +52,7 @@ struct CollectionView: View {
                     .padding(.horizontal, Metrics.page)
                     .padding(.vertical, 16)
                 if let page, item.kind != .artist, item.kind != .show {
-                    let dl = DownloadProgress(page.tracks, model: model)
+                    let dl = DownloadProgress(page, model: model)
                     if dl.active {
                         Text(dl.text)
                             .font(.subheadline)
@@ -67,7 +65,7 @@ struct CollectionView: View {
                     }
                 }
                 if let page {
-                    tracks(page)
+                    if item.kind == .show { episodes(page) } else { songs(page) }
                     if !page.releases.isEmpty { releases(page) }
                     if let info = page.artist { about(info) }
                     if let d = page.description, item.kind != .artist {
@@ -128,8 +126,11 @@ struct CollectionView: View {
         .onAppear { model.currentPage = item.id }
         .onDisappear { if model.currentPage == item.id { model.currentPage = nil } }
         .task(id: item.id) { await load() }
-        // Your own playlists change from here, other devices and the services they're kept on.
-        .onChange(of: model.libraryVersion) { if item.isOwnPlaylist { Task { await load() } } }
+        .onChange(of: order, initial: true) { before, now in
+            guard item.kind != .show else { return }
+            let (core, list) = (model.core!, item.songs)
+            songs.follow(animated: before != now) { await core.songs(list: list, order: now) }
+        }
         .task(id: page?.item.art ?? item.art) {
             let p = await Palette.extract(from: page?.item.art ?? item.art)
             withAnimation(.smooth(duration: 0.6)) { palette = p }
@@ -153,8 +154,8 @@ struct CollectionView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(shown.title).font(.title2.weight(.bold)).lineLimit(3)
                 if item.kind != .artist {
-                    if item.kind == .album, let lead = page?.tracks.first, lead.artistId != nil {
-                        Button { model.openArtist(of: lead) } label: {
+                    if item.kind == .album, let by = page?.by {
+                        Button { model.openArtist(by, source: item.source) } label: {
                             Text(shown.subtitle).font(.callout).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                         }
                         .buttonStyle(.textLink)
@@ -167,14 +168,14 @@ struct CollectionView: View {
                 if let page {
                     Text(page.detail).font(.caption).foregroundStyle(.primary.opacity(0.7))
                     if item.isOwnPlaylist {
-                        PlaylistCopiesRow(id: item.id).padding(.top, 4)
+                        PlaylistCopiesRow(copies: page.copies).padding(.top, 4)
                     }
                     if item.kind == .artist, let d = page.description {
                         Text(d).font(.caption).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                     }
-                    if item.kind != .artist, let q = commonQuality(page.tracks) {
+                    if item.kind != .artist, let q = page.quality {
                         HStack(spacing: 4) {
-                            if page.tracks.allSatisfy({ $0.downloaded && $0.downloadable }) { DownloadedBadge() }
+                            if page.songs > 0, page.downloaded == page.songs, page.canDownload == page.songs { DownloadedBadge() }
                             QualityChip(text: q)
                         }
                         .padding(.top, 4)
@@ -191,7 +192,7 @@ struct CollectionView: View {
             let isContext = model.player.contextId == item.id && model.player.track != nil
             let playing = isContext && model.player.status == .playing
             Button {
-                if isContext { model.toggle() } else if let page { model.play(playable(page), from: page.item) }
+                if isContext { model.toggle() } else if item.kind == .show { model.play(shown) } else { model.play(item.songs, order, from: shown) }
             } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
                     .font(.title3)
@@ -205,14 +206,15 @@ struct CollectionView: View {
             .accessibilityIdentifier("collection.play")
             if item.kind != .show {
                 Button {
-                    if let page { model.play(ordered(page), from: page.item, shuffle: true) }
+                    model.play(item.songs, order, from: shown, shuffle: true)
                 } label: { Image(systemName: "shuffle").font(.title3).target() }
                     .buttonStyle(.pressable)
                     .accessibilityLabel("Shuffle")
                     .accessibilityIdentifier("collection.shuffle")
             }
             if item.kind == .album, item.source == .spotify {
-                Button { toggleSaved() } label: {
+                let saved = page?.saved == true
+                Button { setSaved(!saved) } label: {
                     Image(systemName: saved ? "checkmark.circle.fill" : "plus.circle").font(.title3)
                         .contentTransition(.symbolEffect(.replace)).target()
                 }
@@ -220,23 +222,21 @@ struct CollectionView: View {
                 .accessibilityLabel(saved ? "Remove from Library" : "Add to Library")
                 .accessibilityIdentifier("collection.save")
             }
-            Button {
-                model.togglePin(shown)
-                withAnimation(.snappy) { pinned.toggle() }
-            } label: {
+            let pinned = model.isPinned(item.id)
+            Button { model.togglePin(shown) } label: {
                 Image(systemName: pinned ? "pin.fill" : "pin").font(.title3)
                     .contentTransition(.symbolEffect(.replace)).target()
             }
             .buttonStyle(.pressable)
             .accessibilityLabel(pinned ? "Unpin" : "Pin")
             .accessibilityIdentifier("collection.pin")
-            if item.kind != .artist, item.kind != .show, let page, page.tracks.contains(where: \.downloadable) {
+            if item.kind != .artist, item.kind != .show, let page, page.canDownload > 0 {
                 downloadButton(page)
             }
             Spacer()
             // In the page, not the toolbar: the Mac window has none to show it in.
             if item.kind != .show { sortMenu }
-            if item.isOwnPlaylist { OwnPlaylistMenu(item: shown) { dismiss() } }
+            if item.isOwnPlaylist { OwnPlaylistMenu(item: shown, copies: page?.copies ?? []) { dismiss() } }
         }
         .fixedRow()
         .foregroundStyle(.primary)
@@ -244,22 +244,18 @@ struct CollectionView: View {
 
     /// Spotify's download button: an arrow to download, a ring filling while the songs come
     /// down (tap it to stop), a filled arrow once they're all here (tap to remove them).
-    private func downloadButton(_ page: CollectionPage) -> some View {
-        let dl = DownloadProgress(page.tracks, model: model)
+    private func downloadButton(_ page: Page) -> some View {
+        let dl = DownloadProgress(page, model: model)
         let all = dl.done == dl.total
         return Button {
             if dl.active || all {
-                Task {
-                    do {
-                        try await model.core.removeDownload(collectionId: item.id)
-                        if all { model.show("Removed download") }
-                    } catch { model.show(AppModel.message(error)) }
+                model.ask { core in
+                    await core.removeDownload(songs: item.songs)
+                    if all { model.show("Removed download") }
                 }
             } else {
                 Haptics.tap()
-                Task {
-                    do { try await model.core.download(collectionId: item.id) } catch { model.show(AppModel.message(error)) }
-                }
+                model.ask { try await $0.download(songs: item.songs) }
             }
         } label: {
             Group {
@@ -284,105 +280,99 @@ struct CollectionView: View {
         .accessibilityIdentifier("collection.download")
     }
 
-    /// What Play plays: a show's newest episode you haven't finished, everything else in order.
-    private func playable(_ page: CollectionPage) -> [Track] {
-        guard item.kind == .show else { return ordered(page) }
-        return (page.episodes.first { !$0.played } ?? page.episodes.first).map { [$0.track] } ?? []
-    }
-
-    @ViewBuilder
-    private func tracks(_ page: CollectionPage) -> some View {
-        if item.kind == .show {
-            LazyVStack(spacing: 0) {
-                ForEach(page.episodes, id: \.track.id) { e in
-                    Button { model.play([e.track], from: page.item) } label: {
-                        EpisodeRow(episode: e, playing: model.player.track?.id == e.track.id)
-                            .padding(.horizontal, Metrics.page)
-                            .padding(.vertical, 12)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("episode.\(e.track.title)")
-                    Divider().padding(.leading, Metrics.page)
+    private func episodes(_ page: Page) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(page.episodes, id: \.track.id) { e in
+                Button { model.play(.these(ids: [e.track.id]), from: page.item) } label: {
+                    EpisodeRow(episode: e, playing: model.player.track?.id == e.track.id)
+                        .padding(.horizontal, Metrics.page)
+                        .padding(.vertical, 12)
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("episode.\(e.track.title)")
+                Divider().padding(.leading, Metrics.page)
             }
-        } else {
-            songs(page)
         }
     }
 
     @ViewBuilder
-    private func songs(_ page: CollectionPage) -> some View {
-        if item.kind == .artist, !page.tracks.isEmpty {
+    private func songs(_ page: Page) -> some View {
+        if item.kind == .artist, page.songs > 0 {
             Text("Popular").font(.title3.weight(.bold)).padding(.horizontal, Metrics.page).padding(.bottom, 4)
         }
-        let rows = orderedRows(page)
-        let order = rows.map(\.0)
         LazyVStack(spacing: 0) {
-            let tracks = rows.map(\.1)
-            ForEach(Array(rows.prefix(item.kind == .artist ? 10 : .max).enumerated()), id: \.element.0) { i, row in
-                let t = row.1
-                let label = TrackRow(track: t, showArt: item.kind != .album, number: item.kind == .album ? Int(t.trackNumber == 0 ? UInt32(i + 1) : t.trackNumber) : nil, showArtist: item.kind != .album || t.artist != page.item.subtitle)
-                    .padding(.leading, Metrics.page)
-                    .padding(.trailing, Metrics.pageTrailing)
-                    .padding(.vertical, 8)
-                #if os(macOS)
-                label
-                    .pickable(row.0, in: selection, order: order) { model.play(tracks, at: i, from: page.item) }
-                    .accessibilityIdentifier("track.\(t.title)")
-                    .modifier(ItemMenu(item: t.item, tracks: { menuTracks(row.0, page) }, remove: removal(row.0)))
-                #else
-                Button { model.play(tracks, at: i, from: page.item) } label: { label }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("track.\(t.title)")
-                    .trackMenu(t, remove: removal(row.0))
-                #endif
+            ForEach(songs.places(upTo: item.kind == .artist ? 10 : .max)) { place in
+                Group {
+                    if let row = songs[place.at] { song(row, at: place.at, page) } else { Color.clear.frame(height: 64) }
+                }
+                .onAppear { songs.appear(place.at) }
             }
         }
         #if os(macOS)
-        .songClipboard(selection, order: order, tracks: { keys in keys.map { page.tracks[$0] } },
-                       remove: item.isOwnPlaylist ? { keys in model.core.removeFromPlaylist(id: item.id, positions: keys.map(UInt32.init)) } : nil,
-                       paste: item.isOwnPlaylist ? { model.core.addToPlaylist(id: item.id, tracks: $0) } : nil)
+        .songClipboard(selection, count: songs.total ?? 0, tracks: rows,
+                       remove: item.isOwnPlaylist ? { rows in model.ask { await $0.removeSongs(playlist: item.id, keys: rows.map(\.key)) } } : nil,
+                       paste: item.isOwnPlaylist ? { songs in model.ask { try await $0.addSongs(playlist: item.id, songs: .these(ids: songs.map(\.id))) } } : nil)
         #endif
+    }
+
+    @ViewBuilder
+    private func song(_ row: SongRow, at i: Int, _ page: Page) -> some View {
+        let t = row.track
+        let label = TrackRow(track: t, showArt: item.kind != .album, number: item.kind == .album ? Int(t.trackNumber == 0 ? UInt32(i + 1) : t.trackNumber) : nil,
+                             showArtist: item.kind != .album || t.artist != page.item.subtitle)
+            .padding(.leading, Metrics.page)
+            .padding(.trailing, Metrics.pageTrailing)
+            .padding(.vertical, 8)
+        #if os(macOS)
+        label
+            .pickable(i, in: selection) { play(row, page) }
+            .accessibilityIdentifier("track.\(t.title)")
+            .trackMenu(t, songs: { await picked(or: i) }, remove: removal(row, at: i))
+        #else
+        Button { play(row, page) } label: { label }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("track.\(t.title)")
+            .trackMenu(t, remove: removal(row, at: i))
+        #endif
+    }
+
+    private func play(_ row: SongRow, _ page: Page) { model.play(item.songs, order, at: row.key, from: page.item) }
+
+    #if os(macOS)
+    private func rows(_ at: [Int]) async -> [SongRow] {
+        await model.core.rows(list: item.songs, order: order, at: at.map(UInt32.init))
     }
 
     /// A long-press on a picked song acts on every picked song.
-    private func menuTracks(_ key: Int, _ page: CollectionPage) -> [Track] {
-        #if os(macOS)
-        if selection.keys.contains(key), selection.keys.count > 1 {
-            return orderedRows(page).filter { selection.keys.contains($0.0) }.map(\.1)
-        }
-        #endif
-        return [page.tracks[key]]
+    private func picked(or i: Int) async -> SongList {
+        .these(ids: await rows(selection.keys.contains(i) ? selection.keys.sorted() : [i]).map(\.track.id))
     }
+    #endif
 
     /// In your own playlist: taking the song (or every picked song) out of it.
-    private func removal(_ key: Int) -> (() -> Void)? {
+    private func removal(_ row: SongRow, at i: Int) -> (() -> Void)? {
         guard item.isOwnPlaylist else { return nil }
         return {
-            var keys = [key]
             #if os(macOS)
-            if selection.keys.contains(key) { keys = Array(selection.keys); selection.clear() }
+            if selection.keys.contains(i) {
+                let picked = selection.keys.sorted()
+                selection.clear()
+                return model.ask { core in await core.removeSongs(playlist: item.id, keys: await rows(picked).map(\.key)) }
+            }
             #endif
-            model.core.removeFromPlaylist(id: item.id, positions: keys.map(UInt32.init))
+            model.ask { await $0.removeSongs(playlist: item.id, keys: [row.key]) }
         }
     }
+
+    /// How the songs are sorted, as the library is asked for them.
+    private var order: SongOrder { SongOrder(sort: sort.core, reversed: reversed, find: "") }
 
     private var sortMenu: some View {
         SortMenu(sort: $sort, reversed: $reversed, kind: item.kind)
     }
 
-    /// The page's songs, sorted as picked.
-    private func ordered(_ page: CollectionPage) -> [Track] { orderedRows(page).map(\.1) }
-
-    /// The songs as shown, each with its place in the page as the core gave it.
-    private func orderedRows(_ page: CollectionPage) -> [(Int, Track)] {
-        let rows = Array(page.tracks.enumerated()).map { ($0.offset, $0.element) }
-        guard item.kind != .show else { return rows }
-        return sort.apply(rows, reversed: reversed, track: \.1)
-    }
-
     /// Every release, newest first, with pills for each kind there is. No pill picked shows them all.
-    private func releases(_ page: CollectionPage) -> some View {
+    private func releases(_ page: Page) -> some View {
         let kinds = Self.pillOrder.filter { k in page.releases.contains { Self.pill(for: $0.kind) == k } }
         let shown = page.releases.filter { releaseFilter == nil || Self.pill(for: $0.kind) == releaseFilter }
         return VStack(alignment: .leading, spacing: 12) {
@@ -472,36 +462,36 @@ struct CollectionView: View {
         }
     }
 
+    /// Follows the page as it's known here, and asks its service for it meanwhile.
     private func load() async {
-        pinned = model.isPinned(item.id)
-        do {
-            let p = try await model.core.collection(id: item.id)
-            model.pages[item.id] = p
+        guard let feed = await model.core?.page(id: item.id) else { return }
+        async let asked: Void = refresh(feed)
+        while !Task.isCancelled, let new = try? await feed.next() {
+            model.pages[item.id] = new
             withAnimation(.smooth) {
-                page = p
-                saved = p.saved
-                pinned = p.pinned
+                page = new
+                error = nil
             }
-        } catch {
-            if page == nil { self.error = AppModel.message(error) }
+        }
+        await asked
+    }
+
+    private func refresh(_ feed: PageFeed) async {
+        do { try await feed.refresh() } catch {
+            if page == nil, !Task.isCancelled { self.error = AppModel.message(error) }
         }
     }
 
-    private func toggleSaved() {
-        saved.toggle()
+    private func setSaved(_ on: Bool) {
         Haptics.success()
-        let id = item.id, on = saved
+        // Shown at once; it goes back if it couldn't be.
+        page?.saved = on
         Task {
-            do { try await model.core.setSaved(id: id, saved: on) } catch {
-                withAnimation(.snappy) { saved = !on }
+            do { try await model.core.setSaved(id: item.id, saved: on) } catch {
+                withAnimation(.snappy) { page?.saved = !on }
                 model.show(AppModel.message(error))
             }
         }
-    }
-
-    private func commonQuality(_ tracks: [Track]) -> String? {
-        guard let first = tracks.first?.quality, !first.isEmpty else { return nil }
-        return tracks.allSatisfy { $0.quality == first } ? first : nil
     }
 }
 
@@ -593,26 +583,14 @@ enum TrackSort: String, CaseIterable {
         }
     }
 
-    /// `rows` in this order (the list's own when it's `playlist`), reversed if asked.
-    func apply<Row>(_ rows: [Row], reversed: Bool, track: (Row) -> Track) -> [Row] {
-        func text(_ a: String, _ b: String) -> ComparisonResult { a.localizedStandardCompare(b) }
-        let less: ((Track, Track) -> Bool)? = switch self {
-        case .playlist: nil
-        case .title: { text($0.title, $1.title) == .orderedAscending }
-        case .artist: {
-            let a = text($0.artist, $1.artist), b = text($0.album, $1.album)
-            return a != .orderedSame ? a == .orderedAscending
-                : b != .orderedSame ? b == .orderedAscending
-                : ($0.discNumber, $0.trackNumber) < ($1.discNumber, $1.trackNumber)
+    var core: SongSort {
+        switch self {
+        case .playlist: .own
+        case .title: .title
+        case .artist: .artist
+        case .album: .album
+        case .length: .length
         }
-        case .album: {
-            let a = text($0.album, $1.album)
-            return a != .orderedSame ? a == .orderedAscending : ($0.discNumber, $0.trackNumber) < ($1.discNumber, $1.trackNumber)
-        }
-        case .length: { $0.durationMs < $1.durationMs }
-        }
-        let sorted = less.map { less in rows.sorted { less(track($0), track($1)) } } ?? rows
-        return reversed ? sorted.reversed() : sorted
     }
 }
 

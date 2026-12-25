@@ -16,13 +16,12 @@ enum DownloadState: Equatable {
 /// device, a ring filling while it downloads, a dotted arrow while it waits its turn.
 struct DownloadMark: View {
     let id: String
-    /// What the row knows; the model's lookup is fresher when it has the song.
     let downloaded: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.accent) private var accent
 
     var body: some View {
-        switch model.downloadState(id, downloaded: model.track(id)?.downloaded ?? downloaded) {
+        switch model.downloadState(id, downloaded: downloaded) {
         case .none: EmptyView()
         case .waiting:
             Image(systemName: "arrow.down.circle.dotted")
@@ -79,27 +78,16 @@ struct DownloadProgress {
     var active: Bool { pending > 0 }
 
     @MainActor
-    init(_ tracks: [Track], model: AppModel) {
-        let songs = tracks.filter(\.downloadable)
+    init(_ page: Page, model: AppModel) {
         let status = model.downloads
-        var done = 0, pending = 0, partial = 0.0
-        for t in songs {
-            switch model.downloadState(t.id, downloaded: model.track(t.id)?.downloaded ?? t.downloaded) {
-            case .downloaded: done += 1
-            case .waiting: pending += 1
-            case let .downloading(p): pending += 1; partial = p
-            case .none: break
-            }
-        }
-        total = songs.count
-        self.done = done
-        self.pending = pending
-        fraction = songs.isEmpty ? 0 : (Double(done) + partial) / Double(songs.count)
+        (total, done, pending) = (Int(page.canDownload), Int(page.downloaded), Int(page.coming))
+        // The song on its way is one of these.
+        let partial = page.current != nil && page.current == status.current ? Double(status.progress) : 0
+        fraction = total == 0 ? 0 : (Double(done) + partial) / Double(total)
         // The queue's time left, in proportion to how much of it is these songs.
         let left = Double(status.total) - Double(status.done) - Double(status.progress)
-        secondsLeft = status.secondsLeft.flatMap { s in
-            left > 0 ? UInt32((Double(s) * (Double(pending) - partial) / left).rounded(.up)) : nil
-        }
+        let waiting = Double(pending) - partial
+        secondsLeft = status.secondsLeft.flatMap { s in left > 0 ? UInt32(max(0, Double(s) * waiting / left).rounded(.up)) : nil }
     }
 
     /// "Downloading 3 of 12 · About 2 min left".
@@ -123,6 +111,12 @@ struct DownloadQueueView: View {
     @Environment(AppModel.self) private var model
     /// Waiting songs listed before "and N more".
     private let shownWaiting = 50
+    @State private var songs: [SongRow] = []
+
+    private var ids: [String] {
+        let s = model.downloads
+        return (s.current.map { [$0] } ?? []) + s.queued.prefix(shownWaiting)
+    }
 
     var body: some View {
         let s = model.downloads
@@ -145,20 +139,18 @@ struct DownloadQueueView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("downloads.progress")
-                let ids = (s.current.map { [$0] } ?? []) + s.queued.prefix(shownWaiting)
-                ForEach(ids, id: \.self) { id in
-                    if let t = model.track(id) {
-                        TrackRow(track: t)
-                            .accessibilityIdentifier("downloading.\(t.title)")
-                    }
+                ForEach(songs, id: \.track.id) { row in
+                    TrackRow(track: row.track)
+                        .accessibilityIdentifier("downloading.\(row.track.title)")
                 }
+                .task(id: ids) { songs = await model.core.rows(list: .these(ids: ids), order: .own, at: Array(0..<UInt32(ids.count))) }
                 if s.queued.count > shownWaiting {
                     Text("and \(s.queued.count - shownWaiting) more")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
                 Button("Cancel Downloads", role: .destructive) {
-                    model.core.removeDownloads(trackIds: (s.current.map { [$0] } ?? []) + s.queued)
+                    Task { await model.core.stopDownloads() }
                 }
                 .font(.subheadline)
                 .buttonStyle(.borderless)

@@ -1,8 +1,27 @@
 import StreamBindings
 import SwiftUI
 
-extension LibrarySection: Identifiable {
-    public var id: String { title }
+/// The Library's sections, and the two that Uploads has inside.
+enum LibrarySection: Hashable, Identifiable {
+    case playlists, artists, albums, uploads, uploadedAlbums, uploadedArtists, downloaded, podcasts
+
+    var id: Self { self }
+
+    /// Sections of covers.
+    var shelf: Shelf? {
+        switch self {
+        case .playlists: .playlists
+        case .artists: .artists
+        case .albums: .albums
+        case .uploadedAlbums: .uploadedAlbums
+        case .uploadedArtists: .uploadedArtists
+        case .podcasts: .podcasts
+        case .uploads, .downloaded: nil
+        }
+    }
+
+    /// Sections of songs.
+    var songs: SongList? { self == .uploads ? .uploads : self == .downloaded ? .downloaded : nil }
 
     var title: String {
         switch self {
@@ -30,10 +49,7 @@ extension LibrarySection: Identifiable {
         }
     }
 
-    var isSongs: Bool { self == .uploads || self == .downloaded }
-
-    /// Shown as a grid of covers rather than a list.
-    var isGrid: Bool { !isSongs }
+    var isSongs: Bool { songs != nil }
 
     /// Uploads' own pills: its songs, the albums they make up and their artists.
     var parts: [(String, LibrarySection)] {
@@ -95,7 +111,7 @@ struct LibraryView: View {
 }
 
 /// One library section, filtered by the search field (the Mac window's, or the page's own on
-/// iPhone). Covers are paged from the core as they scroll; songs come whole, to sort.
+/// iPhone). The library finds and sorts; what's here is only the part near the screen.
 struct SectionView: View {
     let section: LibrarySection
     /// The Mac window's search field, when it is searching this section.
@@ -103,20 +119,18 @@ struct SectionView: View {
     @Environment(AppModel.self) private var model
     /// Uploads' pill picked (its songs, albums or artists); the section itself elsewhere.
     @State private var part: LibrarySection
-    @State private var items: [Item] = []
-    @State private var exhausted = false
-    @State private var loadedVersion: Int?
-    /// Every item in the section, loaded the first time someone searches it.
-    @State private var everything: [Item]?
-    /// Song sections: all their songs.
-    @State private var songs: [Track]?
+    @State private var covers = Listed<Item>()
+    @State private var songs = Listed<SongRow>()
+    /// What the lists show now, so coming back to the page doesn't ask again.
+    @State private var showing: Asked?
     @State private var typed = ""
     @AppStorage private var sort: TrackSort
     @AppStorage private var reversed: Bool
     #if os(macOS)
     @State private var selection = SongSelection()
     #endif
-    private let pageSize: UInt32 = 120
+
+    private struct Asked: Equatable { var part: LibrarySection, order: SongOrder, off: [Service] }
 
     init(section: LibrarySection, filter: String = "") {
         self.section = section
@@ -130,25 +144,11 @@ struct SectionView: View {
         (filter.isEmpty ? typed : filter).trimmingCharacters(in: .whitespaces)
     }
 
-    private var shown: [Item] {
-        guard !query.isEmpty else { return items }
-        return (everything ?? items).filter {
-            $0.title.localizedStandardContains(query) || $0.subtitle.localizedStandardContains(query)
-        }
+    private var order: SongOrder {
+        SongOrder(sort: part.isSongs ? sort.core : .own, reversed: part.isSongs && reversed, find: query)
     }
 
-    /// The songs as listed: searched, then sorted.
-    private var shownSongs: [Track] {
-        var all = songs ?? []
-        if !query.isEmpty {
-            all = all.filter {
-                $0.title.localizedStandardContains(query) || $0.artist.localizedStandardContains(query) || $0.album.localizedStandardContains(query)
-            }
-        }
-        return sort.apply(all, reversed: reversed, track: { $0 })
-    }
-
-    private var isEmpty: Bool { part.isSongs ? (songs?.isEmpty == true || (!query.isEmpty && shownSongs.isEmpty)) : shown.isEmpty && (exhausted || !query.isEmpty) }
+    private var isEmpty: Bool { part.isSongs ? songs.isEmpty : covers.isEmpty }
 
     var body: some View {
         Group {
@@ -176,12 +176,7 @@ struct SectionView: View {
                 }
             }
         }
-        .onAppear { if loadedVersion != model.libraryVersion { reload() } }
-        .onChange(of: model.libraryVersion) { reload() }
-        .onChange(of: part) { reload() }
-        .onChange(of: query) { _, q in
-            if !q.isEmpty, everything == nil, !part.isSongs { loadEverything() }
-        }
+        .onChange(of: Asked(part: part, order: order, off: model.preferences.servicesOff), initial: true) { _, now in ask(now) }
         #if os(iOS)
         .refreshable { await model.refreshSpotify() }
         #endif
@@ -206,8 +201,6 @@ struct SectionView: View {
     /// and these rows bring their own hover highlight.
     private var list: some View {
         ScrollView {
-            let rows = shownSongs
-            let order = Array(rows.indices)
             LazyVStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     PageTitle(text: section.title)
@@ -217,19 +210,24 @@ struct SectionView: View {
                 .padding(.horizontal, 10)
                 pills.padding(.horizontal, 10).padding(.bottom, 8)
                 if section == .downloaded { DownloadQueueView().padding(.horizontal, 10).padding(.bottom, 8) }
-                ForEach(Array(rows.enumerated()), id: \.element.id) { i, t in
-                    ItemRow(item: t.item, showAlbum: true)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .pickable(i, in: selection, order: order) { play(rows, at: i) }
-                        .accessibilityIdentifier("row.\(t.title)")
-                        .itemMenu(t.item, tracks: {
-                            guard selection.keys.contains(i), selection.keys.count > 1 else { return [t] }
-                            return order.filter(selection.keys.contains).compactMap { rows.indices.contains($0) ? rows[$0] : nil }
-                        })
+                ForEach(songs.places) { place in
+                    let i = place.at
+                    Group {
+                        if let row = songs[i] {
+                            ItemRow(item: row.track.item, showAlbum: true, track: row.track)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .pickable(i, in: selection) { play(row) }
+                                .accessibilityIdentifier("row.\(row.track.title)")
+                                .trackMenu(row.track, songs: { await picked(or: i) })
+                        } else {
+                            Color.clear.frame(height: 62)
+                        }
+                    }
+                    .onAppear { songs.appear(i) }
                 }
             }
-            .songClipboard(selection, order: order, tracks: { keys in keys.compactMap { rows.indices.contains($0) ? rows[$0] : nil } })
+            .songClipboard(selection, count: songs.total ?? 0, tracks: tracks)
             .padding(.leading, Metrics.page - 10)
             .padding(.trailing, Metrics.pageTrailing - 10)
             .padding(.bottom, 120)
@@ -244,13 +242,19 @@ struct SectionView: View {
             if section == .downloaded {
                 DownloadQueueView().listRowSeparator(.hidden)
             }
-            let rows = shownSongs
-            ForEach(Array(rows.enumerated()), id: \.element.id) { i, t in
-                Button { play(rows, at: i) } label: { ItemRow(item: t.item) }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("row.\(t.title)")
-                    .itemMenu(t.item)
-                    .listRowSeparator(.hidden)
+            ForEach(songs.places) { place in
+                Group {
+                    if let row = songs[place.at] {
+                        Button { play(row) } label: { ItemRow(item: row.track.item, track: row.track) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("row.\(row.track.title)")
+                            .trackMenu(row.track)
+                    } else {
+                        Color.clear.frame(height: 48)
+                    }
+                }
+                .onAppear { songs.appear(place.at) }
+                .listRowSeparator(.hidden)
             }
         }
         .listStyle(.plain)
@@ -275,12 +279,18 @@ struct SectionView: View {
                 }
                 pills.padding(.bottom, 4)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinimum, maximum: 240), spacing: 16, alignment: .top)], spacing: 22) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, item in
-                        NavigationLink(value: item) { GridTile(item: item) }
-                            .buttonStyle(.pressable)
-                            .itemMenu(item)
-                            .accessibilityIdentifier("row.\(item.title)")
-                            .onAppear { if query.isEmpty, i == items.count - 20 { loadMore() } }
+                    ForEach(covers.places) { place in
+                        Group {
+                            if let item = covers[place.at] {
+                                NavigationLink(value: item) { GridTile(item: item) }
+                                    .buttonStyle(.pressable)
+                                    .itemMenu(item)
+                                    .accessibilityIdentifier("row.\(item.title)")
+                            } else {
+                                Color.clear.aspectRatio(0.8, contentMode: .fit)
+                            }
+                        }
+                        .onAppear { covers.appear(place.at) }
                     }
                 }
                 .padding(.top, 4)
@@ -306,44 +316,36 @@ struct SectionView: View {
         }
     }
 
-    private func reload() {
-        loadedVersion = model.libraryVersion
-        if part.isSongs {
-            let core = model.core, part = part
-            Task {
-                let all = await Task.detached(priority: .userInitiated) { core.sectionTracks(section: part) }.value
-                songs = all
-            }
-            return
+    private func ask(_ now: Asked) {
+        guard now != showing else { return }
+        // Sorted another way, the songs move to where they go.
+        let sorted = showing.map { $0.part == now.part && $0.order.find == now.order.find } ?? false
+        showing = now
+        let core = model.core!
+        if let list = now.part.songs {
+            songs.follow(animated: sorted) { await core.songs(list: list, order: now.order) }
+        } else if let shelf = now.part.shelf {
+            covers.follow { await core.shelf(shelf: shelf, find: now.order.find) }
         }
-        items = model.sectionFirstPage(part, limit: pageSize)
-        exhausted = items.count < Int(pageSize)
-        everything = nil
-        if !query.isEmpty { loadEverything() }
-    }
-
-    /// The whole section, read off the main thread (a big library takes a moment).
-    private func loadEverything() {
-        let core = model.core, part = part
-        Task {
-            let all = await Task.detached(priority: .userInitiated) {
-                core.section(section: part, offset: 0, limit: 1_000_000)
-            }.value
-            everything = all
-        }
-    }
-
-    private func loadMore() {
-        guard !exhausted else { return }
-        let more = model.core.section(section: part, offset: UInt32(items.count), limit: pageSize)
-        exhausted = more.count < Int(pageSize)
-        items.append(contentsOf: more)
     }
 
     /// Plays the songs as listed (searched and sorted) from this one on.
-    private func play(_ rows: [Track], at i: Int) {
-        model.play(rows, at: i)
+    private func play(_ row: SongRow) {
+        guard let list = part.songs else { return }
+        model.play(list, order, at: row.key)
     }
+
+    #if os(macOS)
+    private func tracks(_ at: [Int]) async -> [SongRow] {
+        guard let list = part.songs else { return [] }
+        return await model.core.rows(list: list, order: order, at: at.map(UInt32.init))
+    }
+
+    /// A long-press on a picked song acts on every picked song.
+    private func picked(or i: Int) async -> SongList {
+        .these(ids: await tracks(selection.keys.contains(i) ? selection.keys.sorted() : [i]).map(\.track.id))
+    }
+    #endif
 }
 
 /// A cover filling its grid cell, with the name below (artists: a centered

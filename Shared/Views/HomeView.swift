@@ -11,29 +11,30 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 PageTitle(text: "Home")
-                if model.home.pins.isEmpty && model.home.recents.isEmpty && model.home.songs.isEmpty {
+                let home = model.home ?? Home(pins: [], recents: [], artists: [], albums: [], songs: [])
+                if model.home != nil, home.pins.isEmpty && home.recents.isEmpty && home.songs.isEmpty {
                     empty
                 }
-                if !model.home.pins.isEmpty {
+                if !home.pins.isEmpty {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 14) {
-                        ForEach(model.home.pins) { item in
+                        ForEach(home.pins) { item in
                             pinTile(item)
                                 .accessibilityIdentifier("pin.\(item.title)")
                                 .transition(.scale(scale: 0.85).combined(with: .opacity))
                         }
                     }
-                    .animation(.player, value: model.home.pins.map(\.id))
+                    .animation(.player, value: home.pins.map(\.id))
                     .padding(.top, 4)
                 }
                 #if os(macOS)
-                recentShelves
+                recentShelves(home)
                 #else
-                if !model.home.recents.isEmpty {
+                if !home.recents.isEmpty {
                     Text("Recents")
                         .font(.title3.weight(.bold))
                         .padding(.top, 20)
                     LazyVStack(spacing: 0) {
-                        ForEach(model.home.recents) { item in
+                        ForEach(home.recents) { item in
                             link(item) { ItemRow(item: item).padding(.vertical, 6) }
                                 .accessibilityIdentifier("recent.\(item.title)")
                                 .scrollPolish()
@@ -52,8 +53,7 @@ struct HomeView: View {
 
     /// The Mac's room: what you played lately, a shelf per kind.
     @ViewBuilder
-    private var recentShelves: some View {
-        let home = model.home
+    private func recentShelves(_ home: Home) -> some View {
         if !home.artists.isEmpty {
             heading("Recent artists")
             shelf(home.artists) { item in

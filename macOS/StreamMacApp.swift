@@ -13,17 +13,17 @@ struct StreamMacApp: App {
     init() {
         // "Pure black in dark mode" was its own switch; it's the OLED Dark theme now.
         let d = UserDefaults.standard
-        if d.bool(forKey: "pureBlack") { d.set(Appearance.oledDark.rawValue, forKey: Appearance.key) }
+        if d.bool(forKey: "pureBlack") { d.set(Appearance.Mode.oledDark.rawValue, forKey: "appearance") }
         d.removeObject(forKey: "pureBlack")
     }
 
     var body: some Scene {
         Window("Stream", id: "main") {
             Zoomed(zoom: zoom) {
-                MacRootView(showPalette: $palette)
+                WhenOpen { MacRootView(showPalette: $palette) }
                     .tracksOnScreen()
                     .environment(model)
-                    .azaUI(name: "Stream", accent: "FF375F", appID: StreamSync.appID, scopes: ["sign-in", "read", "write"])
+                    .azaUI(Life.app, accent: Life.accent, asksAtLaunch: !AppModel.isTesting)
             }
             .frame(minWidth: 900 * zoom, minHeight: 560 * zoom)
                 .onContinueUserActivity("network.aza.stream.playing") { model.continueActivity($0) }
@@ -63,13 +63,13 @@ struct StreamMacApp: App {
         }
 
         Settings {
-            ProfileView().environment(model).frame(width: 520, height: 640)
-                .azaUI(name: "Stream", accent: "FF375F", appID: StreamSync.appID, scopes: ["sign-in", "read", "write"], showsSignIn: false)
+            WhenOpen { ProfileView() }.environment(model).frame(width: 520, height: 640)
+                .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
         }
 
         MenuBarExtra {
-            MenuBarCard().tracksOnScreen().environment(model)
-                .azaUI(name: "Stream", accent: "FF375F", appID: StreamSync.appID, scopes: ["sign-in", "read", "write"], showsSignIn: false)
+            WhenOpen { MenuBarCard() }.tracksOnScreen().environment(model)
+                .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
         } label: {
             MenuBarLabel()
         }
@@ -125,15 +125,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated { model.toggle() }
                 return nil
             }
-            guard !AppModel.isTesting else { return }
-            FolderWatcher.shared.watch(model.core.musicFolders())
-            StreamSync.shared.start()
         }
     }
 
     /// Coming back to the Mac picks up what another device played meanwhile.
     func applicationDidBecomeActive(_ notification: Notification) {
-        MainActor.assumeIsolated { StreamSync.shared.run() }
+        MainActor.assumeIsolated { AppModel.shared.life?.awake() }
     }
 }
 
@@ -165,7 +162,7 @@ final class FolderWatcher: @unchecked Sendable {
 
     private func changed() {
         pending?.cancel()
-        let work = DispatchWorkItem { MainActor.assumeIsolated { AppModel.shared.core.rescan() } }
+        let work = DispatchWorkItem { MainActor.assumeIsolated { AppModel.shared.ask { await $0.scan() } } }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
     }

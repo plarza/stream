@@ -1,70 +1,30 @@
+import AzaMedia
 import StreamBindings
-import CryptoKit
-import ImageIO
 import SwiftUI
 
-/// Artwork loading with a small memory cache and a disk cache for remote
-/// images. Every image is decoded straight to the size it is shown at with
-/// ImageIO, so a grid of covers costs kilobytes, not megabytes.
-actor ArtworkStore {
-    static let shared = ArtworkStore()
+/// A cover, by what the library calls it: a web address, or the SHA-256 of a file here.
+enum Cover {
+    /// Where the files are, once the library is open.
+    static var folder: URL?
 
-    /// NSCache is thread-safe, so views can read it synchronously on first render.
-    nonisolated(unsafe) private static let memory: NSCache<NSString, CGImageBox> = {
-        let c = NSCache<NSString, CGImageBox>()
-        c.totalCostLimit = 48 * 1024 * 1024
-        return c
-    }()
-    private let dir: URL
-    private var inflight: [String: Task<CGImage?, Never>] = [:]
-    private let session: URLSession
-
-    init() {
-        dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("network.aza.stream/remote-art", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let config = URLSessionConfiguration.default
-        config.urlCache = nil
-        config.httpMaximumConnectionsPerHost = 6
-        session = URLSession(configuration: config)
+    static func item(_ art: String?, pixels: Int) -> MediaItem? {
+        guard let art, !art.isEmpty else { return nil }
+        if art.hasPrefix("http") { return URL(string: sized(art, pixels: pixels)).map { .url($0) } }
+        return folder.map { .file($0.appending(path: art), version: art) }
     }
 
-    private static func bucket(_ pixels: Int) -> Int {
-        pixels <= 128 ? 128 : pixels <= 320 ? 320 : pixels <= 700 ? 700 : 1400
+    /// Decoded to a square of so many pixels.
+    static func picture(_ art: String?, pixels: Int) async -> Picture? {
+        guard let item = item(art, pixels: pixels) else { return nil }
+        return try? await MediaPipeline.standard.picture(item, target(pixels))
     }
 
-    /// A cover already decoded at this size, without waiting.
-    nonisolated static func cached(_ url: String?, pixels: Int) -> CGImage? {
-        guard let url, !url.isEmpty else { return nil }
-        return memory.object(forKey: "\(bucket(pixels))|\(url)" as NSString)?.image
+    /// The same, if it's there already.
+    static func ready(_ art: String?, pixels: Int) -> Picture? {
+        item(art, pixels: pixels).flatMap { MediaPipeline.standard.cached($0, target(pixels)) }
     }
 
-    func cgImage(for url: String?, pixels: Int) async -> CGImage? {
-        guard let url, !url.isEmpty else { return nil }
-        let bucket = Self.bucket(pixels)
-        let key = "\(bucket)|\(url)" as NSString
-        let memory = Self.memory
-        if let hit = memory.object(forKey: key) { return hit.image }
-        if let t = inflight[key as String] { return await t.value }
-        let source = Self.sized(url, pixels: bucket)
-        let task = Task<CGImage?, Never> { [dir, session] in
-            guard let file = await Self.localFile(for: source, dir: dir, session: session) else { return nil }
-            return Self.downsample(file, pixels: bucket)
-        }
-        inflight[key as String] = task
-        let image = await task.value
-        inflight[key as String] = nil
-        if let image { memory.setObject(CGImageBox(image), forKey: key, cost: image.bytesPerRow * image.height) }
-        return image
-    }
-
-    func image(for url: String?, pixels: Int) async -> PlatformImage? {
-        guard let cg = await cgImage(for: url, pixels: pixels) else { return nil }
-        #if os(iOS)
-        return UIImage(cgImage: cg)
-        #else
-        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        #endif
-    }
+    private static func target(_ pixels: Int) -> Target { Target(CGSize(width: pixels, height: pixels), scale: 1) }
 
     /// Spotify's CDN serves every cover at 640, 300 and 64 px (artists at 640, 320 and
     /// 160) under the same id; thumbnails fetch the 300 px file, a fifth of the bytes.
@@ -76,35 +36,6 @@ actor ArtworkStore {
         }
         return url
     }
-
-    private static func localFile(for url: String, dir: URL, session: URLSession) async -> URL? {
-        if url.hasPrefix("file://") { return URL(string: url) }
-        guard let remote = URL(string: url) else { return nil }
-        let name = SHA256.hash(data: Data(url.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-        let file = dir.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: file.path) { return file }
-        guard let (tmp, response) = try? await session.download(from: remote),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        try? FileManager.default.moveItem(at: tmp, to: file)
-        return file
-    }
-
-    private static func downsample(_ file: URL, pixels: Int) -> CGImage? {
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let src = CGImageSourceCreateWithURL(file as CFURL, options) else { return nil }
-        let thumb = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixels,
-        ] as CFDictionary
-        return CGImageSourceCreateThumbnailAtIndex(src, 0, thumb)
-    }
-}
-
-nonisolated final class CGImageBox: @unchecked Sendable {
-    let image: CGImage
-    init(_ image: CGImage) { self.image = image }
 }
 
 enum Display {
@@ -123,42 +54,19 @@ struct ArtworkView: View {
     /// Defaults to the shared radius for this size.
     var cornerRadius: CGFloat? = nil
     var circle = false
-    @State private var image: CGImage?
-
-    init(url: String?, size: CGFloat, cornerRadius: CGFloat? = nil, circle: Bool = false) {
-        self.url = url
-        self.size = size
-        self.cornerRadius = cornerRadius
-        self.circle = circle
-        _image = State(initialValue: ArtworkStore.cached(url, pixels: Int(size * Display.scale)))
-    }
 
     var body: some View {
+        let shape = circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius ?? Metrics.radius(for: size), style: .continuous))
         ZStack {
             Rectangle().fill(.quaternary)
-            if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .transition(.opacity)
-            } else {
-                Image(systemName: "music.note")
-                    .font(.system(size: max(10, size * 0.28), weight: .medium))
-                    .foregroundStyle(.tertiary)
-            }
+            Image(systemName: "music.note")
+                .font(.system(size: max(10, size * 0.28), weight: .medium))
+                .foregroundStyle(.tertiary)
+            MediaImage(Cover.item(url, pixels: Int(size * Display.scale)))
         }
         .frame(width: size, height: size)
-        .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius ?? Metrics.radius(for: size), style: .continuous)))
-        .overlay {
-            (circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius ?? Metrics.radius(for: size), style: .continuous)))
-                .stroke(.primary.opacity(0.08), lineWidth: 0.5)
-        }
-        .task(id: url) {
-            let px = Int(size * Display.scale)
-            if let hit = ArtworkStore.cached(url, pixels: px) { image = hit; return }
-            let loaded = await ArtworkStore.shared.cgImage(for: url, pixels: px)
-            withAnimation(.easeOut(duration: 0.2)) { image = loaded }
-        }
+        .clipShape(shape)
+        .overlay { shape.stroke(.primary.opacity(0.08), lineWidth: 0.5) }
     }
 }
 
@@ -166,13 +74,13 @@ struct ArtworkView: View {
 struct FillArtwork: View {
     let url: String?
     var pixels: Int = 1400
-    @State private var image: CGImage?
+    @State private var picture: Picture?
 
     init(url: String?, pixels: Int = 1400) {
         self.url = url
         self.pixels = pixels
         // A smaller copy already in memory stands in until the full size is decoded.
-        _image = State(initialValue: [pixels, 700, 320].lazy.compactMap { ArtworkStore.cached(url, pixels: $0) }.first)
+        _picture = State(initialValue: [pixels, 640, 320].lazy.compactMap { Cover.ready(url, pixels: $0) }.first)
     }
 
     var body: some View {
@@ -182,8 +90,8 @@ struct FillArtwork: View {
             .overlay {
                 ZStack {
                     Rectangle().fill(.quaternary)
-                    if let image {
-                        Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                    if let picture {
+                        Image(decorative: picture.image, scale: 1).resizable().aspectRatio(contentMode: .fill)
                             .transition(.opacity.animation(.easeOut(duration: 0.35)))
                             .id(url)
                     }
@@ -191,10 +99,11 @@ struct FillArtwork: View {
             }
             .clipped()
             .task(id: url) {
-                if let hit = ArtworkStore.cached(url, pixels: pixels) { image = hit; return }
-                let stand = image != nil
-                let loaded = await ArtworkStore.shared.cgImage(for: url, pixels: pixels)
-                if stand { image = loaded ?? image } else { withAnimation(.easeOut(duration: 0.35)) { image = loaded } }
+                if let hit = Cover.ready(url, pixels: pixels) { picture = hit; return }
+                let stand = picture != nil
+                let loaded = await Cover.picture(url, pixels: pixels)
+                guard !Task.isCancelled else { return }
+                if stand { picture = loaded ?? picture } else { withAnimation(.easeOut(duration: 0.35)) { picture = loaded } }
             }
     }
 }

@@ -23,7 +23,6 @@ struct MacRootView: View {
     @State private var sidebarHeight: CGFloat = 0
     @FocusState private var searchFocused: Bool
     @AppStorage(Zoom.key) private var zoom = Zoom.standard
-    @AppStorage(Appearance.key) private var appearance = Appearance.system
 
     private let sidebarWidth: CGFloat = 220
     /// The sidebar's margin from the window edge: macOS's own 8pt at any zoom, so the
@@ -43,7 +42,7 @@ struct MacRootView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             SettingsOpener()
-            if appearance == .oledDark {
+            if Appearance.shared.mode == .oledDark {
                 Color.black.ignoresSafeArea()
             }
             NavigationStack(path: $path) {
@@ -263,9 +262,9 @@ struct MacRootView: View {
                         .accessibilityIdentifier("sidebar.\(s.title)")
                 }
                 row(.history, "History", "clock").accessibilityIdentifier("sidebar.History")
-                if !model.home.pins.isEmpty {
+                if let pins = model.home?.pins, !pins.isEmpty {
                     header("Pinned")
-                    ForEach(model.home.pins) { p in
+                    ForEach(pins) { p in
                         SidebarRow(selected: selection == .pin(p)) {
                             pick(.pin(p))
                         } label: {
@@ -448,7 +447,7 @@ struct PlayerBar: View {
             .id(t?.id)
             .transition(.blurReplace)
             if let t {
-                AddToPlaylistMenu(tracks: { [t] }) {
+                AddToPlaylistMenu(songs: { .these(ids: [t.id]) }) {
                     Image(systemName: "plus")
                         .fontWeight(.semibold)
                         .foregroundStyle(.secondary)
@@ -486,10 +485,10 @@ struct PlayerBar: View {
                 .accessibilityIdentifier("player.playPause")
                 control("forward.fill") { model.next() }
                     .accessibilityLabel("Next").accessibilityIdentifier("player.next")
-                control("repeat", tint: model.player.repeat == .one) { model.setRepeat(model.player.repeat != .one) }
+                control("repeat", tint: model.player.repeat) { model.setRepeat(!model.player.repeat) }
                     .help("Repeat")
                     .accessibilityLabel("Repeat")
-                    .accessibilityValue(model.player.repeat == .one ? "on" : "off")
+                    .accessibilityValue(model.player.repeat ? "on" : "off")
                     .accessibilityIdentifier("player.repeat")
             }
             .buttonStyle(PressableStyle(scale: 0.8))
@@ -716,7 +715,8 @@ struct CommandPalette: View {
             }
         }
         .frame(width: 560, height: 420)
-        .onAppear { focused = true; recents = model.core.recentSearches() }
+        .onAppear { focused = true }
+        .task { recents = await model.core.picked() }
         .onChange(of: search.query) { selected = 0; search.run(model) }
     }
 
@@ -725,8 +725,9 @@ struct CommandPalette: View {
 
     private func choose() {
         guard results.indices.contains(selected) else { return }
-        model.core.addRecentSearch(item: results[selected])
-        open(results[selected])
+        let picked = results[selected]
+        model.ask { await $0.pick(item: picked) }
+        open(picked)
     }
 }
 

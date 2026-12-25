@@ -61,7 +61,7 @@ final class AudioAnalysis {
         var levels: (Float, Float, Float) = (0, 0, 0)
         if playing {
             levels = meter.levels
-            samples.withUnsafeMutableBufferPointer { meter.recent(into: $0.baseAddress!, count: n) }
+            samples = Array(meter.recent.suffix(n))
             vDSP.multiply(samples, window, result: &samples)
             re.withUnsafeMutableBufferPointer { rp in
                 im.withUnsafeMutableBufferPointer { ip in
@@ -142,7 +142,7 @@ struct CoverColors: Equatable {
     @MainActor static func load(_ url: String?) async -> CoverColors {
         guard let url else { return .fallback }
         if let c = cache[url] { return c }
-        guard let cg = await ArtworkStore.shared.cgImage(for: url, pixels: 128) else { return .fallback }
+        guard let cg = await Cover.picture(url, pixels: 128)?.image else { return .fallback }
         let n = 4
         var px = [UInt8](repeating: 0, count: n * n * 4)
         guard let ctx = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
@@ -189,9 +189,10 @@ struct NowPlayingVisualizer: View {
     private var playing: Bool { model.player.status == .playing }
 
     var body: some View {
-        TimelineView(.animation(paused: !playing || reduceMotion || !onScreen)) { tl in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: !playing || reduceMotion || !onScreen)) { tl in
             AuroraLayer(f: AudioAnalysis.shared.update(at: tl.date, playing: playing), colors: colors)
         }
+        .hearsMusic(playing && onScreen && !reduceMotion)
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)

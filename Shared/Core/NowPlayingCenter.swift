@@ -3,10 +3,8 @@ import MediaPlayer
 
 #if os(iOS)
 import UIKit
-typealias PlatformImage = UIImage
 #else
 import AppKit
-typealias PlatformImage = NSImage
 #endif
 
 /// Lock screen, Control Center, media keys, AirPlay and headphone buttons.
@@ -51,9 +49,9 @@ final class NowPlayingCenter {
             artworkFor = t.id
             let id = t.id
             Task {
-                guard let image = await ArtworkStore.shared.image(for: t.art, pixels: 600) else { return }
+                guard let cover = await Cover.picture(t.art, pixels: 600) else { return }
                 guard self.artworkFor == id else { return }
-                let art = Self.artwork(image)
+                let art = Self.artwork(cover.image)
                 var i = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
                 i[MPMediaItemPropertyArtwork] = art
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = i
@@ -68,7 +66,12 @@ final class NowPlayingCenter {
     }
 
     /// MediaPlayer calls the image closure on its own queue, so it can't be made on the main actor.
-    nonisolated private static func artwork(_ image: PlatformImage) -> MPMediaItemArtwork {
-        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    nonisolated private static func artwork(_ cover: CGImage) -> MPMediaItemArtwork {
+        #if os(iOS)
+        let image = UIImage(cgImage: cover)
+        #else
+        let image = NSImage(cgImage: cover, size: NSSize(width: cover.width, height: cover.height))
+        #endif
+        return MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 }

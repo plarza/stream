@@ -1,12 +1,21 @@
 import StreamBindings
 import AppIntents
 
-/// Siri and Shortcuts.
+/// Siri and Shortcuts, which may start the app for it: they wait until the library is open.
+private extension AppModel {
+    static func core() async throws -> StreamCore {
+        await shared.opened()
+        guard let core = shared.core else { throw CoreError.Failed(message: shared.cannotOpen ?? "Stream couldn’t open its library") }
+        return core
+    }
+
+    static func pins() async throws -> [Item] { try await core().home().next()?.pins ?? [] }
+}
 
 struct PlayPauseIntent: AppIntent {
     static let title: LocalizedStringResource = "Play or Pause"
     @MainActor func perform() async throws -> some IntentResult {
-        AppModel.shared.core.toggle()
+        try await AppModel.core().toggle()
         return .result()
     }
 }
@@ -14,7 +23,7 @@ struct PlayPauseIntent: AppIntent {
 struct NextTrackIntent: AppIntent {
     static let title: LocalizedStringResource = "Next Song"
     @MainActor func perform() async throws -> some IntentResult {
-        AppModel.shared.core.next()
+        try await AppModel.core().next()
         return .result()
     }
 }
@@ -22,7 +31,7 @@ struct NextTrackIntent: AppIntent {
 struct PreviousTrackIntent: AppIntent {
     static let title: LocalizedStringResource = "Previous Song"
     @MainActor func perform() async throws -> some IntentResult {
-        AppModel.shared.core.previous()
+        try await AppModel.core().previous()
         return .result()
     }
 }
@@ -38,17 +47,17 @@ struct PinEntity: AppEntity {
 
 struct PinQuery: EntityStringQuery {
     @MainActor func entities(for identifiers: [String]) async throws -> [PinEntity] {
-        AppModel.shared.core.home().pins.filter { identifiers.contains($0.id) }.map { PinEntity(id: $0.id, title: $0.title) }
+        try await AppModel.pins().filter { identifiers.contains($0.id) }.map { PinEntity(id: $0.id, title: $0.title) }
     }
 
     @MainActor func entities(matching string: String) async throws -> [PinEntity] {
-        AppModel.shared.core.home().pins
+        try await AppModel.pins()
             .filter { $0.title.localizedCaseInsensitiveContains(string) }
             .map { PinEntity(id: $0.id, title: $0.title) }
     }
 
     @MainActor func suggestedEntities() async throws -> [PinEntity] {
-        AppModel.shared.core.home().pins.map { PinEntity(id: $0.id, title: $0.title) }
+        try await AppModel.pins().map { PinEntity(id: $0.id, title: $0.title) }
     }
 }
 
@@ -57,10 +66,7 @@ struct PlayPinIntent: AppIntent {
     @Parameter(title: "Item") var pin: PinEntity
 
     @MainActor func perform() async throws -> some IntentResult {
-        let model = AppModel.shared
-        if let item = model.core.home().pins.first(where: { $0.id == pin.id }) {
-            try await model.core.playItem(item: item, shuffle: false)
-        }
+        try await AppModel.core().playItem(id: pin.id, shuffle: false)
         return .result()
     }
 }

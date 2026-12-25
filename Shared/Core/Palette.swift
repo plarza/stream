@@ -23,8 +23,8 @@ struct Palette: Equatable, Sendable {
     static func extract(from url: String?) async -> Palette {
         guard let url else { return .fallback }
         if let p = cache.get(url) { return p }
-        guard let cg = await ArtworkStore.shared.cgImage(for: url, pixels: 128) else { return .fallback }
-        let p = compute(cg)
+        guard let picture = await Cover.picture(url, pixels: 128) else { return .fallback }
+        let p = compute(picture.image)
         cache.set(url, p)
         return p
     }

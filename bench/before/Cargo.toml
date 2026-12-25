@@ -1,0 +1,19 @@
+# Today's core, unpacked by deps.sh, under the same scenes. A workspace of its own: both cores
+# have the same name and bring their own librespot.
+[package]
+name = "stream-bench-before"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+stream-core = { path = "../../.deps/before/core" }
+tempfile = "3"
+
+[patch.crates-io]
+sysinfo = { path = "../../.deps/before/core/vendor/sysinfo-shim" }
+librespot-core = { path = "../../.deps/before/core/vendor/librespot-core" }

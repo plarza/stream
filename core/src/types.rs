@@ -268,6 +268,14 @@ pub struct Play {
     pub playable: bool,
 }
 
+/// A day of History, by this device's clock, and how many songs it has.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HistoryDay {
+    /// "2026-12-25"
+    pub day: String,
+    pub plays: u32,
+}
+
 /// Library sections of covers. Songs are a `SongList`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Shelf {

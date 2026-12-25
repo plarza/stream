@@ -21,7 +21,6 @@ enum SettingsPage: Hashable {
 /// Settings → Services: one row per service and Last.fm, each opening its own page, in a glass
 /// card like the rest of Settings. There's no order to set: each song plays from its best copy.
 struct ServicesList: View {
-    @Binding var settings: Preferences
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -60,9 +59,9 @@ struct ServicesList: View {
         switch page {
         case .lastfm:
             guard let user = a.lastfmUser else { return "Not connected" }
-            return settings.scrobbling ? user : "Off"
+            return model.preferences.scrobbling ? user : "Off"
         case let .service(s):
-            if settings.servicesOff.contains(s) { return "Off" }
+            if model.preferences.servicesOff.contains(s) { return "Off" }
             return switch s {
             case .files: ""
             case .spotify:

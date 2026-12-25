@@ -21,7 +21,7 @@ extension Item {
 /// What "New Playlist" was asked for with: songs to start it with.
 struct NewPlaylistRequest: Identifiable {
     let id = UUID()
-    var tracks: [Track] = []
+    var songs: SongList?
     /// From a Spotify or SoundCloud playlist's link instead of a name.
     var importing = false
 }
@@ -35,6 +35,8 @@ struct NewPlaylistSheet: View {
     @State private var link = ""
     @State private var copies: Set<Service> = []
     @State private var working = false
+    /// Those it starts with: how many, and the first.
+    @State private var starts: (count: Int, first: String)?
     @FocusState private var focused: Bool
 
     private var ready: Bool {
@@ -62,8 +64,8 @@ struct NewPlaylistSheet: View {
                             .accessibilityIdentifier("newPlaylist.name")
                     }
                 } footer: {
-                    if !request.importing, !request.tracks.isEmpty {
-                        Text(request.tracks.count == 1 ? "Starts with “\(request.tracks[0].title)”" : "Starts with \(request.tracks.count) songs")
+                    if let starts {
+                        Text(starts.count == 1 ? "Starts with “\(starts.first)”" : "Starts with \(starts.count) songs")
                     }
                 }
                 Section {
@@ -107,6 +109,11 @@ struct NewPlaylistSheet: View {
         #if os(macOS)
         .frame(width: 420, height: 360)
         #endif
+        .task {
+            guard let list = request.songs else { return }
+            let songs = await model.core.rows(list: list, order: .own, at: Array(0..<(1 << 14)))
+            starts = songs.first.map { (songs.count, $0.track.title) }
+        }
         .onAppear {
             focused = true
             // A link just copied is most likely the one to import.
@@ -122,7 +129,7 @@ struct NewPlaylistSheet: View {
             working = true
             Task {
                 do {
-                    let item = try await model.core.importPlaylist(link: link, copies: Array(copies))
+                    let item = try await model.core.importFromLink(link: link, copies: Array(copies))
                     Haptics.success()
                     dismiss()
                     model.show("Imported “\(item.title)”")
@@ -135,39 +142,46 @@ struct NewPlaylistSheet: View {
             }
             return
         }
-        let item = model.core.createPlaylist(name: name, copies: Array(copies), tracks: request.tracks)
-        Haptics.success()
-        dismiss()
-        model.show("Created “\(item.title)”")
+        working = true
+        Task {
+            do {
+                let item = try await model.core.createPlaylist(name: name, copies: Array(copies), songs: request.songs)
+                Haptics.success()
+                dismiss()
+                model.show("Created “\(item.title)”")
+            } catch {
+                working = false
+                model.show(AppModel.message(error))
+            }
+        }
     }
 }
 
 /// "Add to Playlist": your playlists, newest first, and a new one. Drawn as a menu item
 /// unless it's given its own label (the add button beside what's playing).
 struct AddToPlaylistMenu<Content: View>: View {
-    let tracks: () async -> [Track]
+    let songs: () async -> SongList
     let label: Content
     @Environment(AppModel.self) private var model
 
-    init(tracks: @escaping () async -> [Track], @ViewBuilder label: () -> Content) {
-        self.tracks = tracks
+    init(songs: @escaping () async -> SongList, @ViewBuilder label: () -> Content) {
+        self.songs = songs
         self.label = label()
     }
 
     var body: some View {
         Menu {
-            Button { Task { model.newPlaylist = NewPlaylistRequest(tracks: await tracks()) } } label: {
+            Button { Task { model.newPlaylist = NewPlaylistRequest(songs: await songs()) } } label: {
                 Label("New Playlist…", systemImage: "plus")
             }
             .accessibilityIdentifier("menu.newPlaylist")
-            let lists = model.core.ownPlaylists()
+            let lists = model.playlists.places.compactMap { model.playlists[$0.at] }.filter(\.isOwnPlaylist)
             if !lists.isEmpty {
                 Divider()
                 ForEach(lists) { p in
                     Button(p.title) {
-                        Task {
-                            let t = await tracks()
-                            model.core.addToPlaylist(id: p.id, tracks: t)
+                        model.ask { core in
+                            try await core.addSongs(playlist: p.id, songs: await songs())
                             Haptics.success()
                             model.show("Added to “\(p.title)”")
                         }
@@ -181,16 +195,14 @@ struct AddToPlaylistMenu<Content: View>: View {
 }
 
 extension AddToPlaylistMenu where Content == Label<Text, Image> {
-    init(tracks: @escaping () async -> [Track]) {
-        self.init(tracks: tracks) { Label("Add to Playlist", systemImage: "text.badge.plus") }
+    init(songs: @escaping () async -> SongList) {
+        self.init(songs: songs) { Label("Add to Playlist", systemImage: "text.badge.plus") }
     }
 }
 
 /// Under your playlist's header: where else it's kept, and how much of it each has.
 struct PlaylistCopiesRow: View {
-    let id: String
-    @Environment(AppModel.self) private var model
-    @State private var copies: [PlaylistCopy] = []
+    let copies: [PlaylistCopy]
 
     var body: some View {
         HStack(spacing: 6) {
@@ -206,7 +218,6 @@ struct PlaylistCopiesRow: View {
                 .symbolEffect(.rotate, isActive: c.syncing)
             }
         }
-        .task(id: model.libraryVersion) { copies = model.core.playlistCopies(id: id) }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("playlist.copies")
     }
@@ -225,6 +236,7 @@ struct PlaylistCopiesRow: View {
 /// Your playlist's "…": rename, where else it's kept, delete.
 struct OwnPlaylistMenu: View {
     let item: Item
+    let copies: [PlaylistCopy]
     var deleted: () -> Void
     @Environment(AppModel.self) private var model
     @State private var renaming = false
@@ -232,13 +244,12 @@ struct OwnPlaylistMenu: View {
     @State private var name = ""
 
     var body: some View {
-        let copies = model.core.playlistCopies(id: item.id)
         Menu {
             Button { name = item.title; renaming = true } label: { Label("Rename", systemImage: "pencil") }
             Section("Also keep on") {
                 ForEach(copies, id: \.service) { c in
                     let connected = model.connected(c.service)
-                    Toggle(isOn: Binding(get: { c.on }, set: { model.core.setPlaylistCopy(id: item.id, service: c.service, on: $0) })) {
+                    Toggle(isOn: Binding(get: { c.on }, set: { on in model.ask { await $0.setCopyOn(playlist: item.id, service: c.service, on: on) } })) {
                         Text(c.service.title)
                         if !connected { Text(c.service == .soundCloud ? "Not signed in" : "Not connected") }
                         else if c.on, c.found < c.total { Text("\(c.found) of \(c.total) songs found") }
@@ -260,11 +271,11 @@ struct OwnPlaylistMenu: View {
         .alert("Rename Playlist", isPresented: $renaming) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
-            Button("Rename") { model.core.renamePlaylist(id: item.id, name: name) }
+            Button("Rename") { model.ask { await $0.rename(playlist: item.id, name: name) } }
         }
         .confirmationDialog("Delete “\(item.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Playlist", role: .destructive) {
-                model.core.deletePlaylist(id: item.id)
+                model.ask { await $0.delete(playlist: item.id) }
                 deleted()
             }
         } message: {

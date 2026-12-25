@@ -76,10 +76,13 @@ struct ItemRow: View {
     var showSubtitle = true
     /// Wide song lists (the Mac's) give the album its own column.
     var showAlbum = false
+    /// The song itself, where the list has it; elsewhere it's looked up.
+    var track: Track?
+    @State private var found: Track?
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let song = item.kind == .track ? model.track(item.id) : nil
+        let song = track ?? found
         HStack(spacing: Metrics.artGap) {
             ArtworkView(url: item.art, size: 48, circle: item.kind == .artist)
             VStack(alignment: .leading, spacing: 2) {
@@ -118,7 +121,28 @@ struct ItemRow: View {
             }
         }
         .contentShape(Rectangle())
+        .looksUp(item, track == nil, into: $found)
     }
+}
+
+/// Looks up the song an item is, again after downloads finished.
+private struct SongLookup: ViewModifier {
+    let item: Item
+    let on: Bool
+    @Binding var found: Track?
+    @Environment(AppModel.self) private var model
+
+    private struct Key: Equatable { var id: String?, done: UInt32 }
+
+    func body(content: Content) -> some View {
+        content.task(id: Key(id: on && item.kind == .track ? item.id : nil, done: model.downloads.done)) {
+            found = on && item.kind == .track ? await model.core.track(id: item.id) : nil
+        }
+    }
+}
+
+private extension View {
+    func looksUp(_ item: Item, _ on: Bool, into found: Binding<Track?>) -> some View { modifier(SongLookup(item: item, on: on, found: found)) }
 }
 
 /// A square tile for grids (Home pins, recents, artist albums).
@@ -162,8 +186,32 @@ struct NowPlayingBars: View {
             .frame(width: 13, height: 14, alignment: .bottom)
         }
         .animation(.spring(duration: 0.4, bounce: 0.3), value: playing)
+        .hearsMusic(playing && onScreen)
         .accessibilityHidden(true)
     }
+}
+
+/// Has the core keep what's being heard while this is on screen and moves with it.
+private struct Hearing: ViewModifier {
+    let on: Bool
+    @State private var watching = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { set(on) }
+            .onChange(of: on) { set(on) }
+            .onDisappear { set(false) }
+    }
+
+    private func set(_ on: Bool) {
+        guard on != watching else { return }
+        watching = on
+        AppModel.shared.audio.meter.watch(on)
+    }
+}
+
+extension View {
+    func hearsMusic(_ on: Bool) -> some View { modifier(Hearing(on: on)) }
 }
 
 /// Turns the meter into bar heights. The levels only steer the bars: a smooth
@@ -211,9 +259,13 @@ final class BarMotion {
 /// Long-press actions shared by every list and grid.
 struct ItemMenu: ViewModifier {
     let item: Item
-    var tracks: (() async -> [Track])?
+    /// The song itself, where the list has it; elsewhere it's looked up.
+    var track: Track?
+    /// What it acts on, when that's more than the item: all the songs picked.
+    var songs: (() async -> SongList)?
     /// In one of your playlists: takes it out.
     var remove: (() -> Void)?
+    @State private var found: Track?
     @Environment(AppModel.self) private var model
 
     func body(content: Content) -> some View {
@@ -224,18 +276,18 @@ struct ItemMenu: ViewModifier {
                 Button { model.play(item, shuffle: true) } label: { Label("Shuffle", systemImage: "shuffle") }
             }
             Divider()
-            Button { Task { model.playNext(await resolve()) } } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button { Task { model.playNext(await chosen()) } } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
                 .accessibilityIdentifier("menu.playNext")
-            Button { Task { model.playLater(await resolve()) } } label: { Label("Play Later", systemImage: "text.line.last.and.arrowtriangle.forward") }
+            Button { Task { model.playLater(await chosen()) } } label: { Label("Play Later", systemImage: "text.line.last.and.arrowtriangle.forward") }
                 .accessibilityIdentifier("menu.playLater")
             if item.kind != .artist, item.kind != .show {
-                AddToPlaylistMenu(tracks: resolve).accessibilityIdentifier("menu.addToPlaylist")
+                AddToPlaylistMenu(songs: chosen).accessibilityIdentifier("menu.addToPlaylist")
             }
             if let remove {
                 Button(role: .destructive, action: remove) { Label("Remove from Playlist", systemImage: "minus.circle") }
                     .accessibilityIdentifier("menu.removeFromPlaylist")
             }
-            if item.kind == .track, let t = model.track(item.id) {
+            if let t = track ?? found {
                 Divider()
                 if t.artists.count > 1 {
                     Menu {
@@ -268,34 +320,27 @@ struct ItemMenu: ViewModifier {
             Button { model.togglePin(item) } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
                 .accessibilityIdentifier(pinned ? "menu.unpin" : "menu.pin")
         }
+        .looksUp(item, track == nil, into: $found)
     }
 
     /// Whether it's downloaded, for songs and collections that can be; nil for the rest
     /// (artists, and a device's own files).
     private var downloadState: Bool? {
         switch item.kind {
-        case .track: model.track(item.id).flatMap { $0.downloadable ? $0.downloaded : nil }
+        case .track: (track ?? found).flatMap { $0.downloadable ? $0.downloaded : nil }
         case .album, .playlist: item.downloaded
         default: nil
         }
     }
 
-    private func resolve() async -> [Track] {
-        if let tracks { return await tracks() }
-        if item.kind == .track {
-            return model.track(item.id).map { [$0] } ?? []
-        }
-        return (try? await model.core.collection(id: item.id).tracks) ?? []
-    }
+    private func chosen() async -> SongList { await songs?() ?? item.songs }
 }
 
 extension View {
-    func itemMenu(_ item: Item, tracks: (() async -> [Track])? = nil) -> some View {
-        modifier(ItemMenu(item: item, tracks: tracks))
-    }
+    func itemMenu(_ item: Item) -> some View { modifier(ItemMenu(item: item)) }
 
-    func trackMenu(_ track: Track, remove: (() -> Void)? = nil) -> some View {
-        modifier(ItemMenu(item: track.item, tracks: { [track] }, remove: remove))
+    func trackMenu(_ track: Track, songs: (() async -> SongList)? = nil, remove: (() -> Void)? = nil) -> some View {
+        modifier(ItemMenu(item: track.item, track: track, songs: songs, remove: remove))
     }
 }
 

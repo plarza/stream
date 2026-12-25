@@ -16,7 +16,7 @@ struct QueueView: View {
                     Text("Playing Next")
                     Spacer()
                     Button("Clear") {
-                        for e in snapshot.upNext { model.core.queueRemove(key: e.key) }
+                        model.core.queueClear()
                     }
                     .buttonStyle(.plain)
                     .font(.subheadline)
@@ -26,7 +26,7 @@ struct QueueView: View {
                 .sectionHeader()
                 ForEach(snapshot.upNext, id: \.key) { e in row(e) }
                     .onMove { from, to in move(in: snapshot.upNext, from: from, to: to, end: (snapshot.context.first ?? snapshot.autoplay.first)?.key) }
-                    .onDelete { idx in idx.forEach { model.core.queueRemove(key: snapshot.upNext[$0].key) } }
+                    .onDelete { idx in model.core.queueRemove(keys: idx.map { snapshot.upNext[$0].key }) }
             }
             if !snapshot.context.isEmpty {
                 Text(snapshot.contextTitle.map { "Continue from \($0)" } ?? "Up Next")
@@ -34,7 +34,7 @@ struct QueueView: View {
                     .sectionHeader()
                 ForEach(snapshot.context, id: \.key) { e in row(e) }
                     .onMove { from, to in move(in: snapshot.context, from: from, to: to, end: snapshot.autoplay.first?.key) }
-                    .onDelete { idx in idx.forEach { model.core.queueRemove(key: snapshot.context[$0].key) } }
+                    .onDelete { idx in model.core.queueRemove(keys: idx.map { snapshot.context[$0].key }) }
             }
             if !snapshot.autoplay.isEmpty {
                 Text("Autoplay")
@@ -42,7 +42,7 @@ struct QueueView: View {
                     .accessibilityIdentifier("queue.autoplay")
                 ForEach(snapshot.autoplay, id: \.key) { e in row(e) }
                     .onMove { from, to in move(in: snapshot.autoplay, from: from, to: to, end: nil) }
-                    .onDelete { idx in idx.forEach { model.core.queueRemove(key: snapshot.autoplay[$0].key) } }
+                    .onDelete { idx in model.core.queueRemove(keys: idx.map { snapshot.autoplay[$0].key }) }
             }
             if snapshot.upNext.isEmpty && snapshot.context.isEmpty && snapshot.autoplay.isEmpty {
                 Text("Nothing up next").foregroundStyle(.white.opacity(0.5)).listRowBackground(Color.clear)
@@ -62,7 +62,7 @@ struct QueueView: View {
                 ArtworkView(url: e.track.art, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(e.track.title).lineLimit(1)
-                    Text(e.track.artist).font(.subheadline).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    Text(e.track.artist).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
                 }
                 Spacer()
             }

@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["core", "swift", "bench", "xtask"]
 default-members = ["core"]
-exclude = [".deps", "vendor"]
+exclude = [".deps", "vendor", "bench/before"]
 
 [workspace.package]
 version = "2.0.0"

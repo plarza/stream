@@ -9,10 +9,8 @@ struct ProfileView: View {
     @State private var clientId = ""
     @State private var lastfmKey = ""
     @State private var lastfmSecret = ""
-    @State private var settings = Preferences(normalization: true, autoplay: true, scrobbling: true, servicesOff: [])
     @State private var soundCloudSignIn = false
     @State private var path: [SettingsPage] = []
-    @State private var node: NodeStatus?
     @Environment(Account.self) private var aza
     @State private var refreshing = false
     #if os(macOS)
@@ -21,16 +19,16 @@ struct ProfileView: View {
     #endif
 
     var body: some View {
-        @Bindable var model = model
+        let settings = Binding(get: { model.preferences }, set: { model.setPreferences($0) })
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     AccountRow().padding(.top, 8)
                     heading("Services")
-                    ServicesList(settings: $settings)
+                    ServicesList()
                     SettingsCard("Playback") {
-                        Toggle("Normalize loudness", isOn: $settings.normalization)
-                        Toggle("Autoplay similar songs", isOn: $settings.autoplay)
+                        Toggle("Normalize loudness", isOn: settings.normalization)
+                        Toggle("Autoplay similar songs", isOn: settings.autoplay)
                             .accessibilityIdentifier("settings.autoplay")
                     }
                     #if os(macOS)
@@ -42,11 +40,9 @@ struct ProfileView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
             }
-            .onChange(of: settings) { model.core.setSettings(s: settings) }
             .onChange(of: model.settingsPage) {
                 if let page = model.settingsPage { path = [page]; model.settingsPage = nil }
             }
-            .onChange(of: model.settingsVersion) { settings = model.core.settings() }
             .navigationDestination(for: SettingsPage.self) { page in
                 ServicePage(page: page) {
                     switch page {
@@ -75,38 +71,36 @@ struct ProfileView: View {
         .onAppear {
             if let page = model.settingsPage { path = [page]; model.settingsPage = nil }
             clientId = model.account.spotifyClientId ?? ""
-            settings = model.core.settings()
-            #if os(macOS)
-            folders = model.core.musicFolders()
-            downloadsFolder = model.core.downloadsFolder()
-            #endif
+            model.filesChanged()
         }
+        #if os(macOS)
         .task {
-            while !Task.isCancelled {
-                node = model.core.nodeStatus()
-                try? await Task.sleep(for: .seconds(1))
-            }
+            let f = await model.core.folders()
+            (folders, downloadsFolder) = (f.music, f.downloads)
         }
+        #endif
     }
 
     /// Whether a service is on: off, it stays signed in but leaves search, Library and playback.
     private func use(_ s: Service) -> some View {
         Toggle("Use \(s.title)", isOn: Binding(
-            get: { !settings.servicesOff.contains(s) },
+            get: { !model.preferences.servicesOff.contains(s) },
             set: { on in
-                settings.servicesOff.removeAll { $0 == s }
-                if !on { settings.servicesOff.append(s) }
+                var p = model.preferences
+                p.servicesOff.removeAll { $0 == s }
+                if !on { p.servicesOff.append(s) }
+                model.setPreferences(p)
             }))
             .accessibilityIdentifier("settings.use.\(s.title)")
     }
 
-    /// Your own music: the Mac's folders and the Stream node they go up to.
+    /// Your own music: the Mac's folders, and what your account has of it.
     @ViewBuilder
     private var filesPage: some View {
         #if os(macOS)
         musicFolders
         #endif
-        nodeSection
+        filesSection
     }
 
     private var soundCloud: some View {
@@ -115,7 +109,7 @@ struct ProfileView: View {
             if let user = model.account.soundcloudUser {
                 LabeledContent("Account", value: user)
                     .accessibilityIdentifier("settings.soundcloud.account")
-                Button("Sign out", role: .destructive) { model.core.soundcloudSignOut() }
+                Button("Sign out", role: .destructive) { model.ask { await $0.soundcloudSignOut() } }
                     .accessibilityIdentifier("settings.soundcloud.signOut")
             } else {
                 Button("Sign in to SoundCloud") { soundCloudSignIn = true }
@@ -141,7 +135,7 @@ struct ProfileView: View {
                     .textInputAutocapitalization(.never)
                     #endif
                     .font(.body.monospaced())
-                    .onSubmit { model.core.setSpotifyClientId(clientId: clientId) }
+                    .onSubmit { model.ask { await $0.setSpotifyClientId(id: clientId) } }
                     .disabled(model.signingIn)
                     .accessibilityIdentifier("settings.spotify.clientId")
             }
@@ -165,7 +159,7 @@ struct ProfileView: View {
                     }
                 }
                 .disabled(refreshing)
-                Button("Sign out", role: .destructive) { model.core.spotifySignOut() }
+                Button("Sign out", role: .destructive) { model.ask { await $0.spotifySignOut() } }
                     .accessibilityIdentifier("settings.spotify.signOut")
             }
         } footer: {
@@ -226,13 +220,12 @@ struct ProfileView: View {
     @ViewBuilder
     private func signInButton(_ a: AccountState) -> some View {
         if model.signingIn {
-            Button("Cancel", role: .cancel) { model.core.cancelSignIn() }
+            Button("Cancel", role: .cancel) { model.core.spotifyCancel() }
                 .accessibilityIdentifier("settings.spotify.cancel")
         } else {
             let failed = if case .failed = a.signIn { true } else { false }
             Button(failed ? "Try again" : a.spotifyWeb ? "Connect playback" : "Sign in with Spotify") {
-                if !a.spotifyWeb { model.core.setSpotifyClientId(clientId: clientId) }
-                model.signInToSpotify()
+                model.signInToSpotify(clientID: a.spotifyWeb ? nil : clientId)
             }
             .disabled(!a.spotifyWeb && clientId.trimmingCharacters(in: .whitespaces).isEmpty)
             .accessibilityIdentifier("settings.spotify.signIn")
@@ -242,58 +235,56 @@ struct ProfileView: View {
     private var lastfm: some View {
         SettingsCard("Account") {
             if let user = model.account.lastfmUser {
-                Toggle("Scrobble to Last.fm", isOn: $settings.scrobbling)
+                Toggle("Scrobble to Last.fm", isOn: Binding(get: { model.preferences.scrobbling }, set: { on in
+                    var p = model.preferences
+                    p.scrobbling = on
+                    model.setPreferences(p)
+                }))
                     .accessibilityIdentifier("settings.lastfm.scrobble")
                 LabeledContent("Account", value: user)
-                Button("Sign out", role: .destructive) { model.core.lastfmSignOut() }
+                Button("Sign out", role: .destructive) { model.ask { await $0.lastfmSignOut() } }
             } else {
-                if !model.core.hasLastfmApi() {
+                if !model.account.lastfmKey {
                     TextField("API key", text: $lastfmKey).font(.body.monospaced()).autocorrectionDisabled()
                     SecureField("Shared secret", text: $lastfmSecret).font(.body.monospaced())
                 }
                 Button("Sign in to Last.fm") {
-                    if !lastfmKey.isEmpty { model.core.setLastfmApi(key: lastfmKey, secret: lastfmSecret) }
-                    Task {
-                        do { try await model.core.lastfmSignIn() } catch { model.show(error.localizedDescription) }
+                    let (key, secret) = (lastfmKey, lastfmSecret)
+                    model.ask { core in
+                        if !key.isEmpty { await core.setLastfmKey(key: key, secret: secret) }
+                        try await core.lastfmSignIn()
                     }
                 }
-                .disabled(!model.core.hasLastfmApi() && (lastfmKey.isEmpty || lastfmSecret.isEmpty))
+                .disabled(!model.account.lastfmKey && (lastfmKey.isEmpty || lastfmSecret.isEmpty))
             }
         }
     }
 
-    /// Your own music on the Stream node: how much room it takes, what's still going up, and the
+    /// Your own music in your account: how much room it takes, what's still going up, and the
     /// songs here from your other devices.
-    private var nodeSection: some View {
-        SettingsCard("Stream node") {
-            if aza.client == nil {
-                Text("Sign in with aza to use it")
+    private var filesSection: some View {
+        SettingsCard("In your account") {
+            if aza.profile == nil {
+                Text("Sign in with aza to have it on all your devices")
                     .foregroundStyle(.secondary)
-            } else if let n = node, n.connected || n.quota > 0 {
-                if n.quota > 0 {
-                    ProgressView(value: Double(min(n.used, n.quota)), total: Double(n.quota)) {
-                        Text("Storage")
-                    } currentValueLabel: {
-                        Text("\(Format.bytes(n.used)) of \(Format.bytes(n.quota))").monospacedDigit()
-                    }
+            } else if let f = model.files {
+                LabeledContent("Storage") { Text(Format.bytes(f.used)).monospacedDigit() }
                     .accessibilityIdentifier("node.storage")
-                }
-                if n.uploading {
-                    ProgressView(value: Double(n.bytesDone), total: Double(max(1, n.bytesTotal))) {
-                        Text("Uploading \(n.filesDone) of \(n.filesTotal)")
+                if f.toSend > 0 {
+                    let bytes = f.used + f.bytesToSend
+                    ProgressView(value: Double(f.used), total: Double(max(1, bytes))) {
+                        Text("Uploading \(f.toSend) \(f.toSend == 1 ? "song" : "songs")")
                     } currentValueLabel: {
-                        Text("\(Format.bytes(n.bytesDone)) of \(Format.bytes(n.bytesTotal))").monospacedDigit()
+                        Text("\(Format.bytes(f.used)) of \(Format.bytes(bytes))").monospacedDigit()
                     }
                 }
-                if n.songs > 0 {
+                if f.songs > 0 {
                     LabeledContent("From your other devices") {
-                        Text(n.downloaded > 0 ? "\(n.songs) songs, \(n.downloaded) downloaded" : "\(n.songs) songs")
+                        Text(f.downloaded > 0 ? "\(f.songs) songs, \(f.downloaded) downloaded" : "\(f.songs) songs")
                             .monospacedDigit()
                     }
                 }
-                if let p = n.problem { Text(p).font(.footnote).foregroundStyle(.red) }
-            } else if let p = node?.problem {
-                Text(p).font(.footnote).foregroundStyle(.red)
+                if let p = f.problem { Text(p).font(.footnote).foregroundStyle(.red) }
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -327,11 +318,16 @@ struct ProfileView: View {
                 panel.prompt = "Choose"
                 if panel.runModal() == .OK, let url = panel.url, url.path != downloadsFolder {
                     downloadsFolder = url.path
-                    model.core.setDownloadsFolder(folder: url.path)
+                    model.ask { await $0.setDownloadsFolder(folder: url.path) }
                 }
             }
             .accessibilityIdentifier("settings.downloadsFolder")
         }
+    }
+
+    private func watch(_ folders: [String]) {
+        model.ask { await $0.setMusicFolders(folders: folders) }
+        FolderWatcher.shared.watch(folders)
     }
 
     private var musicFolders: some View {
@@ -342,8 +338,7 @@ struct ProfileView: View {
                     Spacer()
                     Button(role: .destructive) {
                         folders.removeAll { $0 == f }
-                        model.core.setMusicFolders(folders: folders)
-                        FolderWatcher.shared.watch(folders)
+                        watch(folders)
                     } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
                 }
@@ -355,8 +350,7 @@ struct ProfileView: View {
                 panel.allowsMultipleSelection = true
                 if panel.runModal() == .OK {
                     folders.append(contentsOf: panel.urls.map(\.path).filter { !folders.contains($0) })
-                    model.core.setMusicFolders(folders: folders)
-                    FolderWatcher.shared.watch(folders)
+                    watch(folders)
                 }
             }
         }

@@ -4,7 +4,7 @@
 set -eu
 set -o pipefail
 cd "$(dirname "$0")/.."
-scripts/build-core.sh
+./deps.sh && cargo xtask apple
 xcodegen generate >/dev/null
 xcodebuild -project Stream.xcodeproj -scheme Stream-macOS -configuration Release -destination 'platform=macOS' \
   -derivedDataPath build build | grep -E 'error:|BUILD'

@@ -168,7 +168,7 @@ struct NowPlayingView: View {
 
     /// Adds what's playing to one of your playlists, or a new one.
     private var addButton: some View {
-        AddToPlaylistMenu(tracks: { track.map { [$0] } ?? [] }) {
+        AddToPlaylistMenu(songs: { .these(ids: track.map { [$0.id] } ?? []) }) {
             Image(systemName: "plus")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.white)
@@ -272,7 +272,8 @@ struct Scrubber: View {
 
     var body: some View {
         let duration = max(1, Double(model.player.durationMs) / 1000)
-        TimelineView(.animation(minimumInterval: 1 / 15, paused: model.player.status != .playing || dragging != nil || !onScreen)) { _ in
+        // Again when the line has a pixel more to show: a few times a second for a song.
+        TimelineView(.animation(minimumInterval: min(0.25, max(1 / 15, duration / 1024)), paused: model.player.status != .playing || dragging != nil || !onScreen)) { _ in
             let pos = dragging ?? min(duration, model.position())
             VStack(spacing: 6) {
                 GeometryReader { geo in
@@ -326,7 +327,7 @@ struct Transport: View {
 
     var body: some View {
         let shuffle = model.player.shuffle
-        let loop = model.player.repeat == .one
+        let loop = model.player.repeat
         HStack(spacing: 0) {
             toggle("shuffle", on: shuffle, label: "Shuffle", id: "nowPlaying.shuffle") {
                 model.setShuffle(!shuffle)

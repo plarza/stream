@@ -12,6 +12,8 @@ struct LyricsView: View {
     @Environment(\.onScreen) private var onScreen
     @State private var lyrics: Lyrics?
     @State private var loaded = false
+    /// The line being sung.
+    @State private var active: Int?
     @State private var userScrolling = false
     @State private var resumeFollow: Task<Void, Never>?
 
@@ -41,10 +43,11 @@ struct LyricsView: View {
             }
         }
         .task(id: track?.id) {
-            lyrics = nil
-            loaded = false
+            (lyrics, active, loaded) = (nil, nil, false)
             guard let track else { loaded = true; return }
             let found = await model.core.lyrics(track: track)
+            guard !Task.isCancelled else { return }
+            active = found.flatMap { activeIndex($0, at: Int(model.core.positionMs()) + Self.lead) }
             withAnimation(.smooth) {
                 lyrics = found
                 loaded = true
@@ -55,14 +58,9 @@ struct LyricsView: View {
     }
 
     private func synced(_ lyrics: Lyrics) -> some View {
-        // Which line is sung, ten times a second: a new line lights up within a tenth of a second (inside the
-        // quarter-second lead) without the whole song being laid out again every frame. The sung line sweeps
-        // through its words on frames of its own.
         let playing = model.player.status == .playing && onScreen
-        let core = model.core
-        return TimelineView(.animation(minimumInterval: 0.1, paused: !playing)) { _ in
-            let ms = Int(model.core.positionMs()) + 250 // Lead slightly, like singing along.
-            let active = activeIndex(lyrics, at: ms)
+        let core = model.core!
+        return Group {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 26) {
@@ -70,7 +68,7 @@ struct LyricsView: View {
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
                             LyricLineView(line: line, next: i + 1 < lyrics.lines.count ? lyrics.lines[i + 1].startMs : nil,
                                           state: i == active ? .active : .inactive(distance: abs(i - (active ?? -1))),
-                                          accent: accent, playing: playing, position: { Int(core.positionMs()) + 250 })
+                                          accent: accent, playing: playing, position: { Int(core.positionMs()) + Self.lead })
                                 .id(i)
                                 .onTapGesture {
                                     if let s = line.startMs { model.seek(to: s); Haptics.tap() }
@@ -104,7 +102,23 @@ struct LyricsView: View {
                 }
             }
         }
+        // Which line is sung changes when the next one begins, not before: this sleeps until then. The sung line
+        // sweeps through its words on frames of its own.
+        .task(id: Moment(playing: playing, at: model.player.atMs, ms: model.player.positionMs)) {
+            while !Task.isCancelled {
+                let ms = Int(core.positionMs()) + Self.lead
+                let now = activeIndex(lyrics, at: ms)
+                if now != active { active = now }
+                guard playing, let next = lyrics.lines[((now ?? -1) + 1)...].lazy.compactMap(\.startMs).first(where: { Int($0) > ms }) else { return }
+                try? await Task.sleep(for: .milliseconds(max(16, Int(next) - ms)))
+            }
+        }
     }
+
+    /// Slightly early, like singing along.
+    private static let lead = 250
+
+    private struct Moment: Equatable { var playing: Bool, at: Int64, ms: UInt32 }
 
     private func source(_ l: Lyrics) -> some View {
         Text("Lyrics from \(l.source)").font(.caption).foregroundStyle(.white.opacity(0.7)).padding(.top, 12)
@@ -140,7 +154,7 @@ private struct LyricLineView: View {
                     text.foregroundStyle(fill(position()))
                 }
             } else {
-                text.foregroundStyle(isActive ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(0.5)))
+                text.foregroundStyle(isActive ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(0.6)))
             }
         }
             .blur(radius: blur)
@@ -167,8 +181,8 @@ private struct LyricLineView: View {
         return AnyShapeStyle(LinearGradient(stops: [
             .init(color: .white, location: 0),
             .init(color: .white, location: max(0, p - 0.02)),
-            .init(color: .white.opacity(0.5), location: min(1, p + 0.04)),
-            .init(color: .white.opacity(0.5), location: 1),
+            .init(color: .white.opacity(0.6), location: min(1, p + 0.04)),
+            .init(color: .white.opacity(0.6), location: 1),
         ], startPoint: .leading, endPoint: .trailing))
     }
 

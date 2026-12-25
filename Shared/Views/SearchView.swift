@@ -41,10 +41,11 @@ final class SearchModel {
             library = []; everything = nil; loading = false; problem = nil
             return
         }
-        library = model.core.searchLibrary(query: q, filter: filter)
-        everything = nil
         let filter = self.filter
         task = Task {
+            let here = await model.core.searchLibrary(query: q, filter: filter)
+            guard !Task.isCancelled else { return }
+            (library, everything) = (here, nil)
             try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled else { return }
             loading = true
@@ -65,8 +66,8 @@ struct SearchResultsView: View {
             .animation(.smooth, value: search.results.map(\.id))
             .onChange(of: search.query) { search.run(model) }
             .onChange(of: search.filter) { search.run(model) }
+            .task { recents = await model.core.picked() }
             .onAppear {
-                recents = model.core.recentSearches()
                 // A search link can set the query before this view exists, so no change fires.
                 if !search.query.isEmpty && search.results.isEmpty { search.run(model) }
             }
@@ -217,13 +218,13 @@ struct SearchResultsView: View {
     }
 
     private func remove(_ item: Item) {
-        model.core.removeRecentSearch(id: item.id)
+        model.ask { await $0.forgetPicked(id: item.id) }
         withAnimation(.smooth) { recents.removeAll { $0.id == item.id } }
     }
 
     /// Plays a song or opens anything else, and puts it at the top of recent searches.
     private func pick(_ item: Item) {
-        model.core.addRecentSearch(item: item)
+        model.ask { await $0.pick(item: item) }
         if item.kind == .track {
             model.play(item)
         } else {
@@ -256,7 +257,7 @@ struct SearchResultsView: View {
 
     private var clearButton: some View {
         Button("Clear") {
-            model.core.clearRecentSearches()
+            model.ask { await $0.forgetPicked(id: nil) }
             withAnimation { recents = [] }
         }
     }

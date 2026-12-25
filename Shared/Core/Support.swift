@@ -43,6 +43,9 @@ extension Item {
     }
 
     static let showSymbol = "antenna.radiowaves.left.and.right"
+
+    /// It, or the songs in it.
+    var songs: SongList { kind == .track ? .these(ids: [id]) : .of(id: id) }
 }
 
 extension Track {
@@ -52,6 +55,11 @@ extension Track {
     var item: Item {
         Item(id: id, kind: .track, source: source, title: title, subtitle: artist, art: art, downloaded: downloaded)
     }
+}
+
+extension SongOrder {
+    /// The list's own order, all of it.
+    static let own = SongOrder(sort: .own, reversed: false, find: "")
 }
 
 /// Spacing and corner radii shared by every screen, so edges line up.
@@ -78,6 +86,29 @@ enum Metrics {
         case ..<64: 6
         case ..<160: 10
         default: 14
+        }
+    }
+}
+
+/// The app's screens, from when the library is open: a few milliseconds, or as long as the first
+/// launch takes to bring in what the app kept before.
+struct WhenOpen<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(AppModel.self) private var model
+    @State private var slow = false
+
+    var body: some View {
+        if model.isOpen {
+            content
+        } else if let why = model.cannotOpen {
+            ContentUnavailableView("Couldn’t open your library", systemImage: "exclamationmark.triangle", description: Text(why))
+        } else {
+            ZStack { if slow { ProgressView() } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .task {
+                    try? await Task.sleep(for: .milliseconds(512))
+                    slow = true
+                }
         }
     }
 }
@@ -201,83 +232,4 @@ struct TextLinkStyle: ButtonStyle {
 
 extension ButtonStyle where Self == TextLinkStyle {
     static var textLink: TextLinkStyle { TextLinkStyle() }
-}
-
-/// One line of text that, when it doesn't fit, scrolls through after a pause and
-/// loops, fading at the edges (song titles in the playing bar and Now Playing).
-struct MarqueeText: View {
-    let text: String
-    @Environment(\.onScreen) private var onScreen
-    @State private var full: CGFloat = 0
-    @State private var box: CGFloat = 0
-    private let gap: CGFloat = 32
-    private let speed: CGFloat = 30
-    private let pause: Double = 2.5
-
-    var body: some View {
-        let overflow = full > box + 1
-        Text(text)
-            .lineLimit(1)
-            .opacity(0)
-            .overlay(alignment: .leading) {
-                // Drawn only while it moves: not while it rests at the start of each lap, nor where no one sees it.
-                if overflow, onScreen {
-                    TimelineView(MarqueeSchedule(rest: pause, travel: Double((full + gap) / speed))) { ctx in
-                        lane(overflow: true).offset(x: -offset(at: ctx.date))
-                    }
-                } else {
-                    lane(overflow: overflow)
-                }
-            }
-            .clipped()
-            .mask {
-                if overflow {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04),
-                                           .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
-                                   startPoint: .leading, endPoint: .trailing)
-                } else {
-                    Rectangle()
-                }
-            }
-            .background {
-                Text(text).lineLimit(1).fixedSize().hidden()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { full = $0 }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { box = $0 }
-            .accessibilityElement()
-            .accessibilityLabel(text)
-    }
-
-    private func lane(overflow: Bool) -> some View {
-        HStack(spacing: gap) {
-            Text(text)
-            if overflow { Text(text) }
-        }
-        .fixedSize()
-    }
-
-    private func offset(at date: Date) -> CGFloat {
-        let distance = full + gap
-        let travel = Double(distance / speed)
-        let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: pause + travel)
-        return t < pause ? 0 : CGFloat(t - pause) * speed
-    }
-}
-
-/// A marquee's frames: 60 a second while the text moves, and none while it rests at the start of each lap.
-struct MarqueeSchedule: TimelineSchedule {
-    let rest: Double
-    let travel: Double
-
-    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
-        let lap = rest + travel
-        let frame = mode == .lowFrequency ? 1.0 : 1.0 / 60
-        var next = start
-        return AnyIterator {
-            let date = next
-            let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: lap)
-            next = t < rest ? date.addingTimeInterval(rest - t) : date.addingTimeInterval(frame)
-            return date
-        }
-    }
 }

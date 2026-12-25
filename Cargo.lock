@@ -3450,12 +3450,20 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "stream-bench"
 version = "2.0.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "stream-core",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "stream-core"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "aza",
  "aza-node",
  "aza-rt",
  "aza-store",

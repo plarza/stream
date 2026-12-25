@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// Grants and session keys, kept in the Keychain (this device only).
-nonisolated struct Keychain: Sendable {
+nonisolated struct StreamKeychain: Sendable {
     let service: String
 
     private func query(_ key: String) -> [String: Any] {

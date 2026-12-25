@@ -9,13 +9,13 @@
 Spotify, SoundCloud and your own FLAC, ALAC, MP3 and other files play through one pipeline, so a
 playlist, an album or a search can mix them. Pin albums to Home, read synced lyrics, download for
 offline and pick up on another device where you left off. Signed in with aza, your settings,
-pins, history and playlists follow you, and your own files stream from the Stream node.
+pins, history, playlists and your own files follow you.
 Spotify needs Premium and your own Spotify developer app.
 
 ## Run
 
 ```sh
-scripts/build-core.sh
+./deps.sh && cargo xtask apple
 xcodegen generate && open Stream.xcodeproj
 scripts/deploy.sh                          # this Mac
 scripts/testflight.sh                      # iPhone build to TestFlight
@@ -29,12 +29,13 @@ For Spotify, make an app at developer.spotify.com with the redirect URI
 
 1. **Find.** The [Rust core](core/) keeps one library in SQLite: Spotify, SoundCloud and your
    music folders, read in place. A song on several services plays from its best copy.
-2. **Decode.** Every source decodes in Rust into a ring buffer that an `AVAudioSourceNode` pulls
-   from, gapless, with ReplayGain or Spotify's normalization.
-3. **Show.** [`Shared/`](Shared/) is SwiftUI for both apps. The core's UniFFI bindings
-   (`StreamBindings`) run off the main actor.
-4. **Sync.** Signed in with aza, settings, pins, history and playlists sync as
-   `stream.aza.network`. Files go by hash to the [Stream node](node/), never transcoded.
+2. **Decode.** One decoder for every source fills an eleven-second ring that the audio device
+   empties: gapless on the frame, at the quality the file has, with ReplayGain or Spotify's
+   normalization. It wakes the processor a few times a second.
+3. **Show.** [`Shared/`](Shared/) is SwiftUI for both apps, over lists that only ever hold what's
+   near the screen.
+4. **Sync.** Signed in with aza, settings, pins, history, playlists and the files themselves are
+   the same on every device, encrypted, never transcoded.
 
 What Stream leaves out, and why, is in [SPEC.md](SPEC.md).
 
@@ -43,8 +44,8 @@ What Stream leaves out, and why, is in [SPEC.md](SPEC.md).
 Needs Xcode 27, Rust, uv, XcodeGen and CMake.
 
 ```sh
-scripts/test.sh core    # the core, in about a second: put most tests here
+scripts/test.sh core    # the core: put most tests here
 scripts/test.sh         # the core, then UI smoke tests against a fake Spotify
-scripts/bench.sh out.json   # the Mac app's idle and playing CPU, about three minutes
+scripts/bench.sh        # the core's costs, against the one before it
 scripts/release-mac.sh  # signed, notarized Mac release
 ```
