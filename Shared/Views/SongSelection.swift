@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 /// The songs picked in a Mac list: click plays one without picking it, ⇧-click picks a run from

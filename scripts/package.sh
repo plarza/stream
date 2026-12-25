@@ -13,11 +13,11 @@ BUILD="${1:-$(date +%Y%m%d%H%M)}"
 OUT=build/ship; mkdir -p "$OUT"
 ./deps.sh && cargo xtask apple
 xcodegen generate >/dev/null
-xcodebuild -project Stream.xcodeproj -scheme Stream-iOS -configuration Release -destination 'generic/platform=iOS' \
-  -skipPackagePluginValidation -archivePath "$OUT/Stream.xcarchive" CURRENT_PROJECT_VERSION="$BUILD" $AUTH archive | grep -E 'error:|ARCHIVE'
 xcodebuild -project Stream.xcodeproj -scheme Stream-macOS -configuration Release -destination 'platform=macOS,arch=arm64' \
   -skipPackagePluginValidation -derivedDataPath build/rel CURRENT_PROJECT_VERSION="$BUILD" $AUTH build | grep -E 'error:|BUILD'
 ditto build/rel/Build/Products/Release/Stream.app "$OUT/Stream.app"
+xcodebuild -project Stream.xcodeproj -scheme Stream-iOS -configuration Release -destination 'generic/platform=iOS' \
+  -skipPackagePluginValidation -archivePath "$OUT/Stream.xcarchive" CURRENT_PROJECT_VERSION="$BUILD" $AUTH archive | grep -E 'error:|ARCHIVE'
 codesign --verify --deep --strict "$OUT/Stream.app"
 codesign --verify --deep --strict "$OUT/Stream.xcarchive/Products/Applications/Stream.app"
 git rev-parse HEAD > "$OUT/commit"
