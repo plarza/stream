@@ -125,7 +125,7 @@ fn your_files_are_sent_from_where_they_are_and_one_that_went_goes_once_its_back(
     std::fs::rename(folder.path().join("away"), folder.path().join("02 Tunnel.flac")).unwrap();
     wait(mac.core.clone().scan());
     until(16, "it too, once it's back", || wait(mac.core.all_sent()));
-    assert!(mac.status().lost.is_empty() && mac.status().to_send == 0);
+    until(4, "nothing left to send", || mac.status().lost.is_empty() && mac.status().to_send == 0);
 }
 
 #[test]

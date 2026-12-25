@@ -499,6 +499,18 @@ impl StreamCore {
         s.scanning = self.scan.running.load(Ordering::Acquire);
         (s.scanned, s.to_scan) = (self.scan.done.load(Ordering::Relaxed), self.scan.total.load(Ordering::Relaxed));
         s.problem = lock(&self.files_problem).clone().or_else(|| self.lib.sync.status().problem);
+        // The next status of anything else takes the words away, and the account is as full as it was.
+        let full = Some(aza_sync::Error::Full.to_string());
+        let mut at = lock(&self.full_at);
+        if s.problem == full {
+            *at = Some(out.files as u64);
+        } else if at.is_some_and(|n| (out.files as u64) < n) {
+            *at = None;
+        }
+        s.full = at.is_some() && s.to_send > 0;
+        if s.problem == full {
+            s.problem = None;
+        }
         s
     }
 

@@ -271,7 +271,7 @@ fn an_episode_goes_on_where_it_was_and_counts_as_heard_at_its_end() {
     // Something else, and back: it goes on there.
     wait(d.core.clone().play_item(d.song("Dew").id, false)).unwrap();
     wait(d.core.clone().play_item("spotify:show:pod".into(), false)).unwrap();
-    assert!(d.core.position_ms() >= at - 3, "{} after {at}", d.core.position_ms());
+    assert!(d.core.position_ms() >= at - 3, "{} after {at}: {:?} {:?}", d.core.position_ms(), d.core.state(), d.events.said());
     ear.hear_out(&d);
     assert!(d.page("spotify:show:pod").unwrap().episodes[0].played);
     wait(d.core.clone().play_item("spotify:show:pod".into(), false)).unwrap();

@@ -161,7 +161,7 @@ struct SectionView: View {
                 ToolbarItem(placement: .primaryAction) { NewPlaylistMenu().tint(.primary) }
             }
             if part.isSongs {
-                ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort, reversed: $reversed, align: .center).tint(.primary) }
+                ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort, reversed: $reversed, inBar: true).tint(.primary) }
             }
         }
         // Always showing, not tucked away until you pull the list down.
@@ -214,15 +214,15 @@ struct SectionView: View {
                     Spacer()
                     SortMenu(sort: $sort, reversed: $reversed)
                 }
-                .padding(.horizontal, 10)
-                pills.padding(.horizontal, 10).padding(.bottom, 8)
-                if section == .downloaded { DownloadQueueView().padding(.horizontal, 10).padding(.bottom, 8) }
+                .padding(.horizontal, 18)
+                pills.padding(.horizontal, 18).padding(.bottom, 8)
+                if section == .downloaded { DownloadQueueView().padding(.horizontal, 18).padding(.bottom, 8) }
                 ForEach(songs.places) { place in
                     let i = place.at
                     Group {
                         if let row = songs[i] {
                             ItemRow(item: row.track.item, showAlbum: true, track: row.track)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 18)
                                 .padding(.vertical, 7)
                                 .pickable(i, in: selection) { play(row) }
                                 .accessibilityIdentifier("row.\(row.track.title)")
@@ -235,8 +235,8 @@ struct SectionView: View {
                 }
             }
             .songClipboard(selection, count: songs.total ?? 0, tracks: tracks)
-            .padding(.leading, Metrics.page - 10)
-            .padding(.trailing, Metrics.pageTrailing - 10)
+            .padding(.leading, Metrics.page - 18)
+            .padding(.trailing, Metrics.pageTrailing - 18)
             .padding(.bottom, 120)
         }
     }

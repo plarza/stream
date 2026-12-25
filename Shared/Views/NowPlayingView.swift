@@ -210,6 +210,7 @@ struct NowPlayingView: View {
         }
         .buttonStyle(.pressable)
         .disabled(track == nil)
+        .opacity(track == nil ? 0 : 1)
         .accessibilityLabel("Add to Playlist")
         .accessibilityIdentifier("nowPlaying.addToPlaylist")
     }
@@ -366,7 +367,7 @@ struct Scrubber: View {
                 HStack {
                     Text(Format.time(pos))
                     Spacer()
-                    Text("-" + Format.time(duration - pos))
+                    Text(model.player.track == nil ? Format.time(0) : "-" + Format.time(duration - pos))
                 }
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .font(.caption.monospacedDigit())

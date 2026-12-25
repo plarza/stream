@@ -217,7 +217,9 @@ final class AppModel {
     func filesChanged() {
         guard isOpen, askingFiles == nil else { return }
         askingFiles = Task {
+            let was = files?.full ?? false
             files = await core.filesStatus()
+            if files?.full == true, !was { show("Your account is full: new songs stay on this device") }
             askingFiles = nil
         }
     }

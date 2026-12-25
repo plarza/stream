@@ -26,8 +26,6 @@ pub trait Supply: Send + Sync {
     fn prepare(&self, track: Arc<Track>);
     /// Where a song starts when nothing says otherwise: a podcast episode where it was left.
     fn starts_at(&self, track: &Track) -> u32;
-    /// It was played to its end.
-    fn finished(&self, track: &Track);
 }
 
 pub struct Opened {
@@ -55,6 +53,8 @@ pub enum Event {
     Queue(Saved),
     /// Where it is, to go on from after the app is gone: an index in the queue and a time.
     Place { index: u32, ms: u32, track: Arc<Track> },
+    /// It was heard to its end.
+    Finished(Arc<Track>),
     Failed(String),
 }
 
@@ -66,6 +66,8 @@ struct Segment {
     frame: u64,
     key: u64,
     ms: u32,
+    /// All of the song is decoded: what comes after this in `segments` means it was heard to its end.
+    whole: bool,
 }
 
 /// What was heard of the song playing, over jumps and pauses.
@@ -515,7 +517,13 @@ impl Player {
                 Ok(End::Stale) => return,
                 Ok(End::Finished) => {
                     failures = 0;
-                    self.supply.finished(&e.track);
+                    let mut s = self.lock();
+                    if self.out.generation() != generation {
+                        return;
+                    }
+                    if let Some(g) = s.segments.iter_mut().rev().find(|g| g.key == key) {
+                        g.whole = true;
+                    }
                 }
                 Ok(End::Stuck(at, why)) => {
                     let mut s = self.lock();
@@ -633,7 +641,7 @@ impl Player {
                 if !still() {
                     return Ok(false);
                 }
-                s.segments.push_back(Segment { frame: self.out.written() + tone.behind(), key: e.key, ms: *place });
+                s.segments.push_back(Segment { frame: self.out.written() + tone.behind(), key: e.key, ms: *place, whole: false });
                 drop(s);
                 self.bell.ring();
             }
@@ -669,6 +677,9 @@ impl Player {
         let (rate, pending) = (u64::from(self.out.rate()), self.out.pending());
         if s.done && pending == 0 {
             // The queue ran out, and all of it was heard.
+            if let Some(g) = s.segments.back().filter(|g| g.whole).copied() {
+                events.extend(s.queue.index_of(g.key).map(|i| Event::Finished(s.queue.entries[i].track.clone())));
+            }
             s.segments.clear();
             (s.status, s.rest, s.done, s.waiting) = (PlaybackStatus::Stopped, 0, false, false);
             self.out.set_playing(false);
@@ -691,8 +702,11 @@ impl Player {
                 if let Some(i) = s.queue.index_of(g.key) {
                     s.queue.current = i;
                 }
-                while s.segments.front().is_some_and(|f| f.frame < g.frame) {
+                while let Some(f) = s.segments.front().filter(|f| f.frame < g.frame).copied() {
                     s.segments.pop_front();
+                    if f.whole {
+                        events.extend(s.queue.index_of(f.key).map(|i| Event::Finished(s.queue.entries[i].track.clone())));
+                    }
                 }
                 if let Some(e) = s.queue.current().filter(|_| !again) {
                     events.push(Event::Began(e.track.clone()));

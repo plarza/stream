@@ -63,6 +63,10 @@ struct ArtworkView: View {
                 .font(.system(size: max(10, size * 0.28), weight: .medium))
                 .foregroundStyle(.tertiary)
             MediaImage(Cover.item(url, pixels: Int(size * Display.scale)))
+                #if os(macOS)
+                // At a zoom that puts its edge between two pixels, a row of the picture escaped the rounded top.
+                .padding(.top, 0.5)
+                #endif
         }
         .frame(width: size, height: size)
         .clipShape(shape)

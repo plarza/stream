@@ -10,9 +10,14 @@ use crate::device::{Device, Ear, until, wait};
 use crate::fake::Fake;
 
 async fn node() -> String {
+    node_with(1 << 33).await
+}
+
+async fn node_with(files: u64) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let mut config = aza_node::Config::new(&url);
+    config.file_quota = files;
     let dir = tempfile::tempdir().unwrap().keep();
     config.db = Some(dir.join("node.db").display().to_string());
     tokio::spawn(aza_node::serve(config, listener));
@@ -44,6 +49,29 @@ fn a_library_goes_through_the_real_node_and_plays_from_it() {
     ear.hear_out(&phone);
     assert!(phone.events.said().is_empty(), "{:?}", phone.events.said());
     assert_eq!(ear.left.len(), 6 * 44_100);
+    drop(app);
+}
+
+#[test]
+fn a_full_account_says_so_and_every_song_stays_and_plays() {
+    let mac = Device::mac();
+    let folder = crate::device::library();
+    let files = || -> std::collections::BTreeMap<_, _> { walkdir(&folder).into_iter().map(|f| (f.clone(), std::fs::metadata(&f).unwrap().len())).collect() };
+    let before = files();
+    let app = wait(async {
+        let mut app = AzaApp::create(&node_with(before.values().sum::<u64>() / 2).await, "A", 6).await.unwrap();
+        mac.core.clone().connect(Arc::into_raw(signed_in(&mut app).await) as u64).await.unwrap();
+        app
+    });
+    until(32, "the account to be full", || mac.status().full);
+    let s = mac.status();
+    assert!(s.to_send > 0 && s.to_send < 8 && s.problem.is_none() && s.lost.is_empty(), "{s:?}");
+    assert_eq!(files(), before);
+    let mut ear = Ear::on(&mac, 44_100);
+    mac.play(SongList::Uploads, None);
+    ear.hear_out(&mac);
+    assert!(mac.events.said().is_empty(), "{:?}", mac.events.said());
+    assert!(mac.status().full, "still, after everything else went on");
     drop(app);
 }
 

@@ -529,6 +529,8 @@ pub struct FilesStatus {
     pub downloaded: u32,
     /// Files that went or changed before they were sent, by name: the account hasn't got them.
     pub lost: Vec<String>,
+    /// The account has no room for them: they stay where they are, play here, and go once there is room.
+    pub full: bool,
     pub problem: Option<String>,
 }
 

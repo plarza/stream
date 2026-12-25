@@ -53,7 +53,8 @@ struct TrackRow: View {
             Spacer(minLength: 8)
             if !showArtist && track.downloadable { DownloadMark(id: track.id, downloaded: track.downloaded) }
             #if os(macOS)
-            if over { RowButtons(track: track) }
+            // In a wide list they keep their room, so its columns stay in line.
+            if over || showAlbum { RowButtons(track: track).opacity(over ? 1 : 0).allowsHitTesting(over).accessibilityHidden(!over) }
             #endif
             Text(Format.time(Double(track.durationMs) / 1000)).font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.55))
         }
@@ -130,6 +131,8 @@ struct ItemRow: View {
     var track: Track?
     @State private var found: Track?
     @Environment(AppModel.self) private var model
+    /// On a Mac, the pointer is over it.
+    @Environment(\.pointerOver) private var over
     @Environment(\.accent) private var accent
 
     var body: some View {
@@ -169,6 +172,9 @@ struct ItemRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
+            #if os(macOS)
+            if let song, over || showAlbum { RowButtons(track: song).opacity(over ? 1 : 0).allowsHitTesting(over).accessibilityHidden(!over) }
+            #endif
             if let t = song, t.durationMs > 0 { Text(Format.time(Double(t.durationMs) / 1000)).font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.55)) }
         }
         .contentShape(Rectangle())

@@ -583,7 +583,13 @@ impl PageFeed {
     /// Asks its service for it. An error only matters while there's no page.
     pub async fn refresh(&self) -> Answer<()> {
         let core = self.feed.core.upgrade().ok_or(CoreError::NotFound)?;
-        core.fetch_page(&self.id).await
+        core.fetch_page(&self.id).await?;
+        // Nobody to ask for your own music: what isn't here isn't coming.
+        let (id, prefs) = (self.id.clone(), core.prefs());
+        if id.starts_with("local:") && core.lib.read(move |db| lists::page(db, &id, &prefs)).is_none() {
+            return Err(CoreError::NotFound);
+        }
+        Ok(())
     }
 }
 

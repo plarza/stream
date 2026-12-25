@@ -32,6 +32,8 @@ struct MacRootView: View {
     /// The row holding the back button and search field, level with the traffic lights.
     private let topBar: CGFloat = 56
 
+    private var floor: Color { Appearance.shared.mode == .oledDark ? .black : Color(nsColor: .windowBackgroundColor) }
+
     private func openPending() {
         if let item = model.pendingNavigation {
             model.pendingNavigation = nil
@@ -47,8 +49,9 @@ struct MacRootView: View {
             }
             NavigationStack(path: $path) {
                 detail
-                    .navigationDestination(for: Item.self) { CollectionView(item: $0).navigationBarBackButtonHidden() }
-                    .navigationDestination(for: LibrarySection.self) { SectionView(section: $0).navigationBarBackButtonHidden() }
+                    // On a ground of their own: the page below can stay drawn under one that was opened out of sight.
+                    .navigationDestination(for: Item.self) { CollectionView(item: $0).background(floor, ignoresSafeAreaEdges: .all).navigationBarBackButtonHidden() }
+                    .navigationDestination(for: LibrarySection.self) { SectionView(section: $0).background(floor, ignoresSafeAreaEdges: .all).navigationBarBackButtonHidden() }
             }
             .toolbar(removing: .title)
             // A toolbar gives the window its 52pt toolbar row, which is what puts the
@@ -70,7 +73,17 @@ struct MacRootView: View {
             .overlay(alignment: .top) {
                 topRow
                     .padding(.leading, pageLeading)
+                    // In the middle of the page, never under the panel beside it.
+                    .padding(.trailing, model.beside == nil ? 0 : besideWidth + inset)
                     .ignoresSafeArea(.container, edges: .top)
+            }
+            .overlay(alignment: .bottom) {
+                // Pages fade out behind the playing bar, so nothing reads through it or shows below.
+                LinearGradient(stops: [.init(color: floor.opacity(0), location: 0), .init(color: floor, location: 0.5)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 112)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
             .overlay(alignment: .bottom) {
                 PlayerBar()
@@ -174,11 +187,7 @@ struct MacRootView: View {
 
     /// The lyrics or the queue next to the page, in a panel of the sidebar's own shape.
     private func beside(_ mode: AppModel.NowPlayingMode) -> some View {
-        Group {
-            if mode == .lyrics { LyricsView(track: model.player.track) } else { QueueView() }
-        }
-        .frame(maxHeight: .infinity)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             HStack {
                 Text(mode == .lyrics ? "Lyrics" : "Queue").font(.title3.weight(.bold))
                 Spacer()
@@ -193,6 +202,18 @@ struct MacRootView: View {
             }
             .frame(height: 28)
             .padding(.top, 12)
+            Group {
+                // The list keeps 8 points of its own at each side.
+                if mode == .lyrics { LyricsView(track: model.player.track) } else { QueueView().padding(.horizontal, -8) }
+            }
+            .frame(maxHeight: .infinity)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 32)
+                }
+            }
         }
         .padding(.horizontal, 16)
         .environment(\.ink, .primary)
@@ -545,6 +566,7 @@ struct PlayerBar: View {
             modeButton(.queue, "list.bullet", "Queue")
             // The route picker draws its glyph a size smaller than its frame.
             AirPlayButton()
+                .opacity(0.8)
                 .frame(width: 22, height: 22)
                 .frame(width: target, height: target)
             HStack(spacing: 6) {
@@ -583,9 +605,10 @@ private extension View {
     /// nil is a symbol that's neither. A row's dots are all on one line.
     func lit(_ on: Bool?) -> some View {
         fontWeight(on == true ? .semibold : nil)
-            .foregroundStyle(.primary.opacity(on == false ? 0.5 : 1))
             .fixedSize()
-            .overlay { Circle().fill(.primary).frame(width: 3.5, height: 3.5).opacity(on == true ? 1 : 0).offset(y: 13) }
+            // A symbol, so that glass draws it as dark as the one above it.
+            .overlay { Image(systemName: "circle.fill").font(.system(size: 4)).opacity(on == true ? 1 : 0).offset(y: 13) }
+            .foregroundStyle(.primary.opacity(on == false ? 0.5 : 1))
             .animation(.easeOut(duration: 0.15), value: on)
     }
 }
@@ -650,7 +673,7 @@ private struct BarScrubber: View {
                 .accessibilityLabel("Position")
                 .accessibilityValue("\(Int(pos)) seconds")
                 .accessibilityIdentifier("player.scrubber")
-                Text("-" + Format.time(dur - pos)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
+                Text(model.player.track == nil ? Format.time(0) : "-" + Format.time(dur - pos)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
             }
         }
         .onHover { h in withAnimation(.press) { hover = h } }

@@ -49,12 +49,17 @@ struct CollectionView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                header
-                    .padding(.horizontal, Metrics.page)
-                    .padding(.top, 12)
-                actions
-                    .padding(.horizontal, Metrics.page)
-                    .padding(.vertical, 16)
+                // A page that couldn't be had offers nothing to play; what's known of it stays.
+                if page != nil || error == nil || !shown.title.isEmpty {
+                    header
+                        .padding(.horizontal, Metrics.page)
+                        .padding(.top, 12)
+                }
+                if page != nil || error == nil {
+                    actions
+                        .padding(.horizontal, Metrics.page)
+                        .padding(.vertical, 16)
+                }
                 if let page, item.kind != .artist, item.kind != .show {
                     let dl = DownloadProgress(page, model: model)
                     if dl.active {
@@ -75,14 +80,31 @@ struct CollectionView: View {
                     if let d = page.description, item.kind != .artist {
                         Text(d).font(.footnote).foregroundStyle(.primary.opacity(0.6)).padding(Metrics.page)
                     }
-                } else if let error {
-                    ContentUnavailableView("Couldn’t load", systemImage: "exclamationmark.triangle", description: Text(error))
-                        .padding(.top, 40)
-                } else {
+                } else if error == nil {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
                 }
             }
             .padding(.bottom, 120)
+            .frame(maxWidth: .infinity)
+        }
+        .overlay {
+            if page == nil, let error {
+                if item.id.hasPrefix("local:") {
+                    ContentUnavailableView("Not found", systemImage: "music.note", description: Text("It isn’t in your music any more"))
+                } else {
+                    ContentUnavailableView {
+                        Label("Couldn’t load", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("Try Again") {
+                            self.error = nil
+                            Task { if let feed = await model.core?.page(id: item.id) { await refresh(feed) } }
+                        }
+                        .buttonStyle(.glass)
+                    }
+                }
+            }
         }
         .background(alignment: .top) {
             ZStack(alignment: .top) {
@@ -122,7 +144,7 @@ struct CollectionView: View {
                 if item.isOwnPlaylist {
                     OwnPlaylistMenu(item: shown, copies: page?.copies ?? []) { dismiss() }.tint(.primary)
                 } else {
-                    Menu("More", systemImage: "ellipsis") { SongMenu(item: shown) }.tint(.primary).accessibilityIdentifier("collection.more")
+                    Menu("More", systemImage: "ellipsis") { SongMenu(item: shown) }.tint(.primary).disabled(page == nil && error != nil).accessibilityIdentifier("collection.more")
                 }
             }
         }
@@ -643,8 +665,8 @@ struct SortMenu: View {
     @Binding var sort: TrackSort
     @Binding var reversed: Bool
     var kind: ItemKind?
-    /// In a row it ends at the page's margin; in the bar it sits in the middle of its glass.
-    var align = Alignment.trailing
+    /// In the page it ends at the margin; in the bar the system gives it its glass and its place.
+    var inBar = false
 
     var body: some View {
         Menu {
@@ -656,7 +678,11 @@ struct SortMenu: View {
             Divider()
             Toggle("Reverse", isOn: $reversed.animation(.smooth))
         } label: {
-            Image(systemName: "arrow.up.arrow.down").font(align == .trailing ? .title3 : .body).cell(align)
+            if inBar {
+                Image(systemName: "arrow.up.arrow.down")
+            } else {
+                Image(systemName: "arrow.up.arrow.down").font(.title3).cell(.trailing)
+            }
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -697,7 +723,7 @@ struct ReleasePill: View {
                 .padding(.vertical, 7)
                 .foregroundStyle(selected ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
                 .background {
-                    if selected { Capsule().fill(.primary) } else { Capsule().fill(.quinary) }
+                    if selected { Capsule().fill(.primary) } else { Capsule().fill(.primary.opacity(0.07)) }
                 }
         }
         .buttonStyle(.pressable)

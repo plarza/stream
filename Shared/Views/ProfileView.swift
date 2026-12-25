@@ -270,7 +270,15 @@ struct ProfileView: View {
             } else if let f = model.files {
                 LabeledContent("Storage") { Text(Format.bytes(f.used)).monospacedDigit() }
                     .accessibilityIdentifier("node.storage")
-                if f.toSend > 0 {
+                if f.full {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Your account is full", systemImage: "exclamationmark.icloud").foregroundStyle(.red)
+                        Text("\(f.toSend == 1 ? "1 song (\(Format.bytes(f.bytesToSend))) is" : "\(f.toSend) songs (\(Format.bytes(f.bytesToSend))) are") only on this device. Nothing is lost: \(f.toSend == 1 ? "it stays" : "they stay") here and \(f.toSend == 1 ? "plays" : "play") as before.")
+                            .font(.footnote).foregroundStyle(.primary.opacity(0.6))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("node.full")
+                } else if f.toSend > 0 {
                     let bytes = f.used + f.bytesToSend
                     ProgressView(value: Double(f.used), total: Double(max(1, bytes))) {
                         Text("Uploading \(f.toSend) \(f.toSend == 1 ? "song" : "songs")")

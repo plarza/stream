@@ -98,6 +98,8 @@ pub struct StreamCore {
     pub(crate) sending: Notify,
     /// Files the engine hasn't been pointed at yet, and their bytes.
     pub(crate) to_give: Mutex<(u32, u64)>,
+    /// How many files were still to be sent when the account said it's full; one fewer, and it has room again.
+    pub(crate) full_at: Mutex<Option<u64>>,
     pub(crate) syncing: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub(crate) files_problem: Mutex<Option<String>>,
     /// The song autoplay last looked for others after.
@@ -147,12 +149,6 @@ impl Supply for Shelves {
         match self.0.upgrade().and_then(|c| c.lib.episode(&track.id)) {
             Some((ms, false)) if ms + NEARLY < track.duration_ms => ms,
             _ => 0,
-        }
-    }
-
-    fn finished(&self, track: &Track) {
-        if let Some(core) = self.0.upgrade().filter(|_| track.is_episode()) {
-            core.lib.set_episode(&track.id, 0, true);
         }
     }
 }
@@ -220,6 +216,7 @@ impl StreamCore {
             scan: Scan::default(),
             sending: Notify::new(),
             to_give: Mutex::default(),
+            full_at: Mutex::default(),
             syncing: Mutex::default(),
             files_problem: Mutex::default(),
             autoplay_after: AtomicU64::new(0),
@@ -315,6 +312,11 @@ impl StreamCore {
                 if self.prefs().scrobbling {
                     self.lib.queue_scrobble(&track, began);
                     self.scrobble();
+                }
+            }
+            Event::Finished(track) => {
+                if track.is_episode() {
+                    self.lib.set_episode(&track.id, 0, true);
                 }
             }
             Event::Failed(why) => self.say(why),

@@ -81,7 +81,7 @@ struct SearchResultsView: View {
                 if search.query.isEmpty {
                     recentSection
                 } else {
-                    chips.padding(.bottom, 10)
+                    chips.padding(.leading, 10).padding(.bottom, 10)
                     ForEach(search.results) { item in
                         result(item)
                     }
@@ -142,7 +142,7 @@ struct SearchResultsView: View {
                             .padding(.vertical, 7)
                             .foregroundStyle(search.filter == f ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
                             .background {
-                                if search.filter == f { Capsule().fill(.primary) } else { Capsule().fill(.quinary) }
+                                if search.filter == f { Capsule().fill(.primary) } else { Capsule().fill(.primary.opacity(0.07)) }
                             }
                     }
                     .buttonStyle(.pressable)
@@ -296,6 +296,7 @@ struct HoverRowStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
+                .environment(\.pointerOver, hover)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
