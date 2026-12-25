@@ -142,7 +142,7 @@ struct SearchResultsView: View {
                             .padding(.vertical, 7)
                             .foregroundStyle(search.filter == f ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
                             .background {
-                                if search.filter == f { Capsule().fill(.primary) } else { Capsule().fill(.quaternary) }
+                                if search.filter == f { Capsule().fill(.primary) } else { Capsule().fill(.quinary) }
                             }
                     }
                     .buttonStyle(.pressable)

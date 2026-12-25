@@ -158,10 +158,10 @@ struct SectionView: View {
         #if os(iOS)
         .toolbar {
             if section == .playlists {
-                ToolbarItem(placement: .primaryAction) { NewPlaylistMenu() }
+                ToolbarItem(placement: .primaryAction) { NewPlaylistMenu().tint(.primary) }
             }
             if part.isSongs {
-                ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort, reversed: $reversed) }
+                ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort, reversed: $reversed, align: .center).tint(.primary) }
             }
         }
         // Always showing, not tucked away until you pull the list down.

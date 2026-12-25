@@ -110,7 +110,7 @@ struct RootView: View {
             guard let s = model.libraryRequest else { return }
             model.libraryRequest = nil
             tab = .library
-            libraryPath = NavigationPath([s])
+            libraryPath = s.map { NavigationPath([$0]) } ?? NavigationPath()
         }
         .onChange(of: model.searchRequest) {
             guard let q = model.searchRequest else { return }

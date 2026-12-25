@@ -146,7 +146,7 @@ struct MacRootView: View {
         .onChange(of: model.libraryRequest) {
             guard let s = model.libraryRequest else { return }
             model.libraryRequest = nil
-            pick(.section(s))
+            if let s { pick(.section(s)) }
         }
         .onChange(of: model.searchRequest, initial: true) {
             guard let q = model.searchRequest else { return }

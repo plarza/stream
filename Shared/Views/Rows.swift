@@ -224,10 +224,12 @@ struct NowPlayingBars: View {
     var playing: Bool
     @Environment(\.onScreen) private var onScreen
     private static let rest: [CGFloat] = [0.45, 0.8, 0.6]
+    /// In a silence too they are bars, never three dots: those mean "more".
+    private static let floor: [CGFloat] = [0.3, 0.5, 0.4]
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing || !onScreen)) { ctx in
-            let levels = playing ? BarMotion.shared.heights(at: ctx.date).map { CGFloat($0) } : Self.rest
+            let levels = playing ? zip(BarMotion.shared.heights(at: ctx.date), Self.floor).map { max(CGFloat($0), $1) } : Self.rest
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<3, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)

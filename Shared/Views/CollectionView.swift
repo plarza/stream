@@ -643,6 +643,8 @@ struct SortMenu: View {
     @Binding var sort: TrackSort
     @Binding var reversed: Bool
     var kind: ItemKind?
+    /// In a row it ends at the page's margin; in the bar it sits in the middle of its glass.
+    var align = Alignment.trailing
 
     var body: some View {
         Menu {
@@ -654,7 +656,7 @@ struct SortMenu: View {
             Divider()
             Toggle("Reverse", isOn: $reversed.animation(.smooth))
         } label: {
-            Image(systemName: "arrow.up.arrow.down").font(.title3).cell(.trailing)
+            Image(systemName: "arrow.up.arrow.down").font(align == .trailing ? .title3 : .body).cell(align)
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -695,7 +697,7 @@ struct ReleasePill: View {
                 .padding(.vertical, 7)
                 .foregroundStyle(selected ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
                 .background {
-                    if selected { Capsule().fill(.primary) } else { Capsule().fill(.quaternary) }
+                    if selected { Capsule().fill(.primary) } else { Capsule().fill(.quinary) }
                 }
         }
         .buttonStyle(.pressable)

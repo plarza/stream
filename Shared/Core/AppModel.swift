@@ -477,7 +477,7 @@ final class AppModel {
             searchRequest = value("q") ?? ""
             showNowPlaying = false
         case "library":
-            libraryRequest = LibrarySection.ordered.first { $0.title == value("section") }
+            libraryRequest = .some(LibrarySection.ordered.first { $0.title == value("section") })
             showNowPlaying = false
         case "settings":
             // `page=Spotify` opens that service's own page.
@@ -554,7 +554,7 @@ final class AppModel {
     var openRequested = 0
 
     /// A deep link's Library page (`library?section=Uploads`): shown, then cleared.
-    var libraryRequest: LibrarySection?
+    var libraryRequest: LibrarySection??
 
     /// A deep link's search: the Search tab shows it, then clears this.
     var searchRequest: String?
