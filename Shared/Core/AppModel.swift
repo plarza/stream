@@ -93,7 +93,7 @@ final class AppModel {
     func reopen() async {
         core?.pause()
         audio?.stop()
-        (isOpen, home, files, pages) = (false, nil, nil, [:])
+        (isOpen, home, files, pages, historyDays) = (false, nil, nil, [:], nil)
         opening = Task { await open() }
         await opened()
     }
@@ -132,6 +132,7 @@ final class AppModel {
         isOpen = true
         // The pages a tap away, one between frames.
         Task {
+            historyDays = await core.historyDays()
             for item in (home?.pins ?? []) + (home?.recents ?? []) {
                 _ = page(item.id)
                 await Task.yield()
@@ -256,6 +257,8 @@ final class AppModel {
 
     /// Pages seen lately, so one opened again has its songs and colours at once.
     @ObservationIgnored var pages: [String: Page] = [:]
+    /// How many songs were played on each day, for History's first frame.
+    @ObservationIgnored var historyDays: [HistoryDay]?
     /// What was picked from search, read before anyone opens it.
     @ObservationIgnored var picked: [Item] = []
 
