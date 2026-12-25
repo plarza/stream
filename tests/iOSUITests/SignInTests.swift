@@ -88,7 +88,17 @@ final class SignInTests: StreamUITestCase {
         waitGone(el("release.Big Album"))
         XCTAssertFalse(el("release.One Song").exists)
         el("pill.EPs").tap()
-        wait(el("release.Big Album"))
+        let album = wait(el("release.Big Album"))
+
+        // Without a network a page never seen says so, and trying again is offered.
+        FakeSpotify.shared.offline = true
+        defer { FakeSpotify.shared.offline = false }
+        album.tap()
+        wait(app.staticTexts["No connection"], 30)
+        XCTAssertTrue(app.buttons["Try Again"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        (shot.name, shot.lifetime) = ("offline", .keepAlways)
+        add(shot)
     }
 }
 

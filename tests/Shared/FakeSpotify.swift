@@ -43,7 +43,11 @@ final class FakeSpotify: @unchecked Sendable {
         var accept: ((NWConnection) -> Void)?
     }
 
+    /// No network: whoever connects is turned away without a word.
+    nonisolated(unsafe) var offline = false
+
     private func accept(_ c: NWConnection) {
+        if offline { return c.cancel() }
         c.start(queue: queue)
         read(c, Data())
     }
