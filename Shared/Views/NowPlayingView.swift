@@ -83,7 +83,7 @@ struct NowPlayingView: View {
                 compactHeader
                     .padding(.top, 16)
                     .transition(.opacity)
-                panel
+                panel.padding(.top, 12)
             }
             // The same block in the same place, whatever is above it.
             controls.padding(.top, mode == .artwork ? 24 : 0)
@@ -103,9 +103,9 @@ struct NowPlayingView: View {
         .transition(.opacity)
         .mask {
             VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 16)
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 32)
                 Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 48)
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 72)
                 Color.clear.frame(height: 16)
             }
         }
