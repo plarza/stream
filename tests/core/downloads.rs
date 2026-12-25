@@ -113,8 +113,7 @@ fn a_song_that_breaks_off_plays_on_once_the_account_answers_again() {
     assert_eq!(phone.events.said().len(), 1);
     assert!(phone.events.said()[0].contains("hasn't sent it"), "{:?}", phone.events.said());
     // The Mac hears it's missing and sends it again.
-    until(16, "the Mac to send it again", || node.files() > 0);
-    until(16, "it to play", || {
+    until(16, "it to be sent again, and to play", || {
         phone.play(SongList::These { ids: vec![phone.song("Kettle").id] }, None);
         std::thread::sleep(std::time::Duration::from_millis(200));
         ear.pull(512) > 0

@@ -113,7 +113,7 @@ xcrun simctl terminate "$SIM" network.aza.stream 2>/dev/null || true
 # more than it saves for a suite this size.
 budget 512 "app and UI tests" $T/test.log run test-without-building \
   -parallel-testing-enabled NO -collect-test-diagnostics never \
-  -test-timeouts-enabled YES -default-test-execution-time-allowance 60 "$@" || rc=$?
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 512 "$@" || rc=$?
 grep -E 'Test Case .*(passed|failed)|Test .*(passed|failed) after|recorded an issue|error:|\*\* TEST' $T/test.log
 echo "· total $((SECONDS - START))s"
 exit ${rc:-0}

@@ -173,10 +173,10 @@ impl Decoder {
             // The rate a stream turns out to have, where its header said another.
             self.rate = decoded.spec().rate();
             let frames = (self.samples.len() / channels) as u64;
-            // Opus counts its first packet from before the song. Opened, its decoder leaves that part out; sent back to the
-            // start, it doesn't.
-            if starts < 0 && self.warmup > 0 {
-                starts += (lasts - frames as i64).max(0);
+            // The first packet counts from before the song, and what's before it is left out already: but for Opus, whose
+            // decoder does that when it's opened and not when it's sent back to the start.
+            if starts < 0 {
+                starts = if self.warmup > 0 { starts + (lasts - frames as i64).max(0) } else { 0 };
             }
             // Of these frames, those of the song and after the place asked for.
             let starts = (starts as f64 * self.tick * f64::from(self.rate)).round() as i64;

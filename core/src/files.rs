@@ -365,6 +365,8 @@ impl Files {
             Err(_) => Err(Ended::Broken("your account doesn't answer".into())),
             Ok(Ok(bytes)) => Ok(bytes),
             Ok(Err(aza_sync::Error::NoFile)) => {
+                // Lost there, whoever has it sends it again once this is noted; never given, that says nothing.
+                let _ = self.lib.sync.unload(hash).await;
                 // No updated device has given it to the account yet.
                 let old = self.old.read().unwrap_or_else(|e| e.into_inner()).clone();
                 let Some(old) = old else { return Err(Ended::Absent) };
