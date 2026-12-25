@@ -71,7 +71,7 @@ struct LyricsView: View {
             guard !Task.isCancelled else { return }
             active = found.flatMap { Self.activeIndex($0, at: Int(model.core.positionMs()) + Self.lead) }
             place = ScrollPosition(id: active ?? 0, anchor: Self.sung)
-            move(.move) { (lyrics, loaded) = (found, true) } completion: { model.lyricsShown = track.id }
+            move(.move) { (lyrics, loaded) = (found, true) } then: { model.lyricsShown = track.id }
         }
     }
 

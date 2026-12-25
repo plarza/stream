@@ -30,7 +30,7 @@ struct QueueView: View {
                 }
                 .sectionHeader(ink)
                 ForEach(snapshot.upNext, id: \.key) { e in row(e) }
-                    .onMove { from, to in move(in: snapshot.upNext, from: from, to: to, end: (snapshot.context.first ?? snapshot.autoplay.first)?.key) }
+                    .onMove { from, to in reorder(in: snapshot.upNext, from: from, to: to, end: (snapshot.context.first ?? snapshot.autoplay.first)?.key) }
                     .onDelete { idx in model.core.queueRemove(keys: idx.map { snapshot.upNext[$0].key }) }
             }
             if !snapshot.context.isEmpty {
@@ -38,7 +38,7 @@ struct QueueView: View {
                     .lineLimit(1)
                     .sectionHeader(ink)
                 ForEach(snapshot.context, id: \.key) { e in row(e) }
-                    .onMove { from, to in move(in: snapshot.context, from: from, to: to, end: snapshot.autoplay.first?.key) }
+                    .onMove { from, to in reorder(in: snapshot.context, from: from, to: to, end: snapshot.autoplay.first?.key) }
                     .onDelete { idx in model.core.queueRemove(keys: idx.map { snapshot.context[$0].key }) }
             }
             if !snapshot.autoplay.isEmpty {
@@ -46,7 +46,7 @@ struct QueueView: View {
                     .sectionHeader(ink)
                     .accessibilityIdentifier("queue.autoplay")
                 ForEach(snapshot.autoplay, id: \.key) { e in row(e) }
-                    .onMove { from, to in move(in: snapshot.autoplay, from: from, to: to, end: nil) }
+                    .onMove { from, to in reorder(in: snapshot.autoplay, from: from, to: to, end: nil) }
                     .onDelete { idx in model.core.queueRemove(keys: idx.map { snapshot.autoplay[$0].key }) }
             }
             if snapshot.upNext.isEmpty && snapshot.context.isEmpty && snapshot.autoplay.isEmpty {
@@ -98,7 +98,7 @@ struct QueueView: View {
         .contentShape(Rectangle())
     }
 
-    private func move(in list: [QueueEntry], from: IndexSet, to: Int, end: UInt64?) {
+    private func reorder(in list: [QueueEntry], from: IndexSet, to: Int, end: UInt64?) {
         guard let f = from.first else { return }
         let key = list[f].key
         let before = to < list.count ? list[to].key : end
