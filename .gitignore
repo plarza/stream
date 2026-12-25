@@ -10,3 +10,5 @@ iOS/Stream.entitlements
 /bench/before/target/
 /.deps/
 /Apple/
+/server/target/
+/server/.deps/
