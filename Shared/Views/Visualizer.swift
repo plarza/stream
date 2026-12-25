@@ -1,5 +1,6 @@
 import Accelerate
 import simd
+import AzaUI
 import SwiftUI
 
 // MARK: Analysis
@@ -197,10 +198,10 @@ struct NowPlayingVisualizer: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .opacity(playing ? 1 : 0.55)
-        .animation(.smooth(duration: 0.8), value: playing)
+        .motion(.move, value: playing)
         .task(id: url) {
             let c = await CoverColors.load(url)
-            withAnimation(.smooth(duration: 0.8)) { colors = c }
+            move(.move) { colors = c }
         }
     }
 }

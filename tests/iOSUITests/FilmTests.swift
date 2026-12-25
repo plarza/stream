@@ -104,7 +104,7 @@ final class FilmTests: StreamUITestCase {
             _ = el("profile").waitForExistence(timeout: 5)
             step("settings-open", 1) { el("profile").tap() }
             step("settings-half", 0.8) { point(0.5, 0.1).press(forDuration: 0.02, thenDragTo: point(0.5, 0.4), withVelocity: 600, thenHoldForDuration: 0.2) }
-            step("settings-close") { if app.buttons["Done"].firstMatch.exists { app.buttons["Done"].firstMatch.tap() } }
+            step("settings-close") { if el("settings.close").exists { el("settings.close").tap() } }
         }
         if on("player") {
             app.buttons["Home"].firstMatch.tap()

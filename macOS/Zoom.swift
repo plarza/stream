@@ -1,3 +1,4 @@
+import AzaUI
 import SwiftUI
 
 /// The Mac window's zoom, as in a browser: ⌘+ / ⌘- / ⌘0. Everything is laid out
@@ -24,6 +25,6 @@ struct Zoomed<Content: View>: View {
                 .scaleEffect(zoom, anchor: .topLeading)
         }
         .ignoresSafeArea()
-        .animation(.smooth(duration: 0.25), value: zoom)
+        .motion(.quick, value: zoom)
     }
 }

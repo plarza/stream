@@ -1,6 +1,6 @@
 import XCTest
 
-/// Spotify sign-in from Profile, end to end against FakeSpotify: the browser sheet,
+/// Spotify sign-in from Settings, end to end against FakeSpotify: the browser sheet,
 /// the app's loopback listener, the token exchange and both approvals; then a real
 /// login to Spotify's streaming servers, which turn the stand-in's token away. Then the
 /// synced library: a playlist's sort menu, a song by two artists opening either one's
@@ -18,24 +18,22 @@ final class SignInTests: StreamUITestCase {
         let approvals = FakeSpotify.shared.approvals
         wait(el("profile")).tap()
         wait(el("setting.Spotify")).tap()
-        let clientId = wait(el("settings.spotify.clientId"))
+        let clientId = wait(app.textFields["Client ID"])
         clientId.tap()
         clientId.typeText("test-client-id")
-        el("settings.spotify.signIn").tap()
+        el("setting.spotify.signIn").tap()
 
         // Approval 1 of 2: the account.
         allowSignInSheet()
-        waitLabel(wait(el("settings.spotify.account"), 15), "Account, \(FakeSpotify.listener)")
+        wait(text(FakeSpotify.listener), 15)
         // Approval 2 of 2: playback, straight after.
         allowSignInSheet()
         XCTAssertTrue(poll(10) { FakeSpotify.shared.approvals == approvals + 2 }, "both approvals should reach Spotify")
 
         // The streaming servers are Spotify's own and refuse the stand-in's token; the
         // app says so in words and offers to try again.
-        let error = wait(el("settings.spotify.error"), 45)
-        XCTAssertTrue(error.label.contains("didn't accept the playback sign-in"), "unexpected error: \(error.label)")
-        waitLabel(el("settings.spotify.signIn"), "Try again")
-        XCTAssertEqual(el("settings.spotify.step.Spotify account").value as? String, "done")
+        wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "didn't accept the playback sign-in")).firstMatch, 45)
+        wait(text("Connect playback"))
 
         // The Web API side still works: the library from FakeSpotify.
         checkPlaylistSortArtistLinksAndReleases()
@@ -52,7 +50,7 @@ final class SignInTests: StreamUITestCase {
     /// Runs signed in from testSpotifySignIn: one sign-in per launch, as a second
     /// one in the same run doesn't always get iOS to open its playback sheet.
     func checkPlaylistSortArtistLinksAndReleases() {
-        app.buttons["Done"].firstMatch.tap()
+        el("settings.close").tap()
         app.buttons["Library"].tap()
 
         // A playlist sorted by title, then back in playlist order.
@@ -95,7 +93,7 @@ final class SignInTests: StreamUITestCase {
         defer { FakeSpotify.shared.offline = false }
         album.tap()
         wait(app.staticTexts["No connection"], 30)
-        XCTAssertTrue(app.buttons["Try Again"].exists)
+        XCTAssertTrue(app.buttons["Try again"].exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         (shot.name, shot.lifetime) = ("offline", .keepAlways)
         add(shot)

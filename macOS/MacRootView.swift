@@ -32,7 +32,7 @@ struct MacRootView: View {
     /// The row holding the back button and search field, level with the traffic lights.
     private let topBar: CGFloat = 56
 
-    private var floor: Color { Appearance.shared.mode == .oledDark ? .black : Color(nsColor: .windowBackgroundColor) }
+    private var floor: Color { .ground }
 
     private func openPending() {
         if let item = model.pendingNavigation {
@@ -120,7 +120,7 @@ struct MacRootView: View {
                     .overlay(alignment: .top) {
                         Button { close() } label: {
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 20, weight: .semibold))
+                                .type(.heading)
                                 .foregroundStyle(.white.opacity(0.75))
                                 .frame(width: 64, height: 40)
                                 .contentShape(Rectangle())
@@ -176,7 +176,7 @@ struct MacRootView: View {
     }
 
     private func close() {
-        withAnimation(.player) { model.showNowPlaying = false }
+        move(.move) { model.showNowPlaying = false }
     }
 
     private func open(_ item: Item) {
@@ -189,12 +189,12 @@ struct MacRootView: View {
     private func beside(_ mode: AppModel.NowPlayingMode) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Text(mode == .lyrics ? "Lyrics" : "Queue").font(.title3.weight(.bold))
+                Text(mode == .lyrics ? "Lyrics" : "Queue").type(.heading)
                 Spacer()
-                Button("Close", systemImage: "xmark") { withAnimation(.player) { model.beside = nil } }
+                Button("Close", systemImage: "xmark") { move(.move) { model.beside = nil } }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
-                    .font(.footnote.weight(.semibold))
+                    .type(.note)
                     .foregroundStyle(.primary.opacity(0.6))
                     .frame(width: 28, height: 28, alignment: .trailing)
                     .contentShape(Rectangle())
@@ -217,8 +217,8 @@ struct MacRootView: View {
         }
         .padding(.horizontal, 16)
         .environment(\.ink, .primary)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18 / zoom))
-        .clipShape(.rect(cornerRadius: 18 / zoom))
+        .glassEffect(.regular, in: .rect(cornerRadius: Corner.medium / zoom))
+        .clipShape(.rect(cornerRadius: Corner.medium / zoom))
     }
 
     // MARK: Top row
@@ -238,7 +238,7 @@ struct MacRootView: View {
         .frame(height: 36)
         // Centred on the traffic lights (26pt down in the window, whatever the zoom).
         .padding(.top, max(0, 26 / zoom - 18))
-        .animation(.snappy(duration: 0.2), value: path.isEmpty)
+        .motion(.quick, value: path.isEmpty)
     }
 
     private var searchField: some View {
@@ -288,7 +288,7 @@ struct MacRootView: View {
     private var backButton: some View {
         if !path.isEmpty {
             Button { path.removeLast() } label: {
-                Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                Image(systemName: "chevron.left").type(.strong)
                     .frame(width: 34, height: 34)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .contentShape(.circle)
@@ -339,13 +339,13 @@ struct MacRootView: View {
         .frame(width: sidebarWidth, height: min(sidebarHeight, max(120, maxHeight)))
         // Concentric with the close button, whose centre macOS puts 18pt in from the
         // sidebar's edges (26pt from the window's, less the 8pt margin), as in Finder.
-        .glassEffect(.regular, in: .rect(cornerRadius: 18 / zoom))
-        .animation(.smooth, value: sidebarHeight)
+        .glassEffect(.regular, in: .rect(cornerRadius: Corner.medium / zoom))
+        .motion(.move, value: sidebarHeight)
     }
 
     private func header(_ text: String) -> some View {
         Text(text)
-            .font(.caption.weight(.semibold))
+            .type(.note)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
             .padding(.top, 14)
@@ -413,19 +413,19 @@ private struct SidebarRow<Label: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) { label }
-                .font(.body)
+                .type(.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Corner.small, style: .continuous)
                         .fill(.primary.opacity(selected ? 0.12 : hover ? 0.06 : 0))
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .animation(.snappy(duration: 0.18), value: hover)
+        .motion(.quick, value: hover)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -460,7 +460,7 @@ struct PlayerBar: View {
         // Glass alone vanishes over a flat page; a hairline rim and a soft shadow lift it.
         .overlay { Capsule().strokeBorder(.primary.opacity(0.1), lineWidth: 0.5) }
         .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
-        .animation(.smooth, value: t?.id)
+        .motion(.move, value: t?.id)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("player.bar")
     }
@@ -468,7 +468,7 @@ struct PlayerBar: View {
     private func song(_ t: Track?) -> some View {
         HStack(spacing: 12) {
             Button {
-                withAnimation(.player) { model.showNowPlaying = true }
+                move(.move) { model.showNowPlaying = true }
             } label: {
                 ExpandableArt(url: t?.art, size: art, radius: artRadius)
             }
@@ -478,12 +478,12 @@ struct PlayerBar: View {
             .accessibilityIdentifier("player.artwork")
             VStack(alignment: .leading, spacing: 2) {
                 MarqueeText(text: t?.title ?? "Not Playing")
-                    .font(.callout.weight(.semibold))
+                    .type(.label)
                     .accessibilityIdentifier("player.title")
                 if let t, t.artists.count > 1 {
                     // Several artists: each name opens its own page.
                     ArtistLinks(track: t)
-                        .font(.caption)
+                        .type(.note)
                         .foregroundStyle(.secondary)
                         .tint(.secondary)
                         .lineLimit(1)
@@ -491,7 +491,7 @@ struct PlayerBar: View {
                 } else {
                     Button { if let t { model.openArtist(of: t) } } label: {
                         MarqueeText(text: t?.artist ?? "")
-                            .font(.caption)
+                            .type(.note)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.textLink)
@@ -531,7 +531,7 @@ struct PlayerBar: View {
                     .accessibilityLabel("Previous").accessibilityIdentifier("player.previous")
                 Button { model.toggle() } label: {
                     Image(systemName: model.player.status == .playing ? "pause.fill" : "play.fill")
-                        .font(.title2)
+                        .type(.body).imageScale(.large)
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: target + 6, height: target)
                         .contentShape(Rectangle())
@@ -589,7 +589,7 @@ struct PlayerBar: View {
     private func modeButton(_ m: AppModel.NowPlayingMode, _ symbol: String, _ label: String) -> some View {
         let on = model.showNowPlaying ? model.nowPlayingMode == m : model.beside == m
         return Button {
-            withAnimation(.player) { model.toggle(m) }
+            move(.move) { model.toggle(m) }
         } label: {
             Image(systemName: symbol)
                 .lit(on)
@@ -609,9 +609,9 @@ private extension View {
         fontWeight(on == true ? .semibold : nil)
             .fixedSize()
             // A symbol, so that glass draws it as dark as the one above it.
-            .overlay { Image(systemName: "circle.fill").font(.system(size: 4)).opacity(on == true ? 1 : 0).offset(y: 13) }
+            .overlay { Image(systemName: "circle.fill").font(.system(size: 4)).opacity(on == true ? 1 : 0).offset(y: 13) } // aza: the dot under a control that is on
             .foregroundStyle(.primary.opacity(on == false ? 0.5 : 1))
-            .animation(.easeOut(duration: 0.15), value: on)
+            .motion(.quick, value: on)
     }
 }
 
@@ -628,14 +628,14 @@ private struct ExpandableArt: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(.black.opacity(hover ? 0.35 : 0))
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 14, weight: .bold))
+                    .type(.strong)
                     .foregroundStyle(.white)
                     .opacity(hover ? 1 : 0)
                     .scaleEffect(hover ? 1 : 0.6)
             }
             .scaleEffect(hover ? 1.08 : 1)
             .shadow(color: .black.opacity(hover ? 0.3 : 0), radius: 6, y: 3)
-            .onHover { h in withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) { hover = h } }
+            .onHover { h in move(.lively) { hover = h } }
     }
 }
 
@@ -652,7 +652,7 @@ private struct BarScrubber: View {
         TimelineView(.animation(minimumInterval: 0.5, paused: model.player.status != .playing || !onScreen)) { _ in
             let pos = dragging ?? min(dur, model.position())
             HStack(spacing: 8) {
-                Text(Format.time(pos)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+                Text(Format.time(pos)).type(.note).monospacedDigit().foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.quaternary)
@@ -675,10 +675,10 @@ private struct BarScrubber: View {
                 .accessibilityLabel("Position")
                 .accessibilityValue("\(Int(pos)) seconds")
                 .accessibilityIdentifier("player.scrubber")
-                Text(model.player.track == nil ? Format.time(0) : "-" + Format.time(dur - pos)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
+                Text(model.player.track == nil ? Format.time(0) : "-" + Format.time(dur - pos)).type(.note).monospacedDigit().foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
             }
         }
-        .onHover { h in withAnimation(.press) { hover = h } }
+        .onHover { h in move(.touch) { hover = h } }
     }
 }
 
@@ -693,8 +693,8 @@ struct MenuBarCard: View {
             HStack(spacing: 10) {
                 ArtworkView(url: t?.art, size: 54)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t?.title ?? "Not Playing").font(.headline).lineLimit(1)
-                    Text(t?.artist ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(t?.title ?? "Not Playing").type(.strong).lineLimit(1)
+                    Text(t?.artist ?? "").type(.detail).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if let q = t?.quality, !q.isEmpty { QualityChip(text: q) }
@@ -705,13 +705,13 @@ struct MenuBarCard: View {
                 Button { model.previous() } label: { Image(systemName: "backward.fill") }
                 Button { model.toggle() } label: {
                     Image(systemName: model.player.status == .playing ? "pause.fill" : "play.fill")
-                        .font(.title2).contentTransition(.symbolEffect(.replace)).frame(width: 28)
+                        .type(.body).imageScale(.large).contentTransition(.symbolEffect(.replace)).frame(width: 28)
                 }
                 Button { model.next() } label: { Image(systemName: "forward.fill") }
                 Spacer()
             }
             .buttonStyle(PressableStyle(scale: 0.8))
-            .font(.title3)
+            .type(.body).imageScale(.large)
             Divider()
             HStack {
                 Button("Open Stream") {
@@ -723,7 +723,7 @@ struct MenuBarCard: View {
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(.borderless)
-            .font(.callout)
+            .type(.detail)
         }
         .padding(14)
         .frame(width: 290)
@@ -747,7 +747,7 @@ struct CommandPalette: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Play or go to…", text: $search.query)
                     .textFieldStyle(.plain)
-                    .font(.title3)
+                    .type(.body).imageScale(.large)
                     .focused($focused)
                     .accessibilityIdentifier("palette.field")
                     .onSubmit { choose() }
@@ -764,7 +764,7 @@ struct CommandPalette: View {
                             ItemRow(item: item)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(i == selected ? accent.opacity(0.25) : .clear))
+                                .background(RoundedRectangle(cornerRadius: Corner.small).fill(i == selected ? accent.opacity(0.25) : .clear))
                                 .id(i)
                                 .onTapGesture { selected = i; choose() }
                                 .accessibilityElement(children: .combine)
@@ -774,7 +774,7 @@ struct CommandPalette: View {
                     }
                     .padding(8)
                 }
-                .onChange(of: selected) { _, s in withAnimation(.snappy) { proxy.scrollTo(s, anchor: .center) } }
+                .onChange(of: selected) { _, s in move(.quick) { proxy.scrollTo(s, anchor: .center) } }
             }
         }
         .frame(width: 560, height: 420)

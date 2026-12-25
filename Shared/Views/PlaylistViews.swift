@@ -1,4 +1,5 @@
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 extension Service: Identifiable {
@@ -45,48 +46,18 @@ struct NewPlaylistSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    if request.importing {
-                        TextField("Spotify or SoundCloud link", text: $link)
-                            .focused($focused)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            .keyboardType(.URL)
-                            #endif
-                            .onSubmit(create)
-                            .accessibilityIdentifier("newPlaylist.link")
-                    } else {
-                        TextField("Playlist name", text: $name)
-                            .focused($focused)
-                            .onSubmit(create)
-                            .accessibilityIdentifier("newPlaylist.name")
+            ScrollView {
+                VStack(spacing: Measure.gap) {
+                    Block(note: starts.map { $0.count == 1 ? "Starts with “\($0.first)”" : "Starts with \($0.count.formatted()) songs" }) {
+                        Card { field }
                     }
-                } footer: {
-                    if let starts {
-                        Text(starts.count == 1 ? "Starts with “\(starts.first)”" : "Starts with \(starts.count) songs")
+                    Block("Also keep on") {
+                        Card { ForEach([Service.spotify, .soundCloud]) { keep(on: $0) } }
                     }
                 }
-                Section {
-                    ForEach([Service.spotify, .soundCloud]) { s in
-                        let connected = model.connected(s)
-                        Toggle(isOn: Binding(get: { copies.contains(s) }, set: { on in
-                            if on { copies.insert(s) } else { copies.remove(s) }
-                        })) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title)
-                                if !connected { Text(s == .soundCloud ? "Not signed in" : "Not connected").font(.caption).foregroundStyle(.secondary) }
-                            }
-                        }
-                        .disabled(!connected)
-                        .accessibilityIdentifier("newPlaylist.\(s.title)")
-                    }
-                } header: {
-                    Text("Also keep on")
-                }
+                .padding(.horizontal, Measure.edge).padding(.vertical, Space.x8)
             }
-            .formStyle(.grouped)
+            .background(Color.sheet)
             .navigationTitle(request.importing ? "Import Playlist" : "New Playlist")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -97,7 +68,7 @@ struct NewPlaylistSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if working {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.small) // aza: importing, which he started
                     } else {
                         Button(request.importing ? "Import" : "Create", action: create)
                             .disabled(!ready)
@@ -123,6 +94,40 @@ struct NewPlaylistSheet: View {
         }
     }
 
+    private var field: some View {
+        TextField(request.importing ? "Spotify or SoundCloud link" : "Playlist name", text: request.importing ? $link : $name)
+            .textFieldStyle(.plain)
+            .type(.body)
+            .focused($focused)
+            .autocorrectionDisabled(request.importing)
+            #if os(iOS)
+            .textInputAutocapitalization(request.importing ? .never : .sentences)
+            .keyboardType(request.importing ? .URL : .default)
+            #endif
+            .onSubmit(create)
+            .padding(.horizontal, Measure.inset)
+            .frame(minHeight: Measure.row)
+            .contentShape(.rect)
+            .onTapGesture { focused = true }
+            .accessibilityIdentifier(request.importing ? "newPlaylist.link" : "newPlaylist.name")
+    }
+
+    private func keep(on s: Service) -> some View {
+        let connected = model.connected(s)
+        return Button {
+            Haptic.tick.play()
+            if copies.remove(s) == nil { copies.insert(s) }
+        } label: {
+            Row(s.title, detail: connected ? nil : s == .soundCloud ? "Not signed in" : "Not connected") {
+                Toggle(s.title, isOn: .constant(copies.contains(s))).labelsHidden().toggleStyle(.switch).allowsHitTesting(false)
+            }
+        }
+        .buttonStyle(PressStyle())
+        .disabled(!connected)
+        .opacity(connected ? 1 : 0.4375)
+        .accessibilityIdentifier("newPlaylist.\(s.title)")
+    }
+
     private func create() {
         guard ready else { return }
         if request.importing {
@@ -130,7 +135,7 @@ struct NewPlaylistSheet: View {
             Task {
                 do {
                     let item = try await model.core.importFromLink(link: link, copies: Array(copies))
-                    Haptics.success()
+                    Haptic.done.play()
                     dismiss()
                     model.show("Imported “\(item.title)”")
                     model.pendingNavigation = item
@@ -146,7 +151,7 @@ struct NewPlaylistSheet: View {
         Task {
             do {
                 let item = try await model.core.createPlaylist(name: name, copies: Array(copies), songs: request.songs)
-                Haptics.success()
+                Haptic.done.play()
                 dismiss()
                 model.show("Created “\(item.title)”")
             } catch {
@@ -182,7 +187,7 @@ struct AddToPlaylistMenu<Content: View>: View {
                     Button(p.title) {
                         model.ask { core in
                             try await core.addSongs(playlist: p.id, songs: await songs())
-                            Haptics.success()
+                            Haptic.done.play()
                             model.show("Added to “\(p.title)”")
                         }
                     }
@@ -224,7 +229,7 @@ struct PlaylistCopiesRow: View {
 
     private func chip(symbol: String, text: String, tint: Color) -> some View {
         Label(text, systemImage: symbol)
-            .font(.caption2.weight(.semibold))
+            .type(.note)
             .monospacedDigit()
             .foregroundStyle(tint)
             .padding(.horizontal, 8)
@@ -263,7 +268,7 @@ struct OwnPlaylistMenu: View {
             #if os(iOS)
             Image(systemName: "ellipsis")
             #else
-            Image(systemName: "ellipsis").font(.title3).cell(.trailing)
+            Image(systemName: "ellipsis").type(.body).imageScale(.large).cell(.trailing)
             #endif
         }
         .menuIndicator(.hidden)

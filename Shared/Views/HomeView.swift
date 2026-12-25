@@ -1,4 +1,5 @@
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 /// Pinned grid (albums, songs, artists, playlists) and recents.
@@ -24,7 +25,7 @@ struct HomeView: View {
                                 .transition(.scale(scale: 0.85).combined(with: .opacity))
                         }
                     }
-                    .animation(.player, value: home.pins.map(\.id))
+                    .motion(.move, value: home.pins.map(\.id))
                     .padding(.top, 4)
                 }
                 #if os(macOS)
@@ -32,7 +33,7 @@ struct HomeView: View {
                 #else
                 if !home.recents.isEmpty {
                     Text("Recents")
-                        .font(.title3.weight(.bold))
+                        .type(.heading)
                         .padding(.top, 20)
                     LazyVStack(spacing: 0) {
                         ForEach(home.recents) { item in
@@ -62,7 +63,7 @@ struct HomeView: View {
             shelf(home.artists) { item in
                 VStack(spacing: 8) {
                     ArtworkView(url: item.art, size: 150, circle: true).playsOnHover(item)
-                    Text(item.title).font(.footnote.weight(.medium)).lineLimit(1)
+                    Text(item.title).type(.note).lineLimit(1)
                 }
                 .foregroundStyle(.primary)
             }
@@ -88,7 +89,7 @@ struct HomeView: View {
     }
 
     private func heading(_ text: String) -> some View {
-        Text(text).font(.title3.weight(.bold)).padding(.top, 24).padding(.bottom, 4)
+        Text(text).type(.heading).padding(.top, 24).padding(.bottom, 4)
     }
 
     /// One row of tiles that scrolls sideways, flush with the page's margin.
@@ -116,14 +117,14 @@ struct HomeView: View {
                 .overlay(alignment: .bottomTrailing) {
                     if item.kind == .track {
                         Image(systemName: "play.fill")
-                            .font(.caption2)
+                            .type(.note)
                             .padding(6)
                             .glassEffect(.regular, in: .circle)
                             .padding(4)
                     }
                 }
                 .playsOnHover(item)
-                Text(item.title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85).foregroundStyle(.primary.opacity(0.85))
+                Text(item.title).type(.note).lineLimit(1).minimumScaleFactor(0.85).foregroundStyle(.primary.opacity(0.85))
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.title)
@@ -169,7 +170,7 @@ struct PlayButton: View {
         let playing = current && model.player.status == .playing
         Button { if current { model.toggle() } else { model.play(item) } } label: {
             Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.system(size: 17, weight: .medium))
+                .type(.body)
                 .foregroundStyle(.primary.opacity(current ? 1 : 0.45))
                 .contentTransition(.symbolEffect(.replace))
                 // The symbol's edge is the margin's; the whole cell answers.
@@ -206,7 +207,7 @@ private struct HoverPlay: ViewModifier {
             .overlay(alignment: item.kind == .artist ? .center : .bottomTrailing) {
                 if over || playing {
                     Button { if current { model.toggle() } else { model.play(item) } } label: {
-                        Image(systemName: playing ? "pause.fill" : "play.fill").font(.body).frame(width: 20, height: 20)
+                        Image(systemName: playing ? "pause.fill" : "play.fill").type(.body).frame(width: 20, height: 20)
                     }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
@@ -215,7 +216,7 @@ private struct HoverPlay: ViewModifier {
                     .accessibilityLabel("\(playing ? "Pause" : "Play") \(item.title)")
                 }
             }
-            .onHover { h in withAnimation(.press) { over = h } }
+            .onHover { h in move(.touch) { over = h } }
     }
 }
 #endif

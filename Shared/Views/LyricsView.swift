@@ -37,7 +37,7 @@ struct LyricsView: View {
                 if lyrics.sync == .unsynced {
                     ScrollView {
                         Text(lyrics.lines.map(\.text).joined(separator: "\n"))
-                            .font(.title3.weight(.semibold))
+                            .type(.heading)
                             .foregroundStyle(ink.opacity(0.85))
                             .lineSpacing(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -54,7 +54,7 @@ struct LyricsView: View {
                     .foregroundStyle(ink.opacity(0.6))
                     .frame(maxHeight: .infinity)
                     .opacity(loaded || slow ? 1 : 0)
-                    .animation(.smooth, value: slow)
+                    .motion(.move, value: slow)
             }
         }
         .transition(.opacity)
@@ -71,7 +71,7 @@ struct LyricsView: View {
             guard !Task.isCancelled else { return }
             active = found.flatMap { Self.activeIndex($0, at: Int(model.core.positionMs()) + Self.lead) }
             place = ScrollPosition(id: active ?? 0, anchor: Self.sung)
-            withAnimation(.smooth) { (lyrics, loaded) = (found, true) } completion: { model.lyricsShown = track.id }
+            move(.move) { (lyrics, loaded) = (found, true) } completion: { model.lyricsShown = track.id }
         }
     }
 
@@ -88,7 +88,7 @@ struct LyricsView: View {
                                   ahead: i - (active ?? -1), playing: playing, position: { Int(core.positionMs()) + Self.lead })
                         .id(i)
                         .onTapGesture {
-                            if let s = line.startMs { model.seek(to: s); Haptics.tap() }
+                            if let s = line.startMs { model.seek(to: s); Haptic.tick.play() }
                         }
                 }
                 source(lyrics)
@@ -113,7 +113,7 @@ struct LyricsView: View {
         }
         .onChange(of: active) { _, new in
             guard let new, !userScrolling else { return }
-            withAnimation(.spring(response: 0.6, dampingFraction: 0.9)) { place.scrollTo(id: new, anchor: Self.sung) }
+            move(.move) { place.scrollTo(id: new, anchor: Self.sung) }
         }
         // Which line is sung changes when the next one begins, not before: this sleeps until then. The sung line
         // sweeps through its words on frames of its own.
@@ -134,7 +134,7 @@ struct LyricsView: View {
     private struct Moment: Equatable { var playing: Bool, at: Int64, ms: UInt32 }
 
     private func source(_ l: Lyrics) -> some View {
-        Text("Lyrics from \(l.source)").font(.caption).foregroundStyle(ink.opacity(0.7)).padding(.top, 12)
+        Text("Lyrics from \(l.source)").type(.note).foregroundStyle(ink.opacity(0.7)).padding(.top, 12)
     }
 
     private static func activeIndex(_ l: Lyrics, at ms: Int) -> Int? {
@@ -163,15 +163,15 @@ private struct LyricLineView: View {
         // Sung word by word, the light moves with every frame while it plays; the other lines stand still.
         TimelineView(.animation(paused: !sung || !playing || line.words.isEmpty)) { _ in
             Text(line.text.isEmpty ? "♪" : line.text)
-                .font(.system(size: size, weight: .bold, design: .default))
+                .font(.system(size: size, weight: .bold, design: .default)) // aza: lyrics are read from across the room
                 .tracking(-0.4)
                 .foregroundStyle(ink)
                 // Lines to come are easy to read ahead; what's been sung is over.
                 .textRenderer(Light(lit: sung ? 1 : 0, dim: ahead < 0 ? 0.35 : 0.5, done: sung && !line.words.isEmpty ? progress(position()) : 1))
         }
         .scaleEffect(sung ? 1 : 0.97, anchor: .leading)
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: ahead == 0)
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: ahead < 0)
+        .motion(.move, value: ahead == 0)
+        .motion(.move, value: ahead < 0)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }

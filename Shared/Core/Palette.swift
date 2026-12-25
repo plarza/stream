@@ -10,9 +10,9 @@ struct Palette: Equatable, Sendable {
     var bottom: Color
 
     static let fallback = Palette(
-        accent: Color(red: 1.0, green: 0.55, blue: 0.4),
-        top: Color(red: 0.25, green: 0.12, blue: 0.3),
-        bottom: Color(red: 0.06, green: 0.05, blue: 0.08)
+        accent: Color(red: 1.0, green: 0.55, blue: 0.4), // aza: the cover's own colours
+        top: Color(red: 0.25, green: 0.12, blue: 0.3), // aza: the cover's own colours
+        bottom: Color(red: 0.06, green: 0.05, blue: 0.08) // aza: the cover's own colours
     )
 
     /// Before a cover's own colours are known: none at all, rather than somebody else's.
@@ -78,9 +78,9 @@ struct Palette: Equatable, Sendable {
         let top = rgb(ah, min(0.7, asat + 0.1), 0.32)
         let bottom = rgb(ah, min(0.6, asat), 0.1)
         return Palette(
-            accent: Color(red: a.0, green: a.1, blue: a.2),
-            top: Color(red: top.0, green: top.1, blue: top.2),
-            bottom: Color(red: bottom.0, green: bottom.1, blue: bottom.2)
+            accent: Color(red: a.0, green: a.1, blue: a.2), // aza: the cover's own colours
+            top: Color(red: top.0, green: top.1, blue: top.2), // aza: the cover's own colours
+            bottom: Color(red: bottom.0, green: bottom.1, blue: bottom.2) // aza: the cover's own colours
         )
     }
 

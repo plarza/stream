@@ -23,11 +23,11 @@ struct TrackRow: View {
                 ZStack {
                     // The playing song's bars stand in for its number, so its name stays in line with the rest.
                     if over {
-                        Image(systemName: "play.fill").font(.system(size: 11))
+                        Image(systemName: "play.fill").type(.note)
                     } else if model.player.track?.id == track.id {
                         NowPlayingBars(playing: model.player.status == .playing).foregroundStyle(accent)
                     } else {
-                        Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.55)).lineLimit(1).fixedSize()
+                        Text("\(number)").type(.detail).monospacedDigit().foregroundStyle(.primary.opacity(0.55)).lineLimit(1).fixedSize()
                     }
                 }
                 .frame(minWidth: numberWidth)
@@ -41,13 +41,13 @@ struct TrackRow: View {
                         if track.downloadable { DownloadMark(id: track.id, downloaded: track.downloaded) }
                         Text(track.artist).lineLimit(1)
                     }
-                    .font(.subheadline)
+                    .type(.detail)
                     .foregroundStyle(.primary.opacity(0.6)) // on the cover's colour
                 }
             }
             .frame(maxWidth: showAlbum ? .infinity : nil, alignment: .leading)
             if showAlbum {
-                Text(track.album).font(.subheadline).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
+                Text(track.album).type(.detail).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 8)
@@ -56,7 +56,7 @@ struct TrackRow: View {
             // In a wide list they keep their room, so its columns stay in line.
             if over || showAlbum { RowButtons(track: track).opacity(over ? 1 : 0).allowsHitTesting(over).accessibilityHidden(!over) }
             #endif
-            Text(Format.time(Double(track.durationMs) / 1000)).font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.55))
+            Text(Format.time(Double(track.durationMs) / 1000)).type(.detail).monospacedDigit().foregroundStyle(.primary.opacity(0.55))
         }
         .contentShape(Rectangle())
     }
@@ -114,7 +114,7 @@ struct SongTitle: View {
                 .foregroundStyle(current ? accent : .primary)
                 .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
         }
-        .animation(.snappy(duration: 0.25), value: current)
+        .motion(.quick, value: current)
     }
 }
 
@@ -159,14 +159,14 @@ struct ItemRow: View {
                         }
                         Text(item.subtitle).lineLimit(1)
                     }
-                    .font(.subheadline)
+                    .type(.detail)
                     .foregroundStyle(.primary.opacity(0.6))
                 }
             }
             .frame(maxWidth: showAlbum ? .infinity : nil, alignment: .leading)
             if showAlbum, let song {
                 Text(song.album)
-                    .font(.subheadline)
+                    .type(.detail)
                     .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -175,7 +175,7 @@ struct ItemRow: View {
             #if os(macOS)
             if let song, over || showAlbum { RowButtons(track: song).opacity(over ? 1 : 0).allowsHitTesting(over).accessibilityHidden(!over) }
             #endif
-            if let t = song, t.durationMs > 0 { Text(Format.time(Double(t.durationMs) / 1000)).font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.55)) }
+            if let t = song, t.durationMs > 0 { Text(Format.time(Double(t.durationMs) / 1000)).type(.detail).monospacedDigit().foregroundStyle(.primary.opacity(0.55)) }
         }
         .contentShape(Rectangle())
         .looksUp(item, track == nil, into: $found)
@@ -213,8 +213,8 @@ struct ItemTile: View {
             ArtworkView(url: item.art, size: size, circle: item.kind == .artist)
             if showCaption {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title).font(.footnote.weight(.medium)).lineLimit(1)
-                    Text(item.subtitle).font(.caption).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
+                    Text(item.title).type(.note).lineLimit(1)
+                    Text(item.subtitle).type(.note).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
                 }
                 .frame(width: size, alignment: .leading)
             }
@@ -238,13 +238,13 @@ struct NowPlayingBars: View {
             let levels = playing ? zip(BarMotion.shared.heights(at: ctx.date), Self.floor).map { max(CGFloat($0), $1) } : Self.rest
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<3, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous) // aza: the bars that dance with the song
                         .frame(width: 3, height: max(3, 14 * levels[i]))
                 }
             }
             .frame(width: 13, height: 14, alignment: .bottom)
         }
-        .animation(.spring(duration: 0.4, bounce: 0.3), value: playing)
+        .motion(.lively, value: playing)
         .hearsMusic(playing && onScreen)
         .accessibilityHidden(true)
     }

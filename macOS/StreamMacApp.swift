@@ -53,7 +53,7 @@ struct StreamMacApp: App {
                 Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command)
                 Divider()
-                Button("Now Playing") { withAnimation(.player) { model.showNowPlaying.toggle() } }
+                Button("Now Playing") { move(.move) { model.showNowPlaying.toggle() } }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Lyrics") { showMode(.lyrics) }.keyboardShortcut("l", modifiers: .command)
                 Button("Queue") { showMode(.queue) }.keyboardShortcut("u", modifiers: .command)
@@ -77,7 +77,7 @@ struct StreamMacApp: App {
     }
 
     private func showMode(_ m: AppModel.NowPlayingMode) {
-        withAnimation(.player) { model.toggle(m) }
+        move(.move) { model.toggle(m) }
     }
 }
 

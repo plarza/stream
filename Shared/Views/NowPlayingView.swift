@@ -1,5 +1,6 @@
 import StreamBindings
 import AVKit
+import AzaUI
 import SwiftUI
 
 /// Immersive Now Playing: the cover blurred edge to edge behind everything,
@@ -69,7 +70,7 @@ struct NowPlayingView: View {
             .overlay { self.cover(size: cover, expanded: true) }
             panel.frame(maxWidth: 640)
         }
-        .animation(.player, value: model.nowPlayingMode)
+        .motion(.move, value: model.nowPlayingMode)
     }
 
     private func content(width: CGFloat, height: CGFloat) -> some View {
@@ -95,7 +96,7 @@ struct NowPlayingView: View {
         // One cover, flying between the big slot and the header's: it morphs
         // continuously rather than crossfading two copies.
         .overlay { cover(size: mode == .artwork ? big : smallArt, expanded: mode == .artwork) }
-        .animation(calm ? .smooth(duration: 0.2) : .player, value: mode)
+        .motion(.move, value: mode)
     }
 
     /// The lyrics or the queue, gone before they reach the line.
@@ -134,14 +135,14 @@ struct NowPlayingView: View {
                     .id(track?.id)
                     .transition(calm ? .opacity : .push(from: model.wentBack ? .leading : .trailing))
             }
-            .animation(.smooth(duration: 0.4), value: track?.id)
+            .motion(.move, value: track?.id)
             .clipShape(shape)
             #endif
         }
             .matchedGeometryEffect(id: "art", in: art, isSource: false)
             .shadow(color: .black.opacity(expanded && playing ? 0.4 : 0.25), radius: expanded ? (playing ? 28 : 14) : 8, y: expanded ? (playing ? 16 : 8) : 4)
             .scaleEffect(expanded && !playing ? 0.84 : 1)
-            .animation(.spring(response: 0.5, dampingFraction: 0.72), value: playing)
+            .motion(.lively, value: playing)
             // Tapping the cover opens its album; pulling it down closes Now Playing.
             .onTapGesture { if expanded, let t = track { model.openAlbum(of: t) } }
             #if os(iOS)
@@ -166,24 +167,24 @@ struct NowPlayingView: View {
         HStack(spacing: 14) {
             artSlot(smallArt)
             VStack(alignment: .leading, spacing: 1) {
-                MarqueeText(text: track?.title ?? "Not Playing").font(.headline)
-                artistLink.font(.subheadline)
+                MarqueeText(text: track?.title ?? "Not Playing").type(.strong)
+                artistLink.type(.detail)
             }
             .id(track?.id)
             .transition(.blurReplace)
             Spacer(minLength: 8)
             addButton
         }
-        .animation(.smooth, value: track?.id)
+        .motion(.move, value: track?.id)
     }
 
     private var titleRow: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 MarqueeText(text: track?.title ?? "Not Playing")
-                    .font(.title2.weight(.bold))
+                    .type(.heading)
                     .accessibilityIdentifier("nowPlaying.title")
-                artistLink.font(.title3)
+                artistLink.type(.body)
                 if let q = track?.quality, !q.isEmpty {
                     QualityChip(text: q).padding(.top, 4).accessibilityIdentifier("nowPlaying.quality")
                 }
@@ -193,7 +194,7 @@ struct NowPlayingView: View {
             .transition(.blurReplace)
             addButton
         }
-        .animation(.smooth, value: track?.id)
+        .motion(.move, value: track?.id)
     }
 
     /// The artists' names, each opening its own page.
@@ -212,7 +213,7 @@ struct NowPlayingView: View {
     private var addButton: some View {
         AddToPlaylistMenu(songs: { .these(ids: track.map { [$0.id] } ?? []) }) {
             Image(systemName: "plus")
-                .font(.system(size: 18, weight: .semibold))
+                .type(.heading)
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
@@ -264,8 +265,8 @@ struct NowPlayingView: View {
     /// Aurora on and off, right where you see it.
     private var visualizerButton: some View {
         Button {
-            Haptics.tap()
-            withAnimation(.smooth(duration: 0.5)) { visualizer.toggle() }
+            Haptic.tick.play()
+            move(.move) { visualizer.toggle() }
         } label: {
             LitSymbol("waveform", on: visualizer)
         }
@@ -278,8 +279,8 @@ struct NowPlayingView: View {
     private func modeButton(_ mode: AppModel.NowPlayingMode, symbol: String, align: Alignment) -> some View {
         let on = model.nowPlayingMode == mode
         return Button {
-            Haptics.tap()
-            withAnimation(calm ? .smooth(duration: 0.2) : .player) { model.nowPlayingMode = on ? .artwork : mode }
+            Haptic.tick.play()
+            move(.move) { model.nowPlayingMode = on ? .artwork : mode }
         } label: {
             LitSymbol(on && symbol == "quote.bubble" ? "quote.bubble.fill" : symbol, on: on, align: align)
         }
@@ -299,7 +300,7 @@ struct LitSymbol: View {
 
     var body: some View {
         Image(systemName: name)
-            .font(.system(size: 21, weight: on ? .semibold : .medium))
+            .font(.system(size: 21, weight: on ? .semibold : .medium)) // aza: the player's controls, one row that never grows
             .foregroundStyle(.white.opacity(on ? 1 : 0.55))
             .fixedSize()
             // Centred under its own symbol, wherever that stands in its cell.
@@ -307,7 +308,7 @@ struct LitSymbol: View {
             // The whole cell answers, not just the glyph.
             .frame(width: 64, height: 44, alignment: align)
             .contentShape(Rectangle())
-            .animation(.easeOut(duration: 0.15), value: on)
+            .motion(.quick, value: on)
     }
 }
 
@@ -328,7 +329,7 @@ struct ImmersiveBackground: View {
             LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
-        .animation(.smooth(duration: 0.8), value: url)
+        .motion(.move, value: url)
     }
 }
 
@@ -357,14 +358,14 @@ struct Scrubber: View {
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { v in
-                                withAnimation(.press) {
+                                move(.touch) {
                                     dragging = min(duration, max(0, v.location.x / w * duration))
                                 }
                             }
                             .onEnded { _ in
                                 if let d = dragging { model.seek(to: UInt32(d * 1000)) }
-                                Haptics.tap()
-                                withAnimation(.press) { dragging = nil }
+                                Haptic.tick.play()
+                                move(.touch) { dragging = nil }
                             }
                     )
                 }
@@ -380,7 +381,7 @@ struct Scrubber: View {
                     Text(model.player.track == nil ? Format.time(0) : "-" + Format.time(duration - pos))
                 }
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .font(.caption.monospacedDigit())
+                .type(.note).monospacedDigit()
                 .foregroundStyle(.white.opacity(dragging == nil ? 0.8 : 1))
             }
             .scaleEffect(x: dragging == nil ? 1 : 1.03, y: 1)
@@ -414,7 +415,7 @@ struct Transport: View {
 
     private func step(_ symbol: String, _ size: CGFloat, _ label: String, _ id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size)).frame(width: 64, height: 64).contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: size)).frame(width: 64, height: 64).contentShape(Rectangle()) // aza: the player's controls
         }
         .buttonStyle(PressableStyle(scale: 0.84))
         .accessibilityLabel(label)

@@ -6,6 +6,7 @@ import struct AzaStoreRows.Row
 import Foundation
 import Observation
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 /// A list's rows by their places, read at once: its beginning before the page's first frame, and any row a
@@ -67,7 +68,7 @@ final class Listed<Element: Sendable> {
         if let now = self.near {
             let (n, rows) = (now.count(), now.rows(0, Self.first).compactMap(\.self))
             let show = { (self.start, self.held, self.total) = (0, rows, n) }
-            if animated, total != nil { withAnimation(.smooth, show) } else { show() }
+            if animated, total != nil { move(.move, show) } else { show() }
         }
         following = Task { [weak self] in
             let live = Live(core: await open())
@@ -143,7 +144,7 @@ final class Listed<Element: Sendable> {
             (self.start, self.held) = (to, new)
             if self.total != change.total { self.total = change.total }
         }
-        if fresh, animates, total != nil { withAnimation(.smooth, show) } else { show() }
+        if fresh, animates, total != nil { move(.move, show) } else { show() }
         // Fewer rows than there were: the part may be past the end.
         if new.isEmpty, let total, total > 0 { appear(total - 1) }
     }

@@ -25,7 +25,7 @@ struct DownloadMark: View {
         case .none: EmptyView()
         case .waiting:
             Image(systemName: "arrow.down.circle.dotted")
-                .font(.caption2)
+                .type(.note)
                 .foregroundStyle(.tertiary)
                 .accessibilityLabel("Waiting to download")
                 .accessibilityIdentifier("download.waiting")
@@ -37,7 +37,7 @@ struct DownloadMark: View {
                 .accessibilityIdentifier("download.downloading")
         case .downloaded:
             Image(systemName: "arrow.down.circle.fill")
-                .font(.caption2)
+                .type(.note)
                 .foregroundStyle(accent)
                 .accessibilityLabel("Downloaded")
                 .accessibilityIdentifier("download.done")
@@ -58,7 +58,7 @@ struct ProgressRing: View {
                 .trim(from: 0, to: max(0.02, min(1, value)))
                 .stroke(accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 0.25), value: value)
+                .motion(.quick, value: value)
         }
     }
 }
@@ -125,17 +125,17 @@ struct DownloadQueueView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Downloading \(min(s.done + 1, s.total)) of \(s.total)")
-                            .font(.headline)
+                            .type(.strong)
                             .contentTransition(.numericText())
                         Spacer()
                         if let left = s.secondsLeft {
                             Text(DownloadProgress.timeLeft(left))
-                                .font(.subheadline)
+                                .type(.detail)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     ProgressView(value: (Double(s.done) + Double(s.progress)) / Double(max(1, s.total)))
-                        .animation(.linear(duration: 0.25), value: s.progress)
+                        .motion(.quick, value: s.progress)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("downloads.progress")
@@ -146,16 +146,16 @@ struct DownloadQueueView: View {
                 .task(id: ids) { songs = await model.core.rows(list: .these(ids: ids), order: .own, at: Array(0..<UInt32(ids.count))) }
                 if s.queued.count > shownWaiting {
                     Text("and \(s.queued.count - shownWaiting) more")
-                        .font(.subheadline)
+                        .type(.detail)
                         .foregroundStyle(.secondary)
                 }
                 Button("Cancel Downloads", role: .destructive) {
                     Task { await model.core.stopDownloads() }
                 }
-                .font(.subheadline)
+                .type(.detail)
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("downloads.cancel")
-                Text("Downloaded").font(.title3.weight(.bold)).padding(.top, 16)
+                Text("Downloaded").type(.heading).padding(.top, 16)
             }
         }
     }

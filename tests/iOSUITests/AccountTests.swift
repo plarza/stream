@@ -1,7 +1,7 @@
 import UITestSupport
 import XCTest
 
-/// Sign in with aza on first launch, and the account in Profile. Its own launch, at the sign-in screen.
+/// Sign in with aza on first launch, and the account in Settings. Its own launch, at the sign-in screen.
 final class AccountTests: XCTestCase {
     private let app = XCUIApplication()
 
@@ -25,8 +25,9 @@ final class AccountTests: XCTestCase {
         app.launchPastSignIn(signedIn: true)
         wait(app.buttons["profile"]).tap()
         wait(app.staticTexts["Sample account"])
-        app.buttons["account"].tap()
-        wait(app.buttons["signOut"]).tap()
+        let out = app.buttons["signOut"]
+        for _ in 0..<4 where !(out.exists && out.isHittable) { app.swipeUp() }
+        out.tap()
         wait(app.buttons["Sign out"]).tap()
         wait(app.staticTexts["Not signed in"])
     }

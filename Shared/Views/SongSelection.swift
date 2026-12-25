@@ -132,7 +132,7 @@ private struct Pickable: ViewModifier {
         content
             .environment(\.pointerOver, over)
             .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Corner.small, style: .continuous)
                     .fill(selection.keys.contains(key) ? AnyShapeStyle(.tint.opacity(0.28)) : AnyShapeStyle(.primary.opacity(over ? 0.06 : 0)))
                     .padding(.horizontal, 8)
             }

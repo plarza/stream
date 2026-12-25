@@ -1,4 +1,5 @@
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 /// "Playing Next" (songs you queued) above "Continue from …" (the rest of the
@@ -23,7 +24,7 @@ struct QueueView: View {
                         model.core.queueClear()
                     }
                     .buttonStyle(.plain)
-                    .font(.subheadline.weight(.medium))
+                    .type(.label)
                     .foregroundStyle(ink.opacity(0.8))
                     .accessibilityIdentifier("queue.clear")
                 }
@@ -59,7 +60,7 @@ struct QueueView: View {
             // Rows move when the queue changed while it's looked at, not as it opens.
             defer { version = model.player.queueVersion }
             guard version != nil else { return snapshot = model.core.queue() }
-            withAnimation(.smooth) { snapshot = model.core.queue() }
+            move(.move) { snapshot = model.core.queue() }
         }
     }
 
@@ -85,13 +86,13 @@ struct QueueView: View {
             ArtworkView(url: e.track.art, size: 46)
             VStack(alignment: .leading, spacing: 2) {
                 Text(e.track.title).lineLimit(1)
-                Text(e.track.artist).font(.subheadline).foregroundStyle(ink.opacity(0.8)).lineLimit(1)
+                Text(e.track.artist).type(.detail).foregroundStyle(ink.opacity(0.8)).lineLimit(1)
             }
             Spacer(minLength: 8)
             // The biggest text sizes leave room for the name or the length, not both.
             if !textSize.isAccessibilitySize {
                 Text(Format.time(Double(e.track.durationMs) / 1000))
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(ink.opacity(0.65))
+                    .type(.detail).monospacedDigit().foregroundStyle(ink.opacity(0.65))
             }
         }
         .contentShape(Rectangle())
@@ -101,14 +102,14 @@ struct QueueView: View {
         guard let f = from.first else { return }
         let key = list[f].key
         let before = to < list.count ? list[to].key : end
-        Haptics.tap()
+        Haptic.tick.play()
         model.core.queueMove(key: key, before: before == key ? nil : before)
     }
 }
 
 private extension View {
     func sectionHeader(_ ink: Color) -> some View {
-        self.font(.headline).foregroundStyle(ink).textCase(nil)
+        self.type(.strong).foregroundStyle(ink).textCase(nil)
             .padding(.top, 20)
             .padding(.bottom, 6)
             .listRowInsets(EdgeInsets())
@@ -152,7 +153,7 @@ private struct ReorderHandle: UIViewRepresentable {
                 }
                 guard let list, let cell, let path = list.indexPath(for: cell), list.beginInteractiveMovementForItem(at: path) else { return }
                 ownTouch(g)
-                Haptics.tap()
+                Haptic.tick.play()
             case .changed: if let list { list.updateInteractiveMovementTargetPosition(CGPoint(x: list.bounds.midX, y: g.location(in: list).y)) }
             case .ended: list?.endInteractiveMovement(); list = nil
             default: list?.cancelInteractiveMovement(); list = nil

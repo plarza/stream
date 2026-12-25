@@ -10,13 +10,6 @@ extension EnvironmentValues {
 /// The last value something was drawn at, for catching it on its way.
 final class Seen { var at: CGFloat = 0 }
 
-extension Animation {
-    /// Goes on at the speed the finger left it with, over what's left of the way.
-    static func letGo(at speed: CGFloat, over way: CGFloat) -> Animation {
-        .interpolatingSpring(Spring(duration: 0.35, bounce: 0), initialVelocity: abs(way) > 1 ? min(max(speed / way, -32), 32) : 0)
-    }
-}
-
 #if os(iOS)
 /// A song's row that can be pulled: to the right it plays next; to the left, in your own playlists, it's taken out.
 /// The row lifts onto a card of its own and stays under the finger. A capsule grows from the margin behind it; past
@@ -35,12 +28,11 @@ struct SwipeRow<Row: View>: View {
     /// Where the row is drawn at this moment, on its way somewhere too: caught there, it goes on from there.
     @State private var seen = Seen()
     @State private var from: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         Stage(at: at, done: done, seen: seen, row: row)
             .gesture(Pull(leftToo: remove != nil, began: { from = seen.at }, moved: { moved(from + $0) }, ended: { ended(from + $0, $1) }))
-            .sensoryFeedback(.impact(weight: .medium), trigger: abs(at) >= Swipe.mark && !done) { was, now in !was && now }
+            .onChange(of: abs(at) >= Swipe.mark && !done) { _, past in if past { Haptic.grab.play() } }
             .accessibilityAction(named: "Play Next", next)
             .accessibilityActions { if let remove { Button("Remove from Playlist", action: remove) } }
     }
@@ -54,11 +46,11 @@ struct SwipeRow<Row: View>: View {
     private func ended(_ x: CGFloat, _ speed: CGFloat) {
         // Past the mark, or flicked so that it would be. Never against the way it was last moving to get there.
         let reach = abs(x) >= Swipe.mark || (x * speed > 0 && abs(x) > 24 && abs(x + speed * 0.125) >= Swipe.mark && abs(speed) > 512)
-        let home = calm ? Animation.easeOut(duration: 0.2) : .letGo(at: speed, over: -x)
-        guard reach, x > 0 || remove != nil else { return withAnimation(home) { at = 0 } }
+        let home = Motion.move.released(at: speed, over: -x)
+        guard reach, x > 0 || remove != nil else { return withAnimation(home) { at = 0 } } // aza: AzaUI's spring, let go
         done = true
         x > 0 ? next() : remove?()
-        withAnimation(home) { at = 0 } completion: { done = false }
+        withAnimation(home) { at = 0 } completion: { done = false } // aza: AzaUI's spring, let go
     }
 }
 
@@ -73,7 +65,6 @@ private struct Stage<Row: View>: View, Animatable {
     let done: Bool
     let seen: Seen
     let row: Row
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accent) private var accent
 
     var animatableData: CGFloat {
@@ -88,9 +79,9 @@ private struct Stage<Row: View>: View, Animatable {
             .frame(minHeight: 44)
             .background {
                 if at != 0 {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: Corner.medium, style: .continuous)
                         // On black a white card's shadow is nothing: the card is lighter instead.
-                        .fill(scheme == .dark ? Color(white: 0.13) : .white)
+                        .fill(Color.raised)
                         .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
                         .opacity(min(1, abs(at) / 12))
                 }
@@ -103,11 +94,11 @@ private struct Stage<Row: View>: View, Animatable {
 
     private var capsule: some View {
         let on = abs(at) >= Swipe.mark || done, right = at > 0
-        let ground: AnyShapeStyle = right ? AnyShapeStyle(accent) : AnyShapeStyle(.red)
+        let ground: AnyShapeStyle = right ? AnyShapeStyle(accent) : AnyShapeStyle(Color.bad)
         return HStack(spacing: 6) {
-            if !right, on, !done { Text("Remove").font(.subheadline.weight(.semibold)).fixedSize() }
-            Image(systemName: done ? "checkmark" : right ? "text.line.first.and.arrowtriangle.forward" : "minus.circle").font(.system(size: 15, weight: .semibold))
-            if right, on, !done { Text("Next").font(.subheadline.weight(.semibold)).fixedSize() }
+            if !right, on, !done { Text("Remove").type(.label).fixedSize() }
+            Image(systemName: done ? "checkmark" : right ? "text.line.first.and.arrowtriangle.forward" : "minus.circle").type(.label)
+            if right, on, !done { Text("Next").type(.label).fixedSize() }
         }
         .foregroundStyle(on ? AnyShapeStyle(.white) : ground)
         // From the margin to 12 short of the card.
@@ -116,7 +107,7 @@ private struct Stage<Row: View>: View, Animatable {
         .clipShape(.capsule)
         .opacity(min(1, (abs(at) - 24) / 24))
         .padding(.horizontal, Metrics.page)
-        .animation(.easeOut(duration: 0.12), value: on)
+        .motion(.quick, value: on)
         .accessibilityHidden(true)
     }
 }

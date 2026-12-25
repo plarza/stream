@@ -1,5 +1,7 @@
 #if os(iOS)
+import AzaUI
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 /// The song playing, on a page of its own between the one before and the one after. A pull moves all three with the
@@ -68,12 +70,12 @@ struct SongPager<Page: View>: View {
         let rest = at + speed * 0.128
         if rest < -width / 2, let song = beside.after { go(song, to: -width, speed) { model.core.next() } }
         else if rest > width / 2, let song = beside.before { go(song, to: width, speed) { model.core.back() } }
-        else { withAnimation(.letGo(at: speed, over: -at)) { at = 0 } }
+        else { withAnimation(Motion.move.released(at: speed, over: -at)) { at = 0 } } // aza: AzaUI's spring, let go
     }
 
     private func go(_ song: Track, to: CGFloat, _ speed: CGFloat, _ tell: () -> Void) {
         next = song
-        Haptics.tap()
+        Haptic.tick.play()
         tell()
         slide(to: to, speed)
     }
@@ -81,7 +83,7 @@ struct SongPager<Page: View>: View {
     private func slide(to: CGFloat, _ speed: CGFloat) {
         turn += 1
         let mine = turn
-        withAnimation(.letGo(at: speed, over: to - at), completionCriteria: .logicallyComplete) { at = to } completion: {
+        withAnimation(Motion.move.released(at: speed, over: to - at), completionCriteria: .logicallyComplete) { at = to } completion: { // aza: AzaUI's spring, let go
             guard mine == turn else { return }
             arrive()
         }

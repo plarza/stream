@@ -1,4 +1,5 @@
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 extension SearchFilter: Identifiable, CaseIterable {
@@ -60,7 +61,7 @@ final class SearchModel {
             loading = true
             let found = await model.core.search(query: q, filter: filter)
             guard !Task.isCancelled else { return }
-            withAnimation(.smooth) { everything = found.items; problem = found.problems.first; loading = false }
+            move(.move) { everything = found.items; problem = found.problems.first; loading = false }
         }
     }
 }
@@ -72,7 +73,7 @@ struct SearchResultsView: View {
 
     var body: some View {
         container
-            .animation(.smooth, value: search.results.map(\.id))
+            .motion(.move, value: search.results.map(\.id))
             .overlay {
                 if search.foundNothing {
                     ContentUnavailableView("Nothing found", systemImage: "magnifyingglass").allowsHitTesting(false)
@@ -145,10 +146,10 @@ struct SearchResultsView: View {
             HStack(spacing: 8) {
                 ForEach(SearchFilter.allCases) { f in
                     Button {
-                        withAnimation(.snappy) { search.filter = f }
+                        move(.quick) { search.filter = f }
                     } label: {
                         Text(f.title)
-                            .font(.subheadline.weight(search.filter == f ? .semibold : .regular))
+                            .type(search.filter == f ? .label : .detail)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .foregroundStyle(search.filter == f ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
@@ -174,7 +175,7 @@ struct SearchResultsView: View {
         } else {
             #if os(macOS)
             HStack {
-                Text("Recent searches").font(.headline)
+                Text("Recent searches").type(.strong)
                 Spacer()
                 clearButton.buttonStyle(.plain).foregroundStyle(.primary.opacity(0.6))
             }
@@ -204,13 +205,12 @@ struct SearchResultsView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 6, leading: Metrics.page, bottom: 6, trailing: 8))
                     .itemMenu(item)
-                    .swipeActions { Button("Remove", role: .destructive) { remove(item) } }
                 }
             } header: {
                 HStack {
                     Text("Recent searches")
                     Spacer()
-                    clearButton.font(.subheadline)
+                    clearButton.type(.detail)
                 }
             }
             #endif
@@ -220,7 +220,7 @@ struct SearchResultsView: View {
     private func removeButton(_ item: Item) -> some View {
         Button { remove(item) } label: {
             Image(systemName: "xmark")
-                .font(.body.weight(.medium))
+                .type(.strong)
                 .foregroundStyle(.primary.opacity(0.6))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -238,7 +238,7 @@ struct SearchResultsView: View {
 
     private func remove(_ item: Item) {
         model.ask { await $0.forgetPicked(id: item.id) }
-        withAnimation(.smooth) { recents.removeAll { $0.id == item.id } }
+        move(.move) { recents.removeAll { $0.id == item.id } }
     }
 
     /// Plays a song or opens anything else, and puts it at the top of recent searches.
@@ -251,7 +251,7 @@ struct SearchResultsView: View {
             model.openRequested &+= 1
         }
         let picked = item
-        withAnimation(.smooth) { recents = [picked] + recents.filter { $0.id != picked.id } }
+        move(.move) { recents = [picked] + recents.filter { $0.id != picked.id } }
     }
 
     /// A service's results didn't come: say why, rather than looking like it found nothing.
@@ -263,11 +263,11 @@ struct SearchResultsView: View {
                 Spacer(minLength: 0)
                 Button("Connect") { model.connectSpotify() }
                     .buttonStyle(.plain)
-                    .font(.subheadline.weight(.semibold))
+                    .type(.label)
                     .foregroundStyle(.tint)
             }
         }
-        .font(.subheadline)
+        .type(.detail)
         .foregroundStyle(.primary.opacity(0.6))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("search.problem")
@@ -276,7 +276,7 @@ struct SearchResultsView: View {
     private var clearButton: some View {
         Button("Clear") {
             model.ask { await $0.forgetPicked(id: nil) }
-            withAnimation { recents = [] }
+            move(.quick) { recents = [] }
         }
     }
 
@@ -311,12 +311,12 @@ struct HoverRowStyle: ButtonStyle {
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Corner.small, style: .continuous)
                         .fill(.primary.opacity(configuration.isPressed ? 0.12 : hover ? 0.06 : 0))
                 }
                 .contentShape(Rectangle())
                 .onHover { hover = $0 }
-                .animation(.snappy(duration: 0.15), value: hover)
+                .motion(.quick, value: hover)
         }
     }
 }

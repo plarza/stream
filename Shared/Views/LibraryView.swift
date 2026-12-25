@@ -1,4 +1,5 @@
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 /// The Library's sections, and the two that Uploads has inside.
@@ -92,11 +93,11 @@ struct LibraryView: View {
     private static func row(_ title: String, _ symbol: String, progress: Double? = nil) -> some View {
         HStack(spacing: 0) {
             Image(systemName: symbol)
-                .font(.system(size: 22))
+                .type(.body).imageScale(.large)
                 .foregroundStyle(.primary)
                 .frame(width: 30)
             Text(title)
-                .font(.title3)
+                .type(.body)
                 .padding(.leading, 11)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             if let progress {
@@ -196,7 +197,7 @@ struct SectionView: View {
             HStack(spacing: 8) {
                 ForEach(section.parts, id: \.1) { title, p in
                     ReleasePill(title: title, selected: part == p) {
-                        withAnimation(.snappy) { part = p }
+                        move(.quick) { part = p }
                     }
                 }
             }
@@ -283,7 +284,7 @@ struct SectionView: View {
                         NewPlaylistMenu()
                             .labelStyle(.iconOnly)
                             .menuIndicator(.hidden)
-                            .font(.title3.weight(.semibold))
+                            .type(.heading)
                             .fixedSize()
                     }
                     #endif
@@ -373,10 +374,10 @@ struct GridTile: View {
             .aspectRatio(1, contentMode: .fit)
             VStack(alignment: artist ? .center : .leading, spacing: 1) {
                 Text(item.title)
-                    .font(.subheadline.weight(.medium))
+                    .type(.label)
                     .foregroundStyle(.primary)
                 if !artist {
-                    Text(item.subtitle).font(.footnote).foregroundStyle(.primary.opacity(0.6))
+                    Text(item.subtitle).type(.note).foregroundStyle(.primary.opacity(0.6))
                 }
             }
             .lineLimit(1)

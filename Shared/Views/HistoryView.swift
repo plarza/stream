@@ -1,4 +1,5 @@
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 /// Every song played, on every device signed in to your aza account, newest first and
@@ -42,7 +43,7 @@ struct HistoryView: View {
                 PageTitle(text: "History").padding(.horizontal, 10)
                 ForEach(days) { day in
                     Text(Self.title(day.date))
-                        .font(.headline)
+                        .type(.strong)
                         .padding(.horizontal, 10)
                         .padding(.top, 18)
                         .padding(.bottom, 6)
@@ -131,13 +132,13 @@ struct HistoryRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 SongTitle(id: play.track.id, title: play.track.title)
                 Text("\(play.track.artist) · \(play.device)")
-                    .font(.subheadline)
+                    .type(.detail)
                     .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             Text(Date(timeIntervalSince1970: TimeInterval(play.playedAt)), format: .dateTime.hour().minute())
-                .font(.subheadline.monospacedDigit())
+                .type(.detail).monospacedDigit()
                 .foregroundStyle(.primary.opacity(0.55))
         }
         .opacity(play.playable ? 1 : 0.45)

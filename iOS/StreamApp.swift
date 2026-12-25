@@ -165,8 +165,8 @@ private struct Floor: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             VStack(spacing: 0) {
-                LinearGradient(colors: [Color(.systemBackground).opacity(0), Color(.systemBackground)], startPoint: .top, endPoint: .bottom).frame(height: 32)
-                Color(.systemBackground).frame(height: 1).background(Color(.systemBackground), ignoresSafeAreaEdges: .bottom)
+                LinearGradient(colors: [Color.ground.opacity(0), Color.ground], startPoint: .top, endPoint: .bottom).frame(height: 32)
+                Color.ground.frame(height: 1).background(Color.ground, ignoresSafeAreaEdges: .bottom)
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -197,7 +197,7 @@ struct MiniPlayer: View {
                 }
             Button { if t == nil { model.playLast() } else { model.toggle() } } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 19))
+                    .type(.body).imageScale(.large)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -209,7 +209,7 @@ struct MiniPlayer: View {
             .accessibilityIdentifier("mini.playPause")
             Button { model.next() } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 19))
+                    .type(.body).imageScale(.large)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -231,10 +231,10 @@ struct MiniPlayer: View {
             art(t)
             VStack(alignment: .leading, spacing: 0) {
                 MarqueeText(text: t?.title ?? "Not Playing")
-                    .font(.subheadline.weight(.semibold))
+                    .type(.label)
                     .accessibilityIdentifier("mini.title")
                 if let a = t?.artist {
-                    Text(a).font(.footnote).foregroundStyle(.primary.opacity(0.65)).lineLimit(1)
+                    Text(a).type(.note).foregroundStyle(.primary.opacity(0.65)).lineLimit(1)
                 }
             }
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -249,12 +249,12 @@ struct MiniPlayer: View {
         if let t {
             ArtworkView(url: t.art, size: 32)
         } else {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: Metrics.radius(for: 32), style: .continuous) // aza: a cover's corner, by its size
                 .fill(.quaternary)
                 .frame(width: 32, height: 32)
                 .overlay {
                     Image(systemName: "music.note")
-                        .font(.system(size: 14, weight: .medium))
+                        .type(.note)
                         .foregroundStyle(.secondary)
                 }
         }

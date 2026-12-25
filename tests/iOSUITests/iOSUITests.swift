@@ -152,14 +152,14 @@ final class iOSUITests: StreamUITestCase {
         waitLabel(el("mini.playPause"), "Pause")
     }
 
-    func testProfileOpens() {
+    func testSettingsOpen() {
         wait(el("profile")).tap()
         // Services in their order, each opening its own page.
         wait(el("setting.Spotify")).tap()
-        wait(el("settings.spotify.signIn"))
+        wait(el("setting.spotify.signIn"))
         back()
-        let normalize = text("Normalize loudness")
-        for _ in 0..<4 where !normalize.isHittable { app.swipeUp() }
-        wait(normalize)
+        let normalise = text("Normalise loudness")
+        for _ in 0..<4 where !normalise.isHittable { app.swipeUp() }
+        wait(normalise)
     }
 }

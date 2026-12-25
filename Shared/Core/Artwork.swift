@@ -1,5 +1,6 @@
 import AzaMedia
 import StreamBindings
+import AzaUI
 import SwiftUI
 
 /// A cover, by what the library calls it: a web address, or the SHA-256 of a file here.
@@ -77,7 +78,7 @@ struct ArtworkView: View {
             // Only for what has no cover: on its way, a cover isn't a note first.
             if url?.isEmpty != false {
                 Image(systemName: "music.note")
-                    .font(.system(size: max(10, size * 0.28), weight: .medium))
+                    .font(.system(size: max(10, size * 0.28), weight: .medium)) // aza: as big as its cover
                     .foregroundStyle(.tertiary)
             } else if Cover.ready(url, pixels: pixels) == nil, let other = Cover.ready(url) {
                 // As it was shown somewhere else, until this size is here.
@@ -116,10 +117,10 @@ struct FillArtwork: View {
             .overlay {
                 ZStack {
                     Rectangle().fill(.quaternary)
-                    if url?.isEmpty != false { Image(systemName: "music.note").font(.system(size: 64, weight: .medium)).foregroundStyle(.tertiary) }
+                    if url?.isEmpty != false { Image(systemName: "music.note").font(.system(size: 64, weight: .medium)).foregroundStyle(.tertiary) } // aza: as big as its cover
                     if let picture {
                         Image(decorative: picture.image, scale: 1).resizable().aspectRatio(contentMode: .fill)
-                            .transition(.opacity.animation(.easeOut(duration: 0.35)))
+                            .transition(.opacity.animation(Motion.quick.animation))
                             .id(url)
                     }
                 }
@@ -130,7 +131,7 @@ struct FillArtwork: View {
                 let stand = picture != nil
                 let loaded = await Cover.picture(url, pixels: pixels)
                 guard !Task.isCancelled else { return }
-                if stand { picture = loaded ?? picture } else { withAnimation(.easeOut(duration: 0.35)) { picture = loaded } }
+                if stand { picture = loaded ?? picture } else { move(.quick) { picture = loaded } }
             }
     }
 }

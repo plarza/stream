@@ -66,7 +66,7 @@ struct CollectionView: View {
                     let dl = DownloadProgress(page, model: model)
                     if dl.active {
                         Text(dl.text)
-                            .font(.subheadline)
+                            .type(.detail)
                             .foregroundStyle(.primary.opacity(0.6))
                             .contentTransition(.numericText())
                             .padding(.horizontal, Metrics.page)
@@ -80,10 +80,10 @@ struct CollectionView: View {
                     if !page.releases.isEmpty { releases(page) }
                     if let info = page.artist { about(info) }
                     if let d = page.description, item.kind != .artist {
-                        Text(d).font(.footnote).foregroundStyle(.primary.opacity(0.6)).padding(Metrics.page)
+                        Text(d).type(.note).foregroundStyle(.primary.opacity(0.6)).padding(Metrics.page)
                     }
                 } else if error == nil {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+                    Waits().frame(maxWidth: .infinity).padding(.top, 60)
                 }
             }
             .padding(.bottom, 120)
@@ -99,7 +99,7 @@ struct CollectionView: View {
                     } description: {
                         Text(error)
                     } actions: {
-                        Button(needsSpotify ? "Connect" : "Try Again") {
+                        Button(needsSpotify ? "Connect" : "Try again") {
                             if needsSpotify { return model.connectSpotify() }
                             self.error = nil
                             Task { if let feed = await model.core?.page(id: item.id) { await refresh(feed) } }
@@ -115,7 +115,7 @@ struct CollectionView: View {
                 LinearGradient(colors: [palette.top, palette.top.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)
                     .opacity(scheme == .dark ? 1 : 0.35)
                     .frame(height: 520)
-                    .animation(.smooth(duration: 0.6), value: palette)
+                    .motion(.move, value: palette)
                 // An artist's own header photo, as on their Spotify page, fading into the page.
                 if let header = page?.artist?.header {
                     FillArtwork(url: header, pixels: 1400)
@@ -137,11 +137,11 @@ struct CollectionView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         // The bar says what the page is once its own title has gone by.
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 140 } action: { _, gone in
-            withAnimation(.smooth(duration: 0.2)) { titleGone = gone }
+            move(.quick) { titleGone = gone }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text(shown.title).font(.headline).lineLimit(1).opacity(titleGone ? 1 : 0).accessibilityHidden(!titleGone)
+                Text(shown.title).type(.strong).lineLimit(1).opacity(titleGone ? 1 : 0).accessibilityHidden(!titleGone)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if item.isOwnPlaylist {
@@ -161,12 +161,12 @@ struct CollectionView: View {
         .overlay {
             if showCover {
                 CoverViewer(url: shown.art, palette: palette, circle: item.kind == .artist) {
-                    withAnimation(.player) { showCover = false }
+                    move(.move) { showCover = false }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
         }
-        .animation(.player, value: showCover)
+        .motion(.move, value: showCover)
         #endif
         .onAppear { model.currentPage = item.id }
         .onDisappear { if model.currentPage == item.id { model.currentPage = nil } }
@@ -178,7 +178,7 @@ struct CollectionView: View {
         }
         .task(id: page?.item.art ?? item.art) {
             let p = await Palette.extract(from: page?.item.art ?? item.art)
-            withAnimation(.smooth(duration: 0.6)) { palette = p }
+            move(.move) { palette = p }
         }
     }
 
@@ -203,27 +203,27 @@ struct CollectionView: View {
             .accessibilityLabel("Show Cover")
             .accessibilityIdentifier("collection.cover")
             VStack(alignment: .leading, spacing: 4) {
-                Text(shown.title).font(.title2.weight(.bold)).lineLimit(3)
+                Text(shown.title).type(.heading).lineLimit(3)
                 if item.kind != .artist {
                     if item.kind == .album, let by = page?.by {
                         Button { model.openArtist(by, source: item.source) } label: {
-                            Text(shown.subtitle).font(.callout).foregroundStyle(.primary.opacity(0.75))
+                            Text(shown.subtitle).type(.detail).foregroundStyle(.primary.opacity(0.75))
                                 .lineLimit(textSize.isAccessibilitySize ? 3 : 1).multilineTextAlignment(.leading)
                         }
                         .buttonStyle(.textLink)
                         .accessibilityIdentifier("collection.artist")
                     } else if !item.isOwnPlaylist {
                         // Your own playlist's subtitle is its song count, which the detail has.
-                        Text(shown.subtitle).font(.callout).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
+                        Text(shown.subtitle).type(.detail).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                     }
                 }
                 if let page {
-                    Text(page.detail).font(.caption).foregroundStyle(.primary.opacity(0.65))
+                    Text(page.detail).type(.note).foregroundStyle(.primary.opacity(0.65))
                     if item.isOwnPlaylist {
                         PlaylistCopiesRow(copies: page.copies).padding(.top, 4)
                     }
                     if item.kind == .artist, let d = page.description {
-                        Text(d).font(.caption).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
+                        Text(d).type(.note).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                     }
                     if item.kind != .artist, let q = page.quality {
                         HStack(spacing: 4) {
@@ -247,7 +247,7 @@ struct CollectionView: View {
                 if isContext { model.toggle() } else if item.kind == .show { model.play(shown) } else { model.play(item.songs, order, from: shown) }
             } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.title3)
+                    .type(.body).imageScale(.large)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 52, height: 52)
                     .foregroundStyle(model.onTint)
@@ -260,7 +260,7 @@ struct CollectionView: View {
             if item.kind != .show {
                 Button {
                     model.play(item.songs, order, from: shown, shuffle: true)
-                } label: { Image(systemName: "shuffle").font(.title3).cell() }
+                } label: { Image(systemName: "shuffle").type(.body).imageScale(.large).cell() }
                     .buttonStyle(.pressable)
                     .accessibilityLabel("Shuffle")
                     .accessibilityIdentifier("collection.shuffle")
@@ -268,7 +268,7 @@ struct CollectionView: View {
             if item.kind == .album, item.source == .spotify {
                 let saved = page?.saved == true
                 Button { setSaved(!saved) } label: {
-                    Image(systemName: saved ? "checkmark.circle.fill" : "plus.circle").font(.title3)
+                    Image(systemName: saved ? "checkmark.circle.fill" : "plus.circle").type(.body).imageScale(.large)
                         .contentTransition(.symbolEffect(.replace)).cell()
                 }
                 .buttonStyle(.pressable)
@@ -280,7 +280,7 @@ struct CollectionView: View {
             }
             let pinned = model.isPinned(item.id)
             Button { model.togglePin(shown) } label: {
-                Image(systemName: pinned ? "pin.fill" : "pin").font(.title3)
+                Image(systemName: pinned ? "pin.fill" : "pin").type(.body).imageScale(.large)
                     .contentTransition(.symbolEffect(.replace)).cell()
             }
             .buttonStyle(.pressable)
@@ -309,7 +309,7 @@ struct CollectionView: View {
                     if all { model.show("Removed download") }
                 }
             } else {
-                Haptics.tap()
+                Haptic.tick.play()
                 model.ask { try await $0.download(songs: item.songs) }
             }
         } label: {
@@ -317,12 +317,12 @@ struct CollectionView: View {
                 if dl.active {
                     ZStack {
                         ProgressRing(value: dl.fraction, lineWidth: 2.2)
-                        Image(systemName: "stop.fill").font(.system(size: 7))
+                        Image(systemName: "stop.fill").font(.system(size: 7)) // aza: inside the ring that shows how far a download is
                     }
                     .frame(width: 21, height: 21)
                 } else {
                     Image(systemName: all ? "arrow.down.circle.fill" : "arrow.down.circle")
-                        .font(.title3)
+                        .type(.body).imageScale(.large)
                         .foregroundStyle(all ? AnyShapeStyle(accent) : AnyShapeStyle(.primary))
                         .contentTransition(.symbolEffect(.replace))
                 }
@@ -353,7 +353,7 @@ struct CollectionView: View {
     @ViewBuilder
     private func songs(_ page: Page) -> some View {
         if item.kind == .artist, page.songs > 0 {
-            Text("Popular").font(.title3.weight(.bold)).padding(.horizontal, Metrics.page).padding(.bottom, 4)
+            Text("Popular").type(.heading).padding(.horizontal, Metrics.page).padding(.bottom, 4)
         }
         // A Mac has the width for an artist's popular songs in two columns.
         let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: Self.wide && item.kind == .artist ? 2 : 1)
@@ -444,13 +444,13 @@ struct CollectionView: View {
         let kinds = Self.pillOrder.filter { k in page.releases.contains { Self.pill(for: $0.kind) == k } }
         let shown = page.releases.filter { releaseFilter == nil || Self.pill(for: $0.kind) == releaseFilter }
         return VStack(alignment: .leading, spacing: 12) {
-            Text(page.artist == nil ? "Albums" : "Discography").font(.title3.weight(.bold)).padding(.horizontal, Metrics.page)
+            Text(page.artist == nil ? "Albums" : "Discography").type(.heading).padding(.horizontal, Metrics.page)
             if kinds.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(kinds, id: \.self) { k in
                             ReleasePill(title: Self.title(k), selected: releaseFilter == k) {
-                                withAnimation(.snappy) { releaseFilter = releaseFilter == k ? nil : k }
+                                move(.quick) { releaseFilter = releaseFilter == k ? nil : k }
                             }
                         }
                     }
@@ -484,17 +484,17 @@ struct CollectionView: View {
     /// The bio and Spotify's numbers for the artist.
     private func about(_ info: ArtistInfo) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("About").font(.title3.weight(.bold))
+            Text("About").type(.heading)
             if let bio = info.biography {
                 Text(bio)
-                    .font(.callout)
+                    .type(.detail)
                     .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(bioExpanded ? nil : 4)
-                    .onTapGesture { withAnimation(.smooth) { bioExpanded.toggle() } }
+                    .onTapGesture { move(.move) { bioExpanded.toggle() } }
                     .accessibilityIdentifier("artist.bio")
                 if !bioExpanded {
-                    Button("More") { withAnimation(.smooth) { bioExpanded = true } }
-                        .font(.callout.weight(.semibold))
+                    Button("More") { move(.move) { bioExpanded = true } }
+                        .type(.label)
                         .buttonStyle(.plain)
                 }
             }
@@ -506,14 +506,14 @@ struct CollectionView: View {
             .padding(.top, 4)
             if !info.topCities.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Top cities").font(.subheadline.weight(.semibold))
+                    Text("Top cities").type(.label)
                     ForEach(Array(info.topCities.prefix(5).enumerated()), id: \.offset) { _, c in
                         HStack {
                             Text(c.country.isEmpty ? c.city : "\(c.city), \(c.country)")
                             Spacer()
                             Text(c.listeners.formatted()).monospacedDigit().foregroundStyle(.primary.opacity(0.6))
                         }
-                        .font(.callout)
+                        .type(.detail)
                     }
                 }
                 .padding(.top, 4)
@@ -525,8 +525,8 @@ struct CollectionView: View {
 
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.headline.monospacedDigit())
-            Text(label).font(.caption).foregroundStyle(.primary.opacity(0.6))
+            Text(value).type(.strong).monospacedDigit()
+            Text(label).type(.note).foregroundStyle(.primary.opacity(0.6))
         }
     }
 
@@ -536,7 +536,7 @@ struct CollectionView: View {
         async let asked: Void = refresh(feed)
         while !Task.isCancelled, let new = try? await feed.next() {
             model.pages[item.id] = new
-            withAnimation(.smooth) {
+            move(.move) {
                 page = new
                 error = nil
             }
@@ -553,12 +553,12 @@ struct CollectionView: View {
     }
 
     private func setSaved(_ on: Bool) {
-        Haptics.success()
+        Haptic.done.play()
         // Shown at once; it goes back if it couldn't be.
         page?.saved = on
         Task {
             do { try await model.core.setSaved(id: item.id, saved: on) } catch {
-                withAnimation(.snappy) { page?.saved = !on }
+                move(.quick) { page?.saved = !on }
                 model.show(AppModel.message(error))
             }
         }
@@ -574,34 +574,34 @@ struct EpisodeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(Self.date(episode.released))
-                .font(.caption.weight(.semibold))
+                .type(.note)
                 .foregroundStyle(.primary.opacity(0.6))
             Text(episode.track.title)
-                .font(.headline)
+                .type(.strong)
                 .foregroundStyle(playing ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
             if !episode.description.isEmpty {
                 Text(episode.description)
-                    .font(.subheadline)
+                    .type(.detail)
                     .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
             HStack(spacing: 8) {
                 Image(systemName: playing ? "speaker.wave.2.fill" : "play.fill")
-                    .font(.caption)
+                    .type(.note)
                     .frame(width: 26, height: 26)
                     .background(.quaternary, in: .circle)
                 if episode.played {
-                    Label("Played", systemImage: "checkmark").font(.caption.weight(.medium))
+                    Label("Played", systemImage: "checkmark").type(.note)
                 } else if episode.resumeMs > 0, episode.track.durationMs > 0 {
                     ProgressView(value: Double(episode.resumeMs), total: Double(episode.track.durationMs))
                         .frame(width: 44)
                     Text("\(Self.minutes(episode.track.durationMs - min(episode.resumeMs, episode.track.durationMs))) left")
-                        .font(.caption.weight(.medium))
+                        .type(.note)
                 } else {
-                    Text(Self.minutes(episode.track.durationMs)).font(.caption.weight(.medium))
+                    Text(Self.minutes(episode.track.durationMs)).type(.note)
                 }
             }
             .foregroundStyle(.primary.opacity(0.6))
@@ -676,17 +676,17 @@ struct SortMenu: View {
     var body: some View {
         Menu {
             // Inline, as on iPhone: the Mac would otherwise tuck the choices into a submenu.
-            Picker("Sort By", selection: $sort.animation(.smooth)) {
+            Picker("Sort By", selection: $sort.animation(Motion.move.animation)) {
                 ForEach(TrackSort.allCases, id: \.self) { Text($0.title(kind)).tag($0) }
             }
             .pickerStyle(.inline)
             Divider()
-            Toggle("Reverse", isOn: $reversed.animation(.smooth))
+            Toggle("Reverse", isOn: $reversed.animation(Motion.move.animation))
         } label: {
             if inBar {
                 Image(systemName: "arrow.up.arrow.down")
             } else {
-                Image(systemName: "arrow.up.arrow.down").font(.title3).cell(.trailing)
+                Image(systemName: "arrow.up.arrow.down").type(.body).imageScale(.large).cell(.trailing)
             }
         }
         .menuIndicator(.hidden)
@@ -704,10 +704,10 @@ struct ReleaseTile: View {
         VStack(alignment: .leading, spacing: 6) {
             FillArtwork(url: item.art, pixels: 640)
                 .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Corner.small, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.footnote.weight(.medium)).lineLimit(1)
-                Text(item.subtitle).font(.caption).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
+                Text(item.title).type(.note).lineLimit(1)
+                Text(item.subtitle).type(.note).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
             }
         }
         .foregroundStyle(.primary)
@@ -723,7 +723,7 @@ struct ReleasePill: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .type(selected ? .label : .detail)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .foregroundStyle(selected ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
@@ -749,7 +749,7 @@ struct CoverViewer: View {
             ImmersiveBackground(url: url, palette: palette)
             FillArtwork(url: url)
                 .aspectRatio(1, contentMode: .fit)
-                .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous)))
+                .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: Corner.medium, style: .continuous)))
                 .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
                 .padding(Metrics.page)
                 .frame(maxWidth: 900, maxHeight: 900)
@@ -758,7 +758,7 @@ struct CoverViewer: View {
         .overlay(alignment: .topTrailing) {
             Button(action: close) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .semibold))
+                    .type(.strong)
                     .frame(width: 44, height: 44)
                     .glassEffect(.regular.interactive(), in: .circle)
             }

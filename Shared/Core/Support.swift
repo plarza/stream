@@ -2,20 +2,6 @@ import AzaUI
 import StreamBindings
 import SwiftUI
 
-enum Haptics {
-    @MainActor static func tap() {
-        #if os(iOS)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
-    }
-
-    @MainActor static func success() {
-        #if os(iOS)
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        #endif
-    }
-}
-
 enum Format {
     static func time(_ seconds: Double) -> String {
         let s = max(0, Int(seconds.rounded(.down)))
@@ -85,11 +71,8 @@ enum Metrics {
     static func radius(for size: CGFloat) -> CGFloat {
         switch size {
         case ..<36: 4
-        case ..<40: 7
-        case ..<64: 9
-        case ..<120: 10
-        case ..<240: 12
-        default: 14
+        case ..<240: Corner.small
+        default: Corner.medium
         }
     }
 }
@@ -99,7 +82,6 @@ enum Metrics {
 struct WhenOpen<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(AppModel.self) private var model
-    @State private var slow = false
 
     var body: some View {
         if model.isOpen {
@@ -108,13 +90,23 @@ struct WhenOpen<Content: View>: View {
         } else if let why = model.cannotOpen {
             ContentUnavailableView("Couldn’t open your library", systemImage: "exclamationmark.triangle", description: Text(why))
         } else {
-            ZStack { if slow { ProgressView() } }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .task {
-                    try? await Task.sleep(for: .milliseconds(512))
-                    slow = true
-                }
+            Waits().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// What only the network has, or the first launch brings in: nothing for half a second, as long as it nearly always
+/// takes, and then that it's coming.
+struct Waits: View {
+    @State private var slow = false
+
+    var body: some View {
+        ZStack { if slow { ProgressView().transition(.opacity) } } // aza: only for what this device has never had
+            .frame(minHeight: Space.x32)
+            .task {
+                try? await Task.sleep(for: .milliseconds(512))
+                move(.quick) { slow = true }
+            }
     }
 }
 
@@ -125,7 +117,7 @@ struct PageTitle: View {
     var body: some View {
         #if os(macOS)
         Text(text)
-            .font(.largeTitle.weight(.bold))
+            .type(.title)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
             .padding(.bottom, 4)
@@ -133,20 +125,14 @@ struct PageTitle: View {
     }
 }
 
-/// Motion used across the app, so everything moves with the same physics.
-extension Animation {
-    static let player = Animation.spring(response: 0.42, dampingFraction: 0.86)
-    static let press = Animation.spring(response: 0.25, dampingFraction: 0.7)
-}
-
-/// Buttons that dip slightly when pressed, like system controls.
+/// Symbols and covers have no ground that could darken: they dip under the finger, at once, and come back softly.
 struct PressableStyle: ButtonStyle {
     var scale: CGFloat = 0.94
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.press, value: configuration.isPressed)
+            .animation(configuration.isPressed ? nil : Motion.quick.animation, value: configuration.isPressed)
     }
 }
 
@@ -160,7 +146,7 @@ struct DownloadedBadge: View {
 
     var body: some View {
         Image(systemName: "arrow.down.circle.fill")
-            .font(.caption2)
+            .type(.note)
             .foregroundStyle(accent)
             .accessibilityLabel("Downloaded")
     }
@@ -185,7 +171,7 @@ struct QualityChip: View {
     var body: some View {
         if !text.isEmpty {
             Text(text)
-                .font(.caption2.weight(.semibold).monospacedDigit())
+                .type(.note).monospacedDigit()
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .glassEffect(.regular, in: .capsule)
@@ -197,7 +183,7 @@ struct Toast: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.subheadline.weight(.medium))
+            .type(.label)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .glassEffect(.regular, in: .capsule)

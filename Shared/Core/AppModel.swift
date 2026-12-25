@@ -268,10 +268,10 @@ final class AppModel {
     @ObservationIgnored var picked: [Item] = []
 
     func show(_ message: String) {
-        withAnimation(.snappy) { toast = message }
+        move(.quick) { toast = message }
         Task {
             try? await Task.sleep(for: .seconds(3.5))
-            if toast == message { withAnimation(.snappy) { toast = nil } }
+            if toast == message { move(.quick) { toast = nil } }
         }
     }
 
@@ -291,7 +291,7 @@ final class AppModel {
         Task {
             let palette = await Palette.extract(from: track?.art)
             guard track?.id == player.track?.id else { return }
-            withAnimation(.smooth(duration: 0.8)) { accent = palette }
+            move(.move) { accent = palette }
         }
         updateHandoff(track)
         // The song's lyrics and the next one's, before anyone opens them.
@@ -314,21 +314,21 @@ final class AppModel {
 
     /// Plays a list as it's shown, from one of its rows on.
     func play(_ list: SongList, _ order: SongOrder = .own, at key: String? = nil, from: Item? = nil, shuffle: Bool = false) {
-        Haptics.tap()
+        Haptic.tick.play()
         ask { try await $0.play(list: list, order: order, key: key, from: from, shuffle: shuffle) }
     }
 
     func play(_ item: Item, shuffle: Bool = false) {
-        Haptics.tap()
+        Haptic.tick.play()
         ask { try await $0.playItem(id: item.id, shuffle: shuffle) }
     }
 
-    func toggle() { Haptics.tap(); core.toggle() }
+    func toggle() { Haptic.tick.play(); core.toggle() }
     /// Which way the last skip went, for the cover to come in from that side.
     @ObservationIgnored private(set) var wentBack = false
 
-    func next() { Haptics.tap(); wentBack = false; core.next() }
-    func previous() { Haptics.tap(); wentBack = true; core.previous() }
+    func next() { Haptic.tick.play(); wentBack = false; core.next() }
+    func previous() { Haptic.tick.play(); wentBack = true; core.previous() }
 
     /// Lyrics or the queue, from the Mac's bar and menus: beside the page where there's room, in the player otherwise.
     func toggle(_ mode: NowPlayingMode) {
@@ -348,14 +348,14 @@ final class AppModel {
     func seek(to ms: UInt32) { core.seek(ms: ms) }
 
     func setShuffle(_ on: Bool) {
-        Haptics.tap()
+        Haptic.tick.play()
         player.shuffle = on
         core.setShuffle(on: on)
     }
 
     /// Repeat is one thing here: this song, forever.
     func setRepeat(_ on: Bool) {
-        Haptics.tap()
+        Haptic.tick.play()
         player.repeat = on
         core.setRepeat(on: on)
     }
@@ -368,7 +368,7 @@ final class AppModel {
         openRequested &+= 1
         #else
         if showNowPlaying {
-            withAnimation(.player) { showNowPlaying = false }
+            move(.move) { showNowPlaying = false }
         } else {
             openRequested &+= 1
         }
@@ -397,14 +397,14 @@ final class AppModel {
     }
 
     func togglePin(_ item: Item) {
-        Haptics.success()
+        Haptic.done.play()
         let on = !isPinned(item.id)
         ask { await $0.setPinned(item: item, pinned: on) }
     }
 
     /// Downloads a song, album or playlist to play offline, or removes the download.
     func setDownloaded(_ item: Item, _ on: Bool) {
-        Haptics.tap()
+        Haptic.tick.play()
         ask { core in
             // Downloading shows on the songs themselves, and on Library → Downloaded.
             if on { return try await core.download(songs: item.songs) }
@@ -424,12 +424,12 @@ final class AppModel {
     #endif
 
     func playNext(_ songs: SongList) {
-        Haptics.tap()
+        Haptic.tick.play()
         ask { try await $0.playNext(songs: songs); self.show("Playing next") }
     }
 
     func playLater(_ songs: SongList) {
-        Haptics.tap()
+        Haptic.tick.play()
         ask { try await $0.playLater(songs: songs); self.show("Added to queue") }
     }
 
