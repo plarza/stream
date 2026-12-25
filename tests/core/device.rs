@@ -85,13 +85,15 @@ pub struct Setup<'a> {
     pub fake: Option<&'a Fake>,
     /// Signed in to Spotify's account, and for playback.
     pub spotify: bool,
+    /// The Stream node of before, where a real one runs.
+    pub old_node: Option<String>,
     /// Before the core first opens.
     pub before: &'a dyn Fn(&Path, &Events),
 }
 
 impl Default for Setup<'_> {
     fn default() -> Self {
-        Setup { phone: false, fake: None, spotify: false, before: &|_, _| {} }
+        Setup { phone: false, fake: None, spotify: false, old_node: None, before: &|_, _| {} }
     }
 }
 
@@ -110,13 +112,15 @@ impl Device {
             ("lastfm", "/lastfm"),
             ("old-node", "/node"),
         ];
+        let mut instead: std::collections::HashMap<String, String> = places.iter().map(|(k, p)| (k.to_string(), at(p))).collect();
+        instead.extend(s.old_node.clone().map(|n| ("old-node".to_string(), n)));
         let config = Config {
             data: dir.path().join("data").display().to_string(),
             cache: dir.path().join("cache").display().to_string(),
             downloads: None,
             old_music: Some(dir.path().join("Documents/Music").display().to_string()),
             phone: s.phone,
-            instead: places.iter().map(|(k, p)| (k.to_string(), at(p))).collect(),
+            instead,
         };
         if s.spotify {
             events.set("spotify.web", r#"{"access_token":"token","refresh_token":null,"expires_at":4000000000}"#);

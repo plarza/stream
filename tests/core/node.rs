@@ -118,3 +118,129 @@ fn sha(bytes: &[u8]) -> String {
 pub fn walkdir(dir: &str) -> Vec<std::path::PathBuf> {
     walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect()
 }
+
+/// The real node and app library of before, built from their own commits: `STREAM_THEN` is the folder with `stream-node`
+/// and `then`. Without it there is nothing to check here.
+struct Then(std::process::Child, String, tempfile::TempDir);
+
+impl Drop for Then {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+fn then(what: &[&str]) -> Vec<String> {
+    let out = std::process::Command::new(format!("{}/then", std::env::var("STREAM_THEN").unwrap())).args(what).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect()
+}
+
+fn old_node() -> Then {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = tempfile::tempdir().unwrap();
+    let child = std::process::Command::new(format!("{}/stream-node", std::env::var("STREAM_THEN").unwrap()))
+        .env("STREAM_PORT", port.to_string())
+        .env("STREAM_DATA", dir.path())
+        .env("STREAM_QUOTA", "1GB")
+        .spawn()
+        .unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    until(16, "the old node", || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    Then(child, url, dir)
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+}
+
+#[test]
+fn updated_devices_stay_signed_in_and_play_what_only_the_old_node_has() {
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
+    if std::env::var("STREAM_THEN").is_err() {
+        return;
+    }
+    let old = old_node();
+    // The account takes no files at all: as full as it can be.
+    let node = wait(node_with(1));
+    let made = tokio_free(move || then(&["clients", &node, "3"]));
+    let saved: Vec<Arc<AzaClient>> = made[1..].iter().map(|s| AzaClient::load(unhex(s)).unwrap()).collect();
+    for c in &saved {
+        assert_eq!(wait(c.identity()).as_deref(), Some(made[0].as_str()), "nobody signs in again");
+    }
+    // One song is on the old node.
+    let http = reqwest::Client::new();
+    let song = std::fs::read(format!("{}/Neon Coast - Night Drive/02 Tunnel.flac", crate::device::library())).unwrap();
+    wait(async {
+        let v: serde_json::Value = http.get(format!("{}/v1/challenge", old.1)).send().await.unwrap().json().await.unwrap();
+        let challenge = v["challenge"].as_str().unwrap();
+        let s = saved[2].sign_in(B64.decode(challenge).unwrap()).await.unwrap();
+        let body = serde_json::json!({ "certificate": B64.encode(s.certificate), "proof": B64.encode(s.proof), "challenge": challenge });
+        let v: serde_json::Value = http.post(format!("{}/v1/session", old.1)).json(&body).send().await.unwrap().json().await.unwrap();
+        let put = http.put(format!("{}/v1/files/{}", old.1, sha(&song))).bearer_auth(v["token"].as_str().unwrap()).body(song);
+        assert_eq!(put.send().await.unwrap().status(), 201);
+    });
+    let mac = Device::mac();
+    wait(mac.core.clone().connect(Arc::into_raw(saved[0].clone()) as u64)).unwrap();
+    until(32, "the account to be full", || mac.status().full);
+    let phone = Device::new(crate::device::Setup { phone: true, old_node: Some(old.1.clone()), ..Default::default() });
+    wait(phone.core.clone().connect(Arc::into_raw(saved[1].clone()) as u64)).unwrap();
+    until(32, "the songs", || phone.songs(SongList::Uploads).len() == 8);
+    drop(mac);
+    let mut ear = Ear::on(&phone, 44_100);
+    phone.play(SongList::These { ids: vec![phone.song("Tunnel").id] }, None);
+    ear.hear_out(&phone);
+    assert!(phone.events.said().is_empty(), "{:?}", phone.events.said());
+    assert_eq!(ear.left.len(), 6 * 44_100, "all of it");
+    // Kept on the phone, it plays without either node.
+    wait(phone.core.clone().download(SongList::These { ids: vec![phone.song("Tunnel").id] })).unwrap();
+    until(16, "the download", || phone.titles(SongList::Downloaded) == ["Tunnel"]);
+    // One that is nowhere says so, and stays in the library.
+    phone.play(SongList::These { ids: vec![phone.song("Kettle").id] }, None);
+    let mut ear = Ear::on(&phone, 44_100);
+    ear.hear_out(&phone);
+    assert!(phone.events.said()[0].contains("hasn't sent it yet"), "{:?}", phone.events.said());
+    assert_eq!(phone.songs(SongList::Uploads).len(), 8);
+}
+
+#[test]
+fn a_mac_signs_in_through_the_old_node() {
+    if std::env::var("STREAM_THEN").is_err() {
+        return;
+    }
+    let old = old_node();
+    let node = wait(node_with(1 << 30));
+    let http = reqwest::Client::new();
+    // The aza app of before and the one of now approve it.
+    for before in [true, false] {
+        let scopes = ["sign-in", "read", "write"].map(String::from).to_vec();
+        let mac = AzaClient::new("stream.aza.network".into(), scopes, "https://stream.aza.network/aza".into(), Some("Mac".into())).unwrap();
+        let ask = mac.approve_url().unwrap();
+        wait(async {
+            let r = http.post(format!("{}/aza/request", old.1)).json(&serde_json::json!({ "approve": ask })).send().await.unwrap();
+            assert_eq!(r.status(), 200);
+            let qr = r.json::<serde_json::Value>().await.unwrap()["qr"].as_str().unwrap().to_owned();
+            let (url, hash) = aza::certificate::parse_qr_payload(&qr).unwrap();
+            let bytes = http.get(url.replace("https://stream.aza.network", &old.1)).send().await.unwrap().bytes().await.unwrap();
+            assert_eq!(aza::crypto::sha256(&bytes), hash);
+            let back = if before {
+                let (node, ask) = (node.clone(), ask.clone());
+                tokio::task::spawn_blocking(move || then(&["approve", &node, &ask])[1].clone()).await.unwrap()
+            } else {
+                AzaApp::create(&node, "iPhone", 6).await.unwrap().approve_url(&ask).await.unwrap()
+            };
+            let certificate = aza::certificate::certificate_from_return_url(&back).unwrap();
+            // As the Mac asks: with a wish to wait, which this node doesn't know.
+            let collect = format!("{}/aza/certificate/{}?wait=32", old.1, mac.fingerprint().await);
+            assert_eq!(http.get(&collect).send().await.unwrap().status(), 204);
+            assert_eq!(http.post(format!("{}/aza", old.1)).body(certificate.to_bytes()).send().await.unwrap().status(), 204);
+            let answer: serde_json::Value = http.get(&collect).send().await.unwrap().json().await.unwrap();
+            mac.receive(answer["url"].as_str().unwrap().into()).await.unwrap();
+            assert!(mac.identity().await.is_some());
+        });
+    }
+}
+
+/// Runs what blocks beside the runtime the nodes are on.
+fn tokio_free<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::spawn(f).join().unwrap()
+}

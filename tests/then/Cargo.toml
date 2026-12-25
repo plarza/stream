@@ -1,0 +1,8 @@
+[package]
+name = "then"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aza-swift = { path = "../aza-swift" }
+tokio = { version = "1", features = ["full"] }
