@@ -373,6 +373,9 @@ impl StreamCore {
                 let still = store.one("SELECT 1 FROM tracks WHERE hash = ?1 AND path IS NOT NULL", [h], |_| Ok(()))?.is_some();
                 if mine && !still {
                     tx.delete("songs", h)?;
+                } else {
+                    // Another of your devices has the song still.
+                    store.run("INSERT OR IGNORE INTO arrived SELECT id FROM songs WHERE id = ?1", [h])?;
                 }
             }
             Ok(())

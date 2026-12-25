@@ -507,10 +507,6 @@ impl Library {
                 hashes.extend(tx.one("SELECT hash FROM tracks WHERE path = ?1", [p], |r| r.get::<_, Option<String>>(0))?.flatten());
                 tx.run("DELETE FROM tracks WHERE path = ?1", [p])?;
             }
-            // Another of your devices may have the song still.
-            for h in &hashes {
-                tx.run("INSERT OR IGNORE INTO arrived SELECT id FROM songs WHERE id = ?1", [h])?;
-            }
             left.tidy(tx)?;
             Ok(hashes)
         })
