@@ -94,6 +94,7 @@ struct FillArtwork: View {
             .overlay {
                 ZStack {
                     Rectangle().fill(.quaternary)
+                    if picture == nil { Image(systemName: "music.note").font(.system(size: 64, weight: .medium)).foregroundStyle(.tertiary) }
                     if let picture {
                         Image(decorative: picture.image, scale: 1).resizable().aspectRatio(contentMode: .fill)
                             .transition(.opacity.animation(.easeOut(duration: 0.35)))

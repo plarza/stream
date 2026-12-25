@@ -435,6 +435,7 @@ private struct SidebarRow<Label: View>: View {
 /// corners clear the capsule's curve.
 struct PlayerBar: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     private let height: CGFloat = 64
     private let art: CGFloat = 44
     private let artRadius: CGFloat = 10
@@ -566,7 +567,8 @@ struct PlayerBar: View {
             modeButton(.queue, "list.bullet", "Queue")
             // The route picker draws its glyph a size smaller than its frame.
             AirPlayButton()
-                .opacity(0.8)
+                // The system draws it at full strength in the dark, and dimmed as the symbols beside it already in the light.
+                .opacity(scheme == .dark ? 0.55 : 1)
                 .frame(width: 22, height: 22)
                 .frame(width: target, height: target)
             HStack(spacing: 6) {
