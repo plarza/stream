@@ -36,6 +36,10 @@ final class AudioOutput {
     /// Plays into nothing: tests and recordings are heard by nobody.
     private let muted: Bool
 
+    #if os(macOS)
+    private var noDevice: Bool { muted && AppModel.argument("-audioDevice") != "YES" }
+    #endif
+
     var volume: Double = 1 {
         didSet { sound.setVolume(volume: Float(volume)) }
     }
@@ -46,7 +50,7 @@ final class AudioOutput {
         playing = on
         stopping?.cancel()
         #if os(macOS)
-        if muted { return }
+        if noDevice { return }
         #endif
         if on { return run() }
         stopping = Task { [weak self] in
@@ -68,8 +72,9 @@ final class AudioOutput {
 
     private func connect() {
         #if os(macOS)
-        // Heard by nobody on a Mac also means that nothing is asked of his speakers.
-        if muted { return nowhere() }
+        // Heard by nobody on a Mac also means that nothing is asked of his speakers. (`-audioDevice YES`: silence, but
+        // through the device, to measure what that costs.)
+        if noDevice { return nowhere() }
         #endif
         let was = engine.isRunning || playing
         engine.stop()
@@ -174,7 +179,7 @@ final class AudioOutput {
             })
         }
         #if os(macOS)
-        if muted { return }
+        if noDevice { return }
         #endif
         // The device's rate or number of channels changed, or it's another device.
         on(.AVAudioEngineConfigurationChange, nil) { me, note in
