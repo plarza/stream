@@ -9,6 +9,7 @@ struct CollectionView: View {
     let item: Item
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var page: Page?
     /// Its songs, as they're sorted.
     @State private var songs = Listed<SongRow>()
@@ -162,7 +163,11 @@ struct CollectionView: View {
                 if item.kind != .artist {
                     if item.kind == .album, let by = page?.by {
                         Button { model.openArtist(by, source: item.source) } label: {
-                            Text(shown.subtitle).font(.callout).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
+                            HStack(spacing: 4) {
+                                Text(shown.subtitle).font(.callout.weight(.medium)).lineLimit(textSize.isAccessibilitySize ? 3 : 1).multilineTextAlignment(.leading)
+                                Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).opacity(0.6)
+                            }
+                            .foregroundStyle(.primary.opacity(0.8))
                         }
                         .buttonStyle(.textLink)
                         .accessibilityIdentifier("collection.artist")
@@ -331,6 +336,7 @@ struct CollectionView: View {
             .padding(.leading, Metrics.page)
             .padding(.trailing, Metrics.pageTrailing)
             .padding(.vertical, 8)
+            .background { if model.player.track?.id == t.id { Rectangle().fill(accent.opacity(0.12)) } }
         #if os(macOS)
         label
             .pickable(i, in: selection) { play(row, page) }
@@ -341,6 +347,7 @@ struct CollectionView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("track.\(t.title)")
             .trackMenu(t, remove: removal(row, at: i))
+            .pullToQueue(.these(ids: [t.id]))
         #endif
     }
 

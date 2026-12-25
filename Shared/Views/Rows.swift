@@ -48,11 +48,31 @@ struct TrackRow: View {
             }
             Spacer(minLength: 8)
             if !showArtist && track.downloadable { DownloadMark(id: track.id, downloaded: track.downloaded) }
-            Text(Format.time(Double(track.durationMs) / 1000))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.primary.opacity(0.6))
+            SongTime(track: track)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// How long a song is, or what's left of it while it plays.
+struct SongTime: View {
+    let track: Track
+    @Environment(AppModel.self) private var model
+    @Environment(\.onScreen) private var onScreen
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        let whole = Double(track.durationMs) / 1000
+        Group {
+            if model.player.track?.id == track.id {
+                TimelineView(.animation(minimumInterval: 1, paused: model.player.status != .playing || !onScreen)) { _ in
+                    Text("-" + Format.time(whole - min(whole, model.position()))).foregroundStyle(accent)
+                }
+            } else {
+                Text(Format.time(whole)).foregroundStyle(.primary.opacity(0.6))
+            }
+        }
+        .font(.subheadline.monospacedDigit())
     }
 }
 
@@ -148,11 +168,7 @@ struct ItemRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-            if let t = song, t.durationMs > 0 {
-                Text(Format.time(Double(t.durationMs) / 1000))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.primary.opacity(0.6))
-            }
+            if let t = song, t.durationMs > 0 { SongTime(track: t) }
         }
         .contentShape(Rectangle())
         .looksUp(item, track == nil, into: $found)
@@ -300,68 +316,79 @@ struct ItemMenu: ViewModifier {
     /// In one of your playlists: takes it out.
     var remove: (() -> Void)?
     @State private var found: Track?
-    @Environment(AppModel.self) private var model
 
     func body(content: Content) -> some View {
-        content.contextMenu {
-            Button { model.play(item) } label: { Label("Play", systemImage: "play") }
-                .accessibilityIdentifier("menu.play")
-            if item.isCollection {
-                Button { model.play(item, shuffle: true) } label: { Label("Shuffle", systemImage: "shuffle") }
-            }
-            Divider()
-            Button { Task { model.playNext(await chosen()) } } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
-                .accessibilityIdentifier("menu.playNext")
-            Button { Task { model.playLater(await chosen()) } } label: { Label("Play Later", systemImage: "text.line.last.and.arrowtriangle.forward") }
-                .accessibilityIdentifier("menu.playLater")
-            if item.kind != .artist, item.kind != .show {
-                AddToPlaylistMenu(songs: chosen).accessibilityIdentifier("menu.addToPlaylist")
-            }
-            if let remove {
-                Button(role: .destructive, action: remove) { Label("Remove from Playlist", systemImage: "minus.circle") }
-                    .accessibilityIdentifier("menu.removeFromPlaylist")
-            }
-            if let t = track ?? found {
-                Divider()
-                if t.artists.count > 1 {
-                    Menu {
-                        ForEach(t.artists, id: \.id) { a in
-                            Button(a.name) { model.openArtist(a, source: t.source) }
-                        }
-                    } label: { Label("Go to Artist", systemImage: "music.mic") }
-                } else if t.artistId != nil {
-                    Button { model.openArtist(of: t) } label: { Label("Go to Artist", systemImage: "music.mic") }
-                }
-                if t.albumId != nil {
-                    Button { model.openAlbum(of: t) } label: { Label("Go to Album", systemImage: "square.stack") }
-                }
-                #if os(macOS)
-                // Local files and downloaded songs can be revealed in Finder.
-                if (t.source == .local && !t.remote) || t.downloaded {
-                    Button { model.showInFinder(t) } label: { Label("Show in Finder", systemImage: "folder") }
-                        .accessibilityIdentifier("menu.showInFinder")
-                }
-                #endif
-            }
-            if let downloaded = downloadState {
-                Button { model.setDownloaded(item, !downloaded) } label: {
-                    Label(downloaded ? "Remove Download" : "Download", systemImage: downloaded ? "arrow.down.circle.fill" : "arrow.down.circle")
-                }
-                .accessibilityIdentifier(downloaded ? "menu.removeDownload" : "menu.download")
-            }
-            Divider()
-            let pinned = model.isPinned(item.id)
-            Button { model.togglePin(item) } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
-                .accessibilityIdentifier(pinned ? "menu.unpin" : "menu.pin")
+        content
+            .contextMenu { SongMenu(item: item, track: track ?? found, songs: songs, remove: remove) }
+            .looksUp(item, track == nil, into: $found)
+    }
+}
+
+/// What can be done with an item, for a long press or a "…".
+struct SongMenu: View {
+    let item: Item
+    var track: Track?
+    var songs: (() async -> SongList)?
+    var remove: (() -> Void)?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { model.play(item) } label: { Label("Play", systemImage: "play") }
+            .accessibilityIdentifier("menu.play")
+        if item.isCollection {
+            Button { model.play(item, shuffle: true) } label: { Label("Shuffle", systemImage: "shuffle") }
         }
-        .looksUp(item, track == nil, into: $found)
+        Divider()
+        Button { Task { model.playNext(await chosen()) } } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+            .accessibilityIdentifier("menu.playNext")
+        Button { Task { model.playLater(await chosen()) } } label: { Label("Play Later", systemImage: "text.line.last.and.arrowtriangle.forward") }
+            .accessibilityIdentifier("menu.playLater")
+        if item.kind != .artist, item.kind != .show {
+            AddToPlaylistMenu(songs: chosen).accessibilityIdentifier("menu.addToPlaylist")
+        }
+        if let remove {
+            Button(role: .destructive, action: remove) { Label("Remove from Playlist", systemImage: "minus.circle") }
+                .accessibilityIdentifier("menu.removeFromPlaylist")
+        }
+        if let t = track {
+            Divider()
+            if t.artists.count > 1 {
+                Menu {
+                    ForEach(t.artists, id: \.id) { a in
+                        Button(a.name) { model.openArtist(a, source: t.source) }
+                    }
+                } label: { Label("Go to Artist", systemImage: "music.mic") }
+            } else if t.artistId != nil {
+                Button { model.openArtist(of: t) } label: { Label("Go to Artist", systemImage: "music.mic") }
+            }
+            if t.albumId != nil {
+                Button { model.openAlbum(of: t) } label: { Label("Go to Album", systemImage: "square.stack") }
+            }
+            #if os(macOS)
+            // Local files and downloaded songs can be revealed in Finder.
+            if (t.source == .local && !t.remote) || t.downloaded {
+                Button { model.showInFinder(t) } label: { Label("Show in Finder", systemImage: "folder") }
+                    .accessibilityIdentifier("menu.showInFinder")
+            }
+            #endif
+        }
+        if let downloaded = downloadState {
+            Button { model.setDownloaded(item, !downloaded) } label: {
+                Label(downloaded ? "Remove Download" : "Download", systemImage: downloaded ? "arrow.down.circle.fill" : "arrow.down.circle")
+            }
+            .accessibilityIdentifier(downloaded ? "menu.removeDownload" : "menu.download")
+        }
+        Divider()
+        let pinned = model.isPinned(item.id)
+        Button { model.togglePin(item) } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
+            .accessibilityIdentifier(pinned ? "menu.unpin" : "menu.pin")
     }
 
     /// Whether it's downloaded, for songs and collections that can be; nil for the rest
     /// (artists, and a device's own files).
     private var downloadState: Bool? {
         switch item.kind {
-        case .track: (track ?? found).flatMap { $0.downloadable ? $0.downloaded : nil }
+        case .track: track.flatMap { $0.downloadable ? $0.downloaded : nil }
         case .album, .playlist: item.downloaded
         default: nil
         }
@@ -389,6 +416,45 @@ extension View {
         }
     }
 }
+
+#if os(iOS)
+/// A song in a page pulled to the right plays next, as a swipe does in the lists.
+private struct PullToQueue: ViewModifier {
+    let songs: SongList
+    @State private var pulled: CGFloat = 0
+    private let enough: CGFloat = 72
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: pulled)
+            .background(alignment: .leading) {
+                if pulled > 0 {
+                    Label("Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                        .opacity(pulled >= enough ? 1 : 0.6)
+                        .frame(width: pulled).frame(maxHeight: .infinity)
+                        .background(.tint)
+                        .clipped()
+                }
+            }
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onChanged { v in
+                // Up and down is the page's, and the screen's edge is Back's.
+                guard v.startLocation.x > 32, v.translation.width > 0, v.translation.width > 2 * abs(v.translation.height) || pulled > 0 else { return }
+                let before = pulled
+                pulled = min(112, v.translation.width - 24)
+                if before < enough, pulled >= enough { Haptics.tap() }
+            }.onEnded { _ in
+                if pulled >= enough { AppModel.shared.playNext(songs) }
+                withAnimation(.press) { pulled = 0 }
+            })
+            .accessibilityAction(named: "Play Next") { AppModel.shared.playNext(songs) }
+    }
+}
+
+extension View {
+    func pullToQueue(_ songs: SongList) -> some View { modifier(PullToQueue(songs: songs)) }
+}
+#endif
 
 /// A song's artists, each name opening its own page ("A, B & C" stays one line of text).
 struct ArtistLinks: View {

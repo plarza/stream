@@ -158,6 +158,62 @@ extension View {
     }
 }
 
+/// How far the song is, along the small player's edge. One animation the system runs from here to the
+/// song's end: the app does nothing for it until something changes.
+private struct ProgressLine: UIViewRepresentable {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accent) private var accent
+
+    final class Line: UIView {
+        let bar = CALayer()
+        var again: (() -> Void)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            clipsToBounds = true
+            layer.cornerRadius = 1
+            backgroundColor = .label.withAlphaComponent(0.1)
+            bar.anchorPoint = CGPoint(x: 0, y: 0.5)
+            layer.addSublayer(bar)
+            NotificationCenter.default.addObserver(self, selector: #selector(back), name: UIApplication.willEnterForegroundNotification, object: nil)
+        }
+
+        required init?(coder: NSCoder) { nil }
+        @objc private func back() { again?() }
+        override func layoutSubviews() { super.layoutSubviews(); again?() }
+    }
+
+    func makeUIView(context: Context) -> Line { Line() }
+
+    func updateUIView(_ v: Line, context: Context) {
+        let state = model.player, whole = Double(state.track?.durationMs ?? 0) / 1000
+        v.bar.backgroundColor = UIColor(accent).cgColor
+        v.again = { [weak v, model] in
+            guard let v, whole > 0 else { return }
+            let at = min(1, model.position() / whole)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            v.bar.bounds = v.bounds
+            v.bar.position = CGPoint(x: 0, y: v.bounds.midY)
+            v.bar.transform = CATransform3DMakeScale(max(at, 0.0001), 1, 1)
+            v.bar.removeAllAnimations()
+            if state.status == .playing {
+                let a = CABasicAnimation(keyPath: "transform.scale.x")
+                (a.fromValue, a.toValue) = (at, 1)
+                a.duration = whole * (1 - at)
+                a.fillMode = .forwards
+                a.isRemovedOnCompletion = false
+                // A pixel every quarter of a second or so.
+                a.preferredFrameRateRange = CAFrameRateRange(minimum: 4, maximum: 15, preferred: 8)
+                v.bar.add(a, forKey: "on")
+            }
+            CATransaction.commit()
+        }
+        v.again?()
+    }
+}
+
 /// The glass pill above the tab bar, laid out like Apple Music's: art 16pt in,
 /// title and artist beside it, then play and next in 44pt cells.
 struct MiniPlayer: View {
@@ -207,6 +263,7 @@ struct MiniPlayer: View {
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .frame(minHeight: 56)
+        .overlay(alignment: .bottom) { if t != nil { ProgressLine().frame(height: 2).padding(.horizontal, 24) } }
         .contentShape(Rectangle())
         .animation(.smooth, value: t?.id)
     }

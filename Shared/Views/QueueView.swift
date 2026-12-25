@@ -14,6 +14,7 @@ struct QueueView: View {
                 // Headers are plain rows so they share the rows' left edge.
                 HStack {
                     Text("Playing Next")
+                    amount(snapshot.upNext)
                     Spacer()
                     Button("Clear") {
                         model.core.queueClear()
@@ -31,7 +32,8 @@ struct QueueView: View {
             if !snapshot.context.isEmpty {
                 Button { model.openContext() } label: {
                     HStack(spacing: 4) {
-                        Text(snapshot.contextTitle.map { "Continue from \($0)" } ?? "Up Next").lineLimit(1)
+                        Text(snapshot.contextTitle.map { "From \($0)" } ?? "Up Next").lineLimit(1)
+                        amount(snapshot.context)
                         if model.player.contextId != nil { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).opacity(0.7) }
                     }
                 }
@@ -61,6 +63,13 @@ struct QueueView: View {
         .task(id: model.player.queueVersion) {
             withAnimation(.smooth) { snapshot = model.core.queue() }
         }
+    }
+
+    /// "7 songs · 30 min"
+    private func amount(_ songs: [QueueEntry]) -> some View {
+        let minutes = songs.reduce(0) { $0 + Int($1.track.durationMs) } / 60_000
+        return Text("\(songs.count) \(songs.count == 1 ? "song" : "songs")\(minutes > 0 ? " · \(minutes) min" : "")")
+            .font(.footnote).foregroundStyle(.white.opacity(0.7)).monospacedDigit().lineLimit(1).layoutPriority(1)
     }
 
     private func row(_ e: QueueEntry) -> some View {

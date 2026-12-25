@@ -123,6 +123,7 @@ struct NowPlayingView: View {
                 .padding(.top, reading ? 2 : 14)
                 .padding(.bottom, reading ? 6 : 18)
             bottomBar
+            if !reading { UpNext() }
         }
         // One cover, flying between the big slot and the header's: it morphs
         // continuously rather than crossfading two copies.
@@ -171,12 +172,12 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: 2) {
                 MarqueeText(text: track?.title ?? "Not Playing").font(.headline)
                 artistLink.font(.subheadline)
-                quality.padding(.top, 2)
             }
             .id(track?.id)
             .transition(.blurReplace)
             Spacer()
             addButton
+            moreButton
         }
         .padding(.bottom, 8)
         .animation(.smooth, value: track?.id)
@@ -189,12 +190,12 @@ struct NowPlayingView: View {
                     .font(.title2.weight(.bold))
                     .accessibilityIdentifier("nowPlaying.title")
                 artistLink.font(.title3)
-                quality.padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .id(track?.id)
             .transition(.blurReplace)
             addButton
+            moreButton
         }
         .animation(.smooth, value: track?.id)
     }
@@ -211,11 +212,24 @@ struct NowPlayingView: View {
         }
     }
 
-    @ViewBuilder
-    private var quality: some View {
-        if let q = track?.quality, !q.isEmpty {
-            QualityChip(text: q).accessibilityIdentifier("nowPlaying.quality")
+    /// Everything a long press on the song offers, where it can be seen.
+    private var moreButton: some View {
+        Menu {
+            if let track { SongMenu(item: track.item, track: track) }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(3)
+                .contentShape(.circle)
         }
+        .menuIndicator(.hidden)
+        .buttonStyle(.pressable)
+        .disabled(track == nil)
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("nowPlaying.more")
     }
 
     /// Adds what's playing to one of your playlists, or a new one.
@@ -373,10 +387,44 @@ struct Scrubber: View {
                     Spacer()
                     Text("-" + Format.time(duration - pos))
                 }
+                .overlay {
+                    if let q = model.player.track?.quality, !q.isEmpty {
+                        Text(q).fontWeight(.semibold).lineLimit(1).accessibilityIdentifier("nowPlaying.quality")
+                    }
+                }
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.white.opacity(dragging == nil ? 0.8 : 1))
             }
             .scaleEffect(x: dragging == nil ? 1 : 1.03, y: 1)
+        }
+    }
+}
+
+/// The song after this one. A tap shows the queue.
+private struct UpNext: View {
+    @Environment(AppModel.self) private var model
+    @State private var next: Track?
+
+    var body: some View {
+        Button { withAnimation(.player) { model.nowPlayingMode = .queue } } label: {
+            HStack(spacing: 6) {
+                if let next {
+                    Text("Next").foregroundStyle(.white.opacity(0.7))
+                    Text(next.title).fontWeight(.semibold).lineLimit(1)
+                    Text(Format.time(Double(next.durationMs) / 1000)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
+                }
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("nowPlaying.next.song")
+        .task(id: model.player.queueVersion) {
+            let q = model.core.queue()
+            next = (q.upNext.first ?? q.context.first ?? q.autoplay.first)?.track
         }
     }
 }

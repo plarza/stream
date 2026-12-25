@@ -32,11 +32,20 @@ struct ServicesList: View {
                 NavigationLink(value: page) {
                     HStack(spacing: 12) {
                         ServiceIcon(page: page)
-                        Text(page.title).foregroundStyle(.primary)
-                        Spacer(minLength: 8)
-                        Text(status(page))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        // Side by side, or one under the other where the text is too big for that.
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                Text(page.title).foregroundStyle(.primary)
+                                Spacer(minLength: 8)
+                                Text(status(page)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(page.title).foregroundStyle(.primary)
+                                Text(status(page)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.tertiary)

@@ -5,6 +5,8 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     var columns = 4
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accent) private var accent
     @Namespace private var pins
 
     var body: some View {
@@ -16,7 +18,7 @@ struct HomeView: View {
                     empty
                 }
                 if !home.pins.isEmpty {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 14) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: textSize.isAccessibilitySize ? 2 : columns), spacing: 14) {
                         ForEach(home.pins) { item in
                             pinTile(item)
                                 .accessibilityIdentifier("pin.\(item.title)")
@@ -106,6 +108,9 @@ struct HomeView: View {
         .scrollClipDisabled()
     }
 
+    /// It, or something from it, is what's on.
+    private func plays(_ item: Item) -> Bool { model.player.track != nil && (model.player.contextId == item.id || model.player.track?.id == item.id) }
+
     private func pinTile(_ item: Item) -> some View {
         link(item) {
             VStack(spacing: 6) {
@@ -114,7 +119,7 @@ struct HomeView: View {
                 }
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .bottomTrailing) {
-                    if item.kind == .track {
+                    if item.kind == .track, !plays(item) {
                         Image(systemName: "play.fill")
                             .font(.caption2)
                             .padding(6)
@@ -123,7 +128,17 @@ struct HomeView: View {
                     }
                 }
                 .playsOnHover(item)
-                Text(item.title).font(.caption.weight(.medium)).lineLimit(1).foregroundStyle(.primary)
+                .overlay(alignment: .bottomTrailing) {
+                    if plays(item) {
+                        NowPlayingBars(playing: model.player.status == .playing)
+                            .foregroundStyle(.white)
+                            .padding(7)
+                            .background(accent, in: .circle)
+                            .padding(4)
+                    }
+                }
+                Text(item.title).font(.caption.weight(.medium)).lineLimit(1)
+                    .foregroundStyle(plays(item) ? AnyShapeStyle(accent) : AnyShapeStyle(.primary))
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.title)
@@ -169,10 +184,9 @@ struct PlayButton: View {
         let current = model.player.contextId == item.id && model.player.track != nil
         let playing = current && model.player.status == .playing
         Button { if current { model.toggle() } else { model.play(item) } } label: {
-            Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
-                .font(.title2)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(current ? AnyShapeStyle(accent) : AnyShapeStyle(.primary))
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.body)
+                .foregroundStyle(current ? AnyShapeStyle(accent) : AnyShapeStyle(.primary.opacity(0.7)))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
