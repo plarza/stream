@@ -104,6 +104,8 @@ pub struct Player {
     supply: Arc<dyn Supply>,
     tell: Tell,
     bell: Arc<Bell>,
+    /// One place at a time: an older one is never noted after a newer.
+    placing: Mutex<()>,
     /// From the device's buffers to the ear, in milliseconds: long over AirPlay.
     latency: AtomicU32,
 }
@@ -170,6 +172,7 @@ impl Player {
             supply,
             tell,
             bell: Arc::default(),
+            placing: Mutex::default(),
             latency: AtomicU32::new(0),
         });
         let (weak, bell): (Weak<Player>, _) = (Arc::downgrade(&p), p.bell.clone());
@@ -304,6 +307,7 @@ impl Player {
     }
 
     fn keep_place(&self) {
+        let _one = self.placing.lock().unwrap_or_else(|e| e.into_inner());
         let place = {
             let s = self.lock();
             s.queue.current().map(|e| Event::Place { index: s.queue.current as u32, ms: self.position(&s), track: e.track.clone() })

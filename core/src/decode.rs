@@ -36,6 +36,8 @@ pub struct Decoder {
     warmup: u64,
     /// Nothing was read yet: it's at its beginning by itself.
     fresh: bool,
+    /// Frames the decoder will leave out of the first packet it's given, wherever that is.
+    skipped: u64,
     broke: Broke,
     /// The first frame wanted, counted as the file does, with its silence before the song.
     from: u64,
@@ -129,8 +131,11 @@ impl Decoder {
         // Opus asks for 80 ms (RFC 7845). More than a page of Ogg, a second as a rule: a file's last page is only counted right
         // by Symphonia when it comes from the one before. The others are themselves again within a packet.
         let warmup = if params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS { 1 << 16 } else { 0 };
+        // Before an Opus song the encoder's run-up, which its time counts and its decoder drops from the first packet it's given.
+        let skipped = if warmup > 0 { u64::from(track.delay.unwrap_or(0)) } else { 0 };
+        let edges = if warmup > 0 { Edges { lead: skipped, count: None } } else { edges };
         let tick = track.time_base.map_or(1.0 / f64::from(rate), |t| f64::from(t.numer.get()) / f64::from(t.denom.get()));
-        Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, warmup, fresh: true, broke, decoder, format, samples: vec![] })
+        Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, warmup, fresh: true, skipped, broke, decoder, format, samples: vec![] })
     }
 
     /// To this place, on the frame. A seek that fails is an error: playing from the start would
@@ -169,7 +174,7 @@ impl Decoder {
             if packet.track_id != self.track {
                 continue;
             }
-            let (mut starts, lasts) = (packet.pts.get(), packet.dur.get() as i64);
+            let mut starts = packet.pts.get();
             let decoded = match self.decoder.decode(&packet) {
                 Ok(d) => d,
                 Err(Failure::DecodeError(_)) => continue,
@@ -181,11 +186,8 @@ impl Decoder {
             // The rate a stream turns out to have, where its header said another.
             self.rate = decoded.spec().rate();
             let frames = (self.samples.len() / channels) as u64;
-            // The first packet counts from before the song, and what's before it is left out already: but for Opus, whose
-            // decoder does that when it's opened and not when it's sent back to the start.
-            if starts < 0 {
-                starts = if self.warmup > 0 { starts + (lasts - frames as i64).max(0) } else { 0 };
-            }
+            // What's before the song is left out of the first packet already.
+            starts = starts.max(0) + std::mem::take(&mut self.skipped) as i64;
             // Of these frames, those of the song and after the place asked for.
             let starts = (starts as f64 * self.tick * f64::from(self.rate)).round() as i64;
             let early = (self.from as i64 - starts).clamp(0, frames as i64) as u64;
