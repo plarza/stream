@@ -299,7 +299,7 @@ struct NowPlayingView: View {
             withAnimation(.smooth(duration: 0.5)) { visualizer.toggle() }
         } label: {
             Image(systemName: visualizer ? "waveform" : "waveform.slash")
-                .font(.system(size: NowPlayingMetrics.glyph, weight: .medium))
+                .font(.system(size: NowPlayingMetrics.glyph))
                 .contentTransition(.symbolEffect(.replace))
                 .lit(visualizer)
                 // The whole cell answers, not just the glyph.
@@ -329,14 +329,21 @@ struct NowPlayingView: View {
     }
 }
 
-private extension View {
-    /// On is a white disc with the symbol cut dark: seen at a glance on any cover, by any eye. Off is the symbol alone.
-    func lit(_ on: Bool) -> some View {
-        foregroundStyle(on ? AnyShapeStyle(.black.opacity(0.8)) : AnyShapeStyle(.white.opacity(0.8)))
-            .frame(width: 36, height: 36)
-            .background { Circle().fill(.white.opacity(0.9)).opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.6) }
+private struct Lit: ViewModifier {
+    let on: Bool
+    @Environment(\.accent) private var accent
+
+    /// On, the symbol itself lights up: the app's colour, and heavier, so colour isn't all there is to see.
+    func body(content: Content) -> some View {
+        content
+            .fontWeight(on ? .bold : .medium)
+            .foregroundStyle(on ? AnyShapeStyle(accent) : AnyShapeStyle(.white.opacity(0.7)))
             .animation(.press, value: on)
     }
+}
+
+private extension View {
+    func lit(_ on: Bool) -> some View { modifier(Lit(on: on)) }
 }
 
 enum NowPlayingMetrics {
@@ -533,7 +540,7 @@ struct Transport: View {
     private func toggle(_ symbol: String, on: Bool, label: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: NowPlayingMetrics.glyph * size, weight: on ? .semibold : .medium))
+                .font(.system(size: NowPlayingMetrics.glyph * size))
                 .lit(on)
                 .frame(width: 48 * size, height: 64 * size)
                 .contentShape(Rectangle())

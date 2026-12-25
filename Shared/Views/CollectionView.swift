@@ -337,7 +337,6 @@ struct CollectionView: View {
             .padding(.trailing, Metrics.pageTrailing)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
-            .background { if model.player.track?.id == t.id { Rectangle().fill(accent.opacity(0.12)) } }
         #if os(macOS)
         label
             .pickable(i, in: selection) { play(row, page) }
@@ -348,7 +347,6 @@ struct CollectionView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("track.\(t.title)")
             .trackMenu(t, remove: removal(row, at: i))
-            .pullToQueue(.these(ids: [t.id]), remove: removal(row, at: i))
         #endif
     }
 

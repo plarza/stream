@@ -32,6 +32,8 @@ pub struct Decoder {
     /// Seconds a tick of the file's own time takes.
     tick: f64,
     edges: Edges,
+    /// Frames before a place that have to be decoded for it to sound as it should.
+    warmup: u64,
     /// The first frame wanted, counted as the file does, with its silence before the song.
     from: u64,
     samples: Vec<f32>,
@@ -65,8 +67,10 @@ impl Decoder {
         let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow::anyhow!("no audio in the file"))?;
         let rate = params.sample_rate.unwrap_or(48_000);
         let decoder = codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).map_err(plain)?;
+        // What Opus asks for (RFC 7845): 80 ms. The others are themselves again within a packet.
+        let warmup = if params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS { 3840 } else { 0 };
         let tick = track.time_base.map_or(1.0 / f64::from(rate), |t| f64::from(t.numer.get()) / f64::from(t.denom.get()));
-        Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, decoder, format, samples: vec![] })
+        Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, warmup, decoder, format, samples: vec![] })
     }
 
     /// To this place, on the frame. A seek that fails is an error: playing from the start would
@@ -77,7 +81,7 @@ impl Decoder {
             At::Frame(n) => n,
         };
         self.from = frame + self.edges.lead;
-        let ts = Timestamp::new((self.from as f64 / (self.tick * f64::from(self.rate))) as i64);
+        let ts = Timestamp::new((self.from.saturating_sub(self.warmup) as f64 / (self.tick * f64::from(self.rate))) as i64);
         self.format.seek(SeekMode::Accurate, SeekTo::Timestamp { ts, track_id: self.track }).map_err(plain)?;
         self.decoder.reset();
         Ok(())
@@ -170,24 +174,21 @@ pub(crate) mod tests {
     #[test]
     fn three_songs_of_one_recording_are_the_recording_again_in_every_format() {
         for (name, ext) in FORMATS {
-            let mut all = vec![];
-            let mut cuts = vec![];
-            for n in 1..=3 {
-                let mut d = open(&format!("{name}{n}.{ext}"));
-                assert_eq!(d.rate, if name == "opus" { 48_000 } else { 44_100 });
-                all.extend(left(&mut d));
-                cuts.push(all.len());
-            }
             let rate = if name == "opus" { 48_000 } else { 44_100 };
-            println!("{name}: {cuts:?}");
-            assert_eq!(cuts, [32_003, 60_001, 2 * rate as usize], "{name}: as long as they were");
-            // Lossless to the bit it was cut to; lossy within what such a codec does anywhere.
-            let most = if ["flac", "alac", "wav", "aiff"].contains(&name) { 1.0 / 32_000.0 } else { 0.06 };
-            let off = |i: usize| (all[i] - wave(i, rate)).abs();
-            for cut in &cuts[..2] {
-                let worst = (cut - 256..cut + 256).map(off).fold(0.0, f32::max);
-                println!("{name}: {worst} at the cut");
-                assert!(worst <= most, "{name}: {worst} at a cut");
+            let all = 2 * rate as usize;
+            for (n, (from, to)) in [(0, 32_003), (32_003, 60_001), (60_001, all)].into_iter().enumerate() {
+                let mut d = open(&format!("{name}{}.{ext}", n + 1));
+                assert_eq!(d.rate, rate);
+                let got = left(&mut d);
+                // ffmpeg writes one frame less into these two files' last page (ffprobe says so too).
+                let whole = to - from - usize::from(name == "ogg" && n > 0);
+                assert_eq!(got.len(), whole, "{name} {n}: as long as it was");
+                // Lossless to the bit it was cut to; lossy within what such a codec does anywhere.
+                let most = if ["flac", "alac", "wav", "aiff"].contains(&name) { 1.0 / 32_000.0 } else { 0.06 };
+                let off = |i: usize| (got[i] - wave(from + i, rate)).abs();
+                let (first, last) = ((0..256).map(off).fold(0.0, f32::max), (whole - 256..whole).map(off).fold(0.0, f32::max));
+                println!("{name} {n}: {first} at the start, {last} at the end");
+                assert!(first <= most && last <= most, "{name} {n}: {first} at the start, {last} at the end");
             }
         }
     }

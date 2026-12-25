@@ -212,7 +212,7 @@ impl Device {
 
     pub fn home(&self) -> Home {
         let feed = wait(self.core.clone().home());
-        wait(feed.next()).unwrap()
+        wait(feed.next()).unwrap().unwrap()
     }
 
     pub fn pins(&self) -> Vec<String> {
@@ -221,7 +221,7 @@ impl Device {
 
     pub fn page(&self, id: &str) -> Option<Page> {
         let feed = wait(self.core.clone().page(id.into()));
-        wait(async { tokio::time::timeout(Duration::from_millis(500), feed.next()).await.ok().flatten() })
+        wait(async { tokio::time::timeout(Duration::from_millis(500), feed.next()).await.ok()?.unwrap() })
     }
 
     pub fn play(&self, list: SongList, key: Option<String>) {

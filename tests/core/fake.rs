@@ -79,7 +79,7 @@ impl Fake {
     }
 
     pub fn requests(&self, prefix: &str) -> usize {
-        self.held(world).requests.iter().filter(|r| r.contains(prefix)).count()
+        self.lock().requests.iter().filter(|r| r.contains(prefix)).count()
     }
 }
 

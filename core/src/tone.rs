@@ -284,7 +284,13 @@ mod tests {
         whole.extend_from_slice(t.finish());
         assert!(whole == out);
         // And the tone it should be: the filter puts it a part of a frame off, always the same.
-        let best = (-20..=20).map(|d| clean(&out[4096..out.len() - 4096], 2048.0 + f64::from(d) / 20.0, 997.0, 48_000.0)).fold(0.0, f64::max);
+        let off = |d: f64| clean(&out[4096..out.len() - 4096], 2048.0 + d, 997.0, 48_000.0);
+        let (mut at, mut step) = (0.0, 0.5);
+        while step > 1e-7 {
+            at = [at - step, at, at + step].into_iter().max_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap();
+            step /= 2.0;
+        }
+        let best = off(at);
         assert!(best > 90.0, "{best} dB");
     }
 
