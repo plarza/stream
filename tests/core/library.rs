@@ -268,3 +268,24 @@ fn it_all_works_without_a_network_or_an_account() {
     assert_eq!(r.items[0].title, "Tunnel");
     assert_eq!(r.problems.iter().map(|p| p.service).collect::<Vec<_>>(), [Service::Spotify, Service::SoundCloud]);
 }
+
+#[test]
+fn every_row_of_a_list_can_be_read_by_its_place() {
+    let d = Device::mac();
+    for order in [SongOrder::default(), SongOrder { sort: SongSort::Length, reversed: true, find: "n".into() }] {
+        let all: Vec<_> = d.core.listed(SongList::Uploads, order.clone()).into_iter().map(|(k, _)| Some(k)).collect();
+        let placed = d.core.placed_songs(SongList::Uploads, order);
+        let keys = |at, count| placed.rows(at, count).into_iter().map(|r| r.map(|r| r.key)).collect::<Vec<_>>();
+        // Before every key is known, and after.
+        for _ in 0..2 {
+            assert_eq!(placed.count() as usize, all.len());
+            assert_eq!((keys(0, 64), keys(2, 3), keys(99, 4)), (all.clone(), all[2..5].to_vec(), vec![]));
+            wait(placed.learn());
+        }
+    }
+    let shelf = d.core.placed_items(Shelf::UploadedAlbums, String::new());
+    wait(shelf.learn());
+    assert_eq!(shelf.rows(0, 64).into_iter().flatten().map(|i| i.title).collect::<Vec<_>>(), d.names(Shelf::UploadedAlbums));
+    let album = d.item(Shelf::UploadedAlbums, "Night Drive");
+    assert_eq!(d.core.page_now(album.id.clone()), d.page(&album.id));
+}

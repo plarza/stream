@@ -19,6 +19,7 @@ mod lyrics;
 mod matching;
 mod mp4;
 mod old_node;
+mod placed;
 mod output;
 mod pages;
 mod player;

@@ -57,8 +57,7 @@ impl StreamCore {
 
     /// The days of [`history`](Self::history), newest first: where each begins.
     pub async fn history_days(&self) -> Vec<HistoryDay> {
-        let sql = "SELECT date(at, 'unixepoch', 'localtime') AS day, count(*) FROM plays GROUP BY day ORDER BY day DESC";
-        self.lib.read(|db| db.query(sql, (), |r| Ok(HistoryDay { day: r.get(0)?, plays: r.get(1)? })))
+        days(&self.lib)
     }
 
     pub async fn home(self: Arc<Self>) -> Arc<HomeFeed> {
@@ -511,6 +510,11 @@ impl Sound {
     }
 }
 
+pub(crate) fn days(lib: &crate::library::Library) -> Vec<HistoryDay> {
+    let sql = "SELECT date(at, 'unixepoch', 'localtime') AS day, count(*) FROM plays GROUP BY day ORDER BY day DESC";
+    lib.read(|db| db.query(sql, (), |r| Ok(HistoryDay { day: r.get(0)?, plays: r.get(1)? })))
+}
+
 fn all(sql: &str, values: Vec<aza_store::rusqlite::types::Value>, key: &str) -> View {
     View::new(Query::new(sql, values).key(key).oldest(key), Window::At { offset: 0, limit: 1024 })
 }
@@ -572,16 +576,7 @@ pub struct PageFeed {
 impl PageFeed {
     /// The page as it's known here, then each time it changed. It waits while nothing is known.
     pub async fn next(&self) -> Answer<Option<Page>> {
-        let page = |c: &StreamCore| {
-            let (id, prefs) = (self.id.clone(), c.prefs());
-            let mut p = c.lib.read(move |db| lists::page(db, &id, &prefs))?;
-            p.current = lock(&c.downloads).status().current.filter(|_| p.coming > 0);
-            if self.id.starts_with(crate::playlists::PREFIX) {
-                p.copies = c.copies_of(&self.id);
-            }
-            Some(p)
-        };
-        Ok(self.feed.next(page).await)
+        Ok(self.feed.next(|c| PageFeed::read(c, &self.id)).await)
     }
 
     /// Asks its service for it. An error only matters while there's no page.
@@ -594,6 +589,18 @@ impl PageFeed {
             return Err(CoreError::NotFound);
         }
         Ok(())
+    }
+}
+
+impl PageFeed {
+    pub(crate) fn read(c: &StreamCore, id: &str) -> Option<Page> {
+        let (of, prefs) = (id.to_owned(), c.prefs());
+        let mut p = c.lib.read(move |db| lists::page(db, &of, &prefs))?;
+        p.current = lock(&c.downloads).status().current.filter(|_| p.coming > 0);
+        if id.starts_with(crate::playlists::PREFIX) {
+            p.copies = c.copies_of(id);
+        }
+        Some(p)
     }
 }
 

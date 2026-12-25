@@ -39,7 +39,9 @@ class StreamUITestCase: XCTestCase {
         app = XCUIApplication()
         // Pairs only: AppKit reads `-key value`, and a bare flag before a pair hides the window.
         let spotify = FakeSpotify.shared
-        app.launchArguments = ["-musicFolder", Self.library, "-uiTesting", "YES",
+        // A library from before, instead of the fixture's songs: TEST_RUNNER_STREAM_DATA=<folder with data and cache>.
+        let before = ProcessInfo.processInfo.environment["STREAM_DATA"]
+        app.launchArguments = (before.map { ["-dataFolder", $0] } ?? ["-musicFolder", Self.library]) + ["-uiTesting", "YES",
                                "-spotifyAccounts", spotify.accountsURL, "-spotifyApi", spotify.apiURL,
                                "-signInAnswered", "YES"]
         // Signed in to the sample profile, so the profile button shows a picture in screenshots.
