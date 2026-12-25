@@ -260,12 +260,16 @@ struct OwnPlaylistMenu: View {
             Divider()
             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete Playlist", systemImage: "trash") }
         } label: {
-            Image(systemName: "ellipsis").font(.title3)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            #if os(iOS)
+            Image(systemName: "ellipsis")
+            #else
+            Image(systemName: "ellipsis").font(.title3).cell(.trailing)
+            #endif
         }
         .menuIndicator(.hidden)
+        #if os(macOS)
         .buttonStyle(.plain)
+        #endif
         .accessibilityLabel("More")
         .accessibilityIdentifier("playlist.more")
         .alert("Rename Playlist", isPresented: $renaming) {

@@ -16,6 +16,9 @@ struct CollectionView: View {
     @State private var palette: Palette = .fallback
     @State private var error: String?
     @State private var showCover = false
+    #if os(iOS)
+    @State private var titleGone = false
+    #endif
     /// Artist pages: the release kind picked, or nil for all of them.
     @State private var releaseFilter: ReleaseKind?
     @State private var bioExpanded = false
@@ -57,7 +60,7 @@ struct CollectionView: View {
                     if dl.active {
                         Text(dl.text)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary.opacity(0.6))
                             .contentTransition(.numericText())
                             .padding(.horizontal, Metrics.page)
                             .padding(.top, -6)
@@ -70,7 +73,7 @@ struct CollectionView: View {
                     if !page.releases.isEmpty { releases(page) }
                     if let info = page.artist { about(info) }
                     if let d = page.description, item.kind != .artist {
-                        Text(d).font(.footnote).foregroundStyle(.secondary).padding(Metrics.page)
+                        Text(d).font(.footnote).foregroundStyle(.primary.opacity(0.6)).padding(Metrics.page)
                     }
                 } else if let error {
                     ContentUnavailableView("Couldn’t load", systemImage: "exclamationmark.triangle", description: Text(error))
@@ -107,6 +110,23 @@ struct CollectionView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        // The bar says what the page is once its own title has gone by.
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 140 } action: { _, gone in
+            withAnimation(.smooth(duration: 0.2)) { titleGone = gone }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(shown.title).font(.headline).lineLimit(1).opacity(titleGone ? 1 : 0).accessibilityHidden(!titleGone)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if item.isOwnPlaylist {
+                    OwnPlaylistMenu(item: shown, copies: page?.copies ?? []) { dismiss() }
+                } else {
+                    Menu("More", systemImage: "ellipsis") { SongMenu(item: shown) }.accessibilityIdentifier("collection.more")
+                }
+            }
+        }
+        .tint(.primary)
         #endif
         #if os(iOS)
         .fullScreenCover(isPresented: $showCover) {
@@ -141,7 +161,7 @@ struct CollectionView: View {
     #if os(macOS)
     private static let cover: CGFloat = 200
     #else
-    private static let cover: CGFloat = 132
+    private static let cover: CGFloat = 140
     #endif
 
     private var shown: Item { page?.item ?? item }
@@ -163,11 +183,8 @@ struct CollectionView: View {
                 if item.kind != .artist {
                     if item.kind == .album, let by = page?.by {
                         Button { model.openArtist(by, source: item.source) } label: {
-                            HStack(spacing: 4) {
-                                Text(shown.subtitle).font(.callout.weight(.medium)).lineLimit(textSize.isAccessibilitySize ? 3 : 1).multilineTextAlignment(.leading)
-                                Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).opacity(0.6)
-                            }
-                            .foregroundStyle(.primary.opacity(0.8))
+                            Text(shown.subtitle).font(.callout).foregroundStyle(.primary.opacity(0.75))
+                                .lineLimit(textSize.isAccessibilitySize ? 3 : 1).multilineTextAlignment(.leading)
                         }
                         .buttonStyle(.textLink)
                         .accessibilityIdentifier("collection.artist")
@@ -177,7 +194,7 @@ struct CollectionView: View {
                     }
                 }
                 if let page {
-                    Text(page.detail).font(.caption).foregroundStyle(.primary.opacity(0.7))
+                    Text(page.detail).font(.caption).foregroundStyle(.primary.opacity(0.65))
                     if item.isOwnPlaylist {
                         PlaylistCopiesRow(copies: page.copies).padding(.top, 4)
                     }
@@ -198,7 +215,7 @@ struct CollectionView: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: Self.wide ? 18 : 0) {
             // This page is what's playing: the button pauses and resumes it, as Spotify's does.
             let isContext = model.player.contextId == item.id && model.player.track != nil
             let playing = isContext && model.player.status == .playing
@@ -215,10 +232,11 @@ struct CollectionView: View {
             .buttonStyle(.pressable)
             .accessibilityLabel(playing ? "Pause" : "Play")
             .accessibilityIdentifier("collection.play")
+            .padding(.trailing, Self.wide ? 0 : 10)
             if item.kind != .show {
                 Button {
                     model.play(item.songs, order, from: shown, shuffle: true)
-                } label: { Image(systemName: "shuffle").font(.title3).target() }
+                } label: { Image(systemName: "shuffle").font(.title3).cell() }
                     .buttonStyle(.pressable)
                     .accessibilityLabel("Shuffle")
                     .accessibilityIdentifier("collection.shuffle")
@@ -227,27 +245,29 @@ struct CollectionView: View {
                 let saved = page?.saved == true
                 Button { setSaved(!saved) } label: {
                     Image(systemName: saved ? "checkmark.circle.fill" : "plus.circle").font(.title3)
-                        .contentTransition(.symbolEffect(.replace)).target()
+                        .contentTransition(.symbolEffect(.replace)).cell()
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel(saved ? "Remove from Library" : "Add to Library")
                 .accessibilityIdentifier("collection.save")
             }
+            if item.kind != .artist, item.kind != .show, let page, page.canDownload > 0 {
+                downloadButton(page)
+            }
             let pinned = model.isPinned(item.id)
             Button { model.togglePin(shown) } label: {
                 Image(systemName: pinned ? "pin.fill" : "pin").font(.title3)
-                    .contentTransition(.symbolEffect(.replace)).target()
+                    .contentTransition(.symbolEffect(.replace)).cell()
             }
             .buttonStyle(.pressable)
             .accessibilityLabel(pinned ? "Unpin" : "Pin")
             .accessibilityIdentifier("collection.pin")
-            if item.kind != .artist, item.kind != .show, let page, page.canDownload > 0 {
-                downloadButton(page)
-            }
             Spacer()
-            // In the page, not the toolbar: the Mac window has none to show it in.
             if item.kind != .show { sortMenu }
+            #if os(macOS)
+            // In the page: the Mac window has no toolbar to show it in.
             if item.isOwnPlaylist { OwnPlaylistMenu(item: shown, copies: page?.copies ?? []) { dismiss() } }
+            #endif
         }
         .fixedRow()
         .foregroundStyle(.primary)
@@ -284,7 +304,7 @@ struct CollectionView: View {
                 }
             }
             .frame(width: 24, height: 24)
-            .target()
+            .cell()
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(dl.active ? "Stop downloading" : all ? "Remove download" : "Download")
@@ -333,9 +353,11 @@ struct CollectionView: View {
         let t = row.track
         let label = TrackRow(track: t, showArt: item.kind != .album, number: item.kind == .album ? Int(t.trackNumber == 0 ? UInt32(i + 1) : t.trackNumber) : nil,
                              showArtist: item.kind != .album || t.artist != page.item.subtitle, showAlbum: Self.wide && item.kind == .playlist)
+            #if os(macOS)
             .padding(.leading, Metrics.page)
             .padding(.trailing, Metrics.pageTrailing)
-            .padding(.vertical, 8)
+            #endif
+            .padding(.vertical, item.kind == .album ? 4 : 6)
             .frame(minHeight: 44)
         #if os(macOS)
         label
@@ -343,10 +365,12 @@ struct CollectionView: View {
             .accessibilityIdentifier("track.\(t.title)")
             .trackMenu(t, songs: { await picked(or: i) }, remove: removal(row, at: i))
         #else
-        Button { play(row, page) } label: { label }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("track.\(t.title)")
-            .trackMenu(t, remove: removal(row, at: i))
+        SwipeRow(next: { model.playNext(.these(ids: [t.id])) }, remove: removal(row, at: i)) {
+            Button { play(row, page) } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("track.\(t.title)")
+                .trackMenu(t, remove: removal(row, at: i))
+        }
         #endif
     }
 
@@ -440,7 +464,7 @@ struct CollectionView: View {
             if let bio = info.biography {
                 Text(bio)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(bioExpanded ? nil : 4)
                     .onTapGesture { withAnimation(.smooth) { bioExpanded.toggle() } }
                     .accessibilityIdentifier("artist.bio")
@@ -463,7 +487,7 @@ struct CollectionView: View {
                         HStack {
                             Text(c.country.isEmpty ? c.city : "\(c.city), \(c.country)")
                             Spacer()
-                            Text(c.listeners.formatted()).monospacedDigit().foregroundStyle(.secondary)
+                            Text(c.listeners.formatted()).monospacedDigit().foregroundStyle(.primary.opacity(0.6))
                         }
                         .font(.callout)
                     }
@@ -478,7 +502,7 @@ struct CollectionView: View {
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value).font(.headline.monospacedDigit())
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.caption).foregroundStyle(.primary.opacity(0.6))
         }
     }
 
@@ -525,7 +549,7 @@ struct EpisodeRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(Self.date(episode.released))
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.6))
             Text(episode.track.title)
                 .font(.headline)
                 .foregroundStyle(playing ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
@@ -534,7 +558,7 @@ struct EpisodeRow: View {
             if !episode.description.isEmpty {
                 Text(episode.description)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
@@ -554,7 +578,7 @@ struct EpisodeRow: View {
                     Text(Self.minutes(episode.track.durationMs)).font(.caption.weight(.medium))
                 }
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary.opacity(0.6))
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -631,9 +655,7 @@ struct SortMenu: View {
             Divider()
             Toggle("Reverse", isOn: $reversed.animation(.smooth))
         } label: {
-            Image(systemName: "arrow.up.arrow.down").font(.title3)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            Image(systemName: "arrow.up.arrow.down").font(.title3).cell(.trailing)
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -653,7 +675,7 @@ struct ReleaseTile: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).font(.footnote.weight(.medium)).lineLimit(1)
-                Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(item.subtitle).font(.caption).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
             }
         }
         .foregroundStyle(.primary)

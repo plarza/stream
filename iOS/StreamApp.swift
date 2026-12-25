@@ -54,6 +54,7 @@ struct RootView: View {
                         .profileButton { model.showSettings = true }
                         .destinations()
                 }
+                .modifier(Floor())
             }
             Tab("Library", systemImage: "square.stack.fill", value: .library) {
                 NavigationStack(path: $libraryPath) {
@@ -62,6 +63,7 @@ struct RootView: View {
                         .profileButton { model.showSettings = true }
                         .destinations()
                 }
+                .modifier(Floor())
             }
             Tab(value: .search, role: .search) {
                 NavigationStack(path: $searchPath) {
@@ -70,6 +72,7 @@ struct RootView: View {
                         .profileButton { model.showSettings = true }
                         .destinations()
                 }
+                .modifier(Floor())
                 // Always showing: by default it's a drawer under the title that scrolls
                 // away and comes back collapsed. (On the TabView it shows on every tab.)
                 .searchable(text: $search.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
@@ -158,6 +161,21 @@ extension View {
     }
 }
 
+/// The page goes over into its own ground before the small player, so nothing is read through the glass or shows
+/// past its ends.
+private struct Floor: ViewModifier {
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [Color(.systemBackground).opacity(0), Color(.systemBackground)], startPoint: .top, endPoint: .bottom).frame(height: 32)
+                Color(.systemBackground).frame(height: 1).background(Color(.systemBackground), ignoresSafeAreaEdges: .bottom)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 /// The glass pill above the tab bar, laid out like Apple Music's: art 16pt in,
 /// title and artist beside it, then play and next in 44pt cells.
 struct MiniPlayer: View {
@@ -170,13 +188,14 @@ struct MiniPlayer: View {
             art(t)
             VStack(alignment: .leading, spacing: 0) {
                 MarqueeText(text: t?.title ?? "Not Playing")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("mini.title")
                 if let a = t?.artist {
-                    Text(a).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(a).font(.footnote).foregroundStyle(.primary.opacity(0.65)).lineLimit(1)
                 }
             }
-            .padding(.leading, 10)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .padding(.leading, 12)
             .id(t?.id)
             .transition(.blurReplace)
             Spacer(minLength: 4)
@@ -204,8 +223,9 @@ struct MiniPlayer: View {
             .accessibilityLabel("Next")
             .accessibilityIdentifier("mini.next")
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
+        // The cover stands clear of the capsule's curve, as far in as the last symbol is.
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
         .frame(minHeight: 56)
         .contentShape(Rectangle())
         .animation(.smooth, value: t?.id)
@@ -214,14 +234,14 @@ struct MiniPlayer: View {
     @ViewBuilder
     private func art(_ t: Track?) -> some View {
         if let t {
-            ArtworkView(url: t.art, size: 38, cornerRadius: 7)
+            ArtworkView(url: t.art, size: 32)
         } else {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(.quaternary)
-                .frame(width: 38, height: 38)
+                .frame(width: 32, height: 32)
                 .overlay {
                     Image(systemName: "music.note")
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
         }

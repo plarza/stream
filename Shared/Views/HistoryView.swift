@@ -70,18 +70,21 @@ struct HistoryView: View {
                     ForEach(day.rows, id: \.self) { i in
                         Group {
                             if let p = plays[i] {
-                                Button { model.play(p.track.item) } label: { HistoryRow(play: p) }
-                                    .buttonStyle(.plain)
-                                    .disabled(!p.playable)
-                                    .trackMenu(p.track)
-                                    .queueSwipe(.these(ids: [p.track.id]))
-                                    .accessibilityIdentifier("history.\(p.track.title)")
+                                SwipeRow { model.playNext(.these(ids: [p.track.id])) } row: {
+                                    Button { model.play(p.track.item) } label: { HistoryRow(play: p) }
+                                        .buttonStyle(.plain)
+                                        .disabled(!p.playable)
+                                        .trackMenu(p.track)
+                                        .accessibilityIdentifier("history.\(p.track.title)")
+                                }
                             } else {
                                 Color.clear.frame(height: 48)
                             }
                         }
                         .onAppear { plays.appear(i) }
                         .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear)
                     }
                 }
             }
@@ -119,18 +122,18 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack(spacing: Metrics.artGap) {
-            PlayingArt(id: play.track.id, url: play.track.art)
+            ArtworkView(url: play.track.art, size: 48)
             VStack(alignment: .leading, spacing: 2) {
                 SongTitle(id: play.track.id, title: play.track.title)
                 Text("\(play.track.artist) · \(play.device)")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             Text(Date(timeIntervalSince1970: TimeInterval(play.playedAt)), format: .dateTime.hour().minute())
                 .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.primary.opacity(0.55))
         }
         .opacity(play.playable ? 1 : 0.45)
         .contentShape(Rectangle())

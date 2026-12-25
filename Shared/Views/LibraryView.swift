@@ -244,25 +244,28 @@ struct SectionView: View {
     private var list: some View {
         List {
             if !section.parts.isEmpty {
-                pills.listRowSeparator(.hidden)
+                pills.listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 8, leading: Metrics.page, bottom: 8, trailing: Metrics.page))
             }
             if section == .downloaded {
-                DownloadQueueView().listRowSeparator(.hidden)
+                DownloadQueueView().listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 8, leading: Metrics.page, bottom: 8, trailing: Metrics.page))
             }
             ForEach(songs.places) { place in
                 Group {
                     if let row = songs[place.at] {
-                        Button { play(row) } label: { ItemRow(item: row.track.item, track: row.track) }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("row.\(row.track.title)")
-                            .trackMenu(row.track)
-                            .queueSwipe(.these(ids: [row.track.id]))
+                        SwipeRow { model.playNext(.these(ids: [row.track.id])) } row: {
+                            Button { play(row) } label: { ItemRow(item: row.track.item, track: row.track) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("row.\(row.track.title)")
+                                .trackMenu(row.track)
+                        }
                     } else {
                         Color.clear.frame(height: 48)
                     }
                 }
                 .onAppear { songs.appear(place.at) }
                 .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                .listRowBackground(Color.clear)
             }
         }
         .listStyle(.plain)
@@ -373,7 +376,7 @@ struct GridTile: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
                 if !artist {
-                    Text(item.subtitle).font(.footnote).foregroundStyle(.secondary)
+                    Text(item.subtitle).font(.footnote).foregroundStyle(.primary.opacity(0.6))
                 }
             }
             .lineLimit(1)

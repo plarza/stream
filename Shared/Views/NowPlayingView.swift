@@ -1,5 +1,4 @@
 import StreamBindings
-import AzaUI
 import AVKit
 import SwiftUI
 
@@ -8,12 +7,9 @@ import SwiftUI
 /// scrubber and transport on the blurred art.
 struct NowPlayingView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var calm
     @Namespace private var art
     @AppStorage("visualizer") private var visualizer = true
-    /// Reading along, the buttons are away until he touches the words.
-    @State private var away = false
-    @State private var touches = 0
-    var compact = false
 
     private var track: Track? { model.player.track }
     private var playing: Bool { model.player.status == .playing }
@@ -26,7 +22,7 @@ struct NowPlayingView: View {
                 if visualizer { NowPlayingVisualizer(url: track?.art).transition(.opacity) }
                 VStack(spacing: 0) {
                     #if os(iOS)
-                    Capsule().fill(.white.opacity(0.35)).frame(width: 38, height: 5).padding(.top, 8)
+                    Capsule().fill(.white.opacity(0.35)).frame(width: 36, height: 5).padding(.top, 8)
                     #else
                     // Room for the window's close chevron above.
                     Color.clear.frame(height: 40)
@@ -40,7 +36,6 @@ struct NowPlayingView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, Metrics.nowPlaying)
-                .padding(.bottom, 12)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -57,98 +52,64 @@ struct NowPlayingView: View {
     }
 
     private func sideBySide(height: CGFloat) -> some View {
-        let cover = max(160, min(400, height - 380))
+        let cover = max(160, min(400, height - 400))
         return HStack(alignment: .center, spacing: 72) {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 artSlot(cover)
                 titleRow.padding(.top, 28)
-                Scrubber().padding(.top, 22)
-                Transport().padding(.top, 14).padding(.bottom, 18)
-                bottomBar
+                controls.padding(.top, 24)
                 Spacer(minLength: 0)
             }
             .frame(width: 420)
             .overlay { self.cover(size: cover, expanded: true) }
-            panel
-                .frame(maxWidth: 640)
+            panel.frame(maxWidth: 640)
         }
         .animation(.player, value: model.nowPlayingMode)
     }
 
-    /// The lyrics or the queue, fading at its edges.
-    private var panel: some View {
-        Group {
-            if model.nowPlayingMode == .lyrics { LyricsView(track: track) { touches += 1 } } else { QueueView() }
-        }
-        .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .bottom)), removal: .opacity))
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-    }
-
-    /// What's playing from, and the way back there.
-    @ViewBuilder
-    private var source: some View {
-        if let title = model.player.contextTitle, model.player.contextId != nil, title != track?.album || track?.albumId != model.player.contextId {
-            Button { model.openContext() } label: {
-                Text("From \(title)").font(.footnote.weight(.semibold)).lineLimit(1)
-                    .foregroundStyle(.white.opacity(0.8))
-                    .padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.pressable)
-            .accessibilityIdentifier("nowPlaying.source")
-        }
-    }
-
-    @ViewBuilder
     private func content(width: CGFloat, height: CGFloat) -> some View {
         let mode = model.nowPlayingMode
-        // Leave room for the title, scrubber and controls below.
-        let big = max(160, min(width - Metrics.coverInset * 2, height - 400))
-        VStack(spacing: 0) {
+        // As wide as the text and the line, unless the screen is too short for that.
+        let big = max(160, min(width, height - 392))
+        return VStack(spacing: 0) {
             if mode == .artwork {
-                source.padding(.top, 4)
-                Spacer(minLength: 12)
+                Spacer(minLength: 0)
                 artSlot(big)
-                Spacer(minLength: 20)
+                Spacer(minLength: 0)
                 titleRow
                     .transition(.opacity)
             } else {
                 compactHeader
-                    .padding(.top, 18)
+                    .padding(.top, 16)
                     .transition(.opacity)
                 panel
             }
-            // Reading, the words get the room; every control stays where the thumb knows it.
-            let reading = mode != .artwork
-            Scrubber()
-                .padding(.top, reading ? 8 : 22)
-            if !(away && mode == .lyrics) {
-                VStack(spacing: 0) {
-                    Transport(size: reading ? 0.8 : 1)
-                        .padding(.top, reading ? 2 : 14)
-                        .padding(.bottom, reading ? 6 : 18)
-                    bottomBar
-                    if !reading { UpNext() }
-                }
-                .transition(.opacity)
-            }
+            // The same block in the same place, whatever is above it.
+            controls.padding(.top, mode == .artwork ? 24 : 0)
         }
         // One cover, flying between the big slot and the header's: it morphs
         // continuously rather than crossfading two copies.
         .overlay { cover(size: mode == .artwork ? big : smallArt, expanded: mode == .artwork) }
-        .animation(.player, value: mode)
-        #if os(iOS)
-        .task(id: Reading(on: mode == .lyrics && playing && model.lyricsShown == track?.id, touches: touches)) {
-            withAnimation(.smooth) { away = false }
-            // Never for someone who finds the buttons by ear or with a switch.
-            guard mode == .lyrics, playing, !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
-            try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled { withAnimation(.smooth(duration: 0.6)) { away = true } }
-        }
-        #endif
+        .animation(calm ? .smooth(duration: 0.2) : .player, value: mode)
     }
 
-    private struct Reading: Equatable { var on: Bool, touches: Int }
+    /// The lyrics or the queue, gone before they reach the line.
+    private var panel: some View {
+        Group {
+            if model.nowPlayingMode == .lyrics { LyricsView(track: track) } else { QueueView() }
+        }
+        .frame(maxHeight: .infinity)
+        .transition(.opacity)
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 16)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 48)
+                Color.clear.frame(height: 16)
+            }
+        }
+    }
 
     /// Where the cover sits in the current layout.
     private func artSlot(_ size: CGFloat) -> some View {
@@ -162,7 +123,7 @@ struct NowPlayingView: View {
             // Next comes in from the right, Previous from the left, as a swipe across it does.
             FillArtwork(url: track?.art)
                 .id(track?.id)
-                .transition(.push(from: model.wentBack ? .leading : .trailing))
+                .transition(calm ? .opacity : .push(from: model.wentBack ? .leading : .trailing))
         }
             .animation(.smooth(duration: 0.4), value: track?.id)
             .clipShape(RoundedRectangle(cornerRadius: Metrics.radius(for: size), style: .continuous))
@@ -192,35 +153,35 @@ struct NowPlayingView: View {
     }
 
     private var compactHeader: some View {
-        HStack(spacing: Metrics.artGap) {
+        HStack(spacing: 14) {
             artSlot(smallArt)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 MarqueeText(text: track?.title ?? "Not Playing").font(.headline)
                 artistLink.font(.subheadline)
             }
             .id(track?.id)
             .transition(.blurReplace)
-            Spacer()
+            Spacer(minLength: 8)
             addButton
-            moreButton
         }
-        .padding(.bottom, 8)
         .animation(.smooth, value: track?.id)
     }
 
     private var titleRow: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 MarqueeText(text: track?.title ?? "Not Playing")
                     .font(.title2.weight(.bold))
                     .accessibilityIdentifier("nowPlaying.title")
                 artistLink.font(.title3)
+                if let q = track?.quality, !q.isEmpty {
+                    QualityChip(text: q).padding(.top, 4).accessibilityIdentifier("nowPlaying.quality")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .id(track?.id)
             .transition(.blurReplace)
             addButton
-            moreButton
         }
         .animation(.smooth, value: track?.id)
     }
@@ -237,35 +198,14 @@ struct NowPlayingView: View {
         }
     }
 
-    /// Everything a long press on the song offers, where it can be seen.
-    private var moreButton: some View {
-        Menu {
-            if let track { SongMenu(item: track.item, track: track) }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 38, height: 38)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .padding(3)
-                .contentShape(.circle)
-        }
-        .menuIndicator(.hidden)
-        .buttonStyle(.pressable)
-        .disabled(track == nil)
-        .accessibilityLabel("More")
-        .accessibilityIdentifier("nowPlaying.more")
-    }
-
     /// Adds what's playing to one of your playlists, or a new one.
     private var addButton: some View {
         AddToPlaylistMenu(songs: { .these(ids: track.map { [$0.id] } ?? []) }) {
             Image(systemName: "plus")
-                .font(.title3.weight(.semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 38, height: 38)
+                .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
-                .padding(3)
                 .contentShape(.circle)
         }
         .buttonStyle(.pressable)
@@ -274,22 +214,40 @@ struct NowPlayingView: View {
         .accessibilityIdentifier("nowPlaying.addToPlaylist")
     }
 
-    private var bottomBar: some View {
-        HStack(spacing: 0) {
-            modeButton(.lyrics, symbol: "quote.bubble").accessibilityLabel("Lyrics").accessibilityIdentifier("nowPlaying.lyrics")
-            Spacer()
-            // The route picker draws its glyph about half the size of its frame.
-            AirPlayButton()
-                .frame(width: NowPlayingMetrics.glyph * 2, height: NowPlayingMetrics.glyph * 2)
-                .frame(width: 64, height: 48)
-            Spacer()
-            visualizerButton
-            Spacer()
-            modeButton(.queue, symbol: "list.bullet").accessibilityLabel("Queue").accessibilityIdentifier("nowPlaying.queue")
+    private var controls: some View {
+        VStack(spacing: 0) {
+            Scrubber()
+            Transport().padding(.top, 14)
+            // Five columns, as the transport's: the outer symbols start at the margin.
+            HStack(spacing: 0) {
+                modeButton(.lyrics, symbol: "quote.bubble", align: .leading).accessibilityLabel("Lyrics").accessibilityIdentifier("nowPlaying.lyrics")
+                Spacer(minLength: 0)
+                visualizerButton
+                Spacer(minLength: 0)
+                // The route picker draws its glyph about half the size of its frame.
+                AirPlayButton().frame(width: 40, height: 40).frame(width: 64, height: 44)
+                Spacer(minLength: 0)
+                moreButton
+                Spacer(minLength: 0)
+                modeButton(.queue, symbol: "list.bullet", align: .trailing).accessibilityLabel("Queue").accessibilityIdentifier("nowPlaying.queue")
+            }
+            .padding(.top, 14)
+            .padding(.bottom, 12)
         }
-        .font(.system(size: NowPlayingMetrics.glyph, weight: .medium))
-        .foregroundStyle(.white.opacity(0.7))
-        .padding(.horizontal, 28)
+    }
+
+    /// Everything a long press on the song offers, where it can be seen.
+    private var moreButton: some View {
+        Menu {
+            if let track { SongMenu(item: track.item, track: track) }
+        } label: {
+            LitSymbol("ellipsis", on: false)
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.pressable)
+        .disabled(track == nil)
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("nowPlaying.more")
     }
 
     /// Aurora on and off, right where you see it.
@@ -298,13 +256,7 @@ struct NowPlayingView: View {
             Haptics.tap()
             withAnimation(.smooth(duration: 0.5)) { visualizer.toggle() }
         } label: {
-            Image(systemName: visualizer ? "waveform" : "waveform.slash")
-                .font(.system(size: NowPlayingMetrics.glyph))
-                .contentTransition(.symbolEffect(.replace))
-                .lit(visualizer)
-                // The whole cell answers, not just the glyph.
-                .frame(width: 64, height: 48)
-                .contentShape(Rectangle())
+            LitSymbol("waveform", on: visualizer)
         }
         .buttonStyle(.pressable)
         .accessibilityLabel("Visualizer")
@@ -312,43 +264,40 @@ struct NowPlayingView: View {
         .accessibilityIdentifier("nowPlaying.visualizer")
     }
 
-    private func modeButton(_ mode: AppModel.NowPlayingMode, symbol: String) -> some View {
+    private func modeButton(_ mode: AppModel.NowPlayingMode, symbol: String, align: Alignment) -> some View {
         let on = model.nowPlayingMode == mode
         return Button {
             Haptics.tap()
-            withAnimation(.player) { model.nowPlayingMode = on ? .artwork : mode }
+            withAnimation(calm ? .smooth(duration: 0.2) : .player) { model.nowPlayingMode = on ? .artwork : mode }
         } label: {
-            Image(systemName: on && symbol == "quote.bubble" ? "quote.bubble.fill" : symbol)
-                .contentTransition(.symbolEffect(.replace))
-                .lit(on)
-                // The whole cell answers, not just the glyph.
-                .frame(width: 64, height: 48)
-                .contentShape(Rectangle())
+            LitSymbol(on && symbol == "quote.bubble" ? "quote.bubble.fill" : symbol, on: on, align: align)
         }
         .buttonStyle(.pressable)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
-private struct Lit: ViewModifier {
+/// A control that's on or off. On is the symbol at full white with a small dot under it, off the same symbol
+/// dimmed: it reads on any cover, and not by colour alone. A row's dots are all on one line.
+struct LitSymbol: View {
+    let name: String
     let on: Bool
-    @Environment(\.accent) private var accent
+    let align: Alignment
 
-    /// On, the symbol itself lights up: the app's colour, and heavier, so colour isn't all there is to see.
-    func body(content: Content) -> some View {
-        content
-            .fontWeight(on ? .bold : .medium)
-            .foregroundStyle(on ? AnyShapeStyle(accent) : AnyShapeStyle(.white.opacity(0.7)))
-            .animation(.press, value: on)
+    init(_ name: String, on: Bool, align: Alignment = .center) { (self.name, self.on, self.align) = (name, on, align) }
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 21, weight: on ? .semibold : .medium))
+            .foregroundStyle(.white.opacity(on ? 1 : 0.55))
+            .fixedSize()
+            // Centred under its own symbol, wherever that stands in its cell.
+            .overlay { Circle().fill(.white).frame(width: 4, height: 4).opacity(on ? 1 : 0).offset(y: 20) }
+            // The whole cell answers, not just the glyph.
+            .frame(width: 64, height: 44, alignment: align)
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.15), value: on)
     }
-}
-
-private extension View {
-    func lit(_ on: Bool) -> some View { modifier(Lit(on: on)) }
-}
-
-enum NowPlayingMetrics {
-    /// Every secondary control (shuffle, repeat, lyrics, AirPlay, visualizer, queue) draws at this size.
-    static let glyph: CGFloat = 18
 }
 
 /// The current cover, blurred to fill the screen, crossfading between songs.
@@ -377,22 +326,6 @@ struct Scrubber: View {
     @Environment(AppModel.self) private var model
     @Environment(\.onScreen) private var onScreen
     @State private var dragging: Double?
-    @State private var lyrics: Lyrics?
-
-    /// Under the finger: the time there, large, and what's sung then.
-    private func bubble(_ at: Double) -> some View {
-        let ms = UInt32(max(0, at) * 1000)
-        let line = lyrics?.lines.last { ($0.startMs ?? .max) <= ms }?.text
-        return VStack(spacing: 2) {
-            Text(Format.time(at)).font(.title.weight(.bold).monospacedDigit())
-            if let line, !line.isEmpty { Text(line).font(.subheadline.weight(.medium)).lineLimit(1) }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
-        .fixedSize(horizontal: false, vertical: true)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
 
     var body: some View {
         let duration = max(1, Double(model.player.track?.durationMs ?? 0) / 1000)
@@ -409,9 +342,6 @@ struct Scrubber: View {
                     }
                     .frame(height: dragging == nil ? 7 : 12)
                     .frame(maxHeight: .infinity)
-                    .overlay(alignment: .bottom) {
-                        if let dragging { bubble(dragging).offset(x: (w * dragging / duration - w / 2) * 0.5, y: -44).transition(.opacity) }
-                    }
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -438,49 +368,11 @@ struct Scrubber: View {
                     Spacer()
                     Text("-" + Format.time(duration - pos))
                 }
-                .overlay {
-                    if let q = model.player.track?.quality, !q.isEmpty {
-                        Text(q).fontWeight(.semibold).lineLimit(1).accessibilityIdentifier("nowPlaying.quality")
-                    }
-                }
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.white.opacity(dragging == nil ? 0.8 : 1))
             }
             .scaleEffect(x: dragging == nil ? 1 : 1.03, y: 1)
-        }
-        // Kept from when the song was first read: it's on the disk already.
-        .task(id: dragging != nil) {
-            guard dragging != nil, let track = model.player.track else { return }
-            lyrics = await model.core.lyrics(track: track)
-        }
-    }
-}
-
-/// The song after this one. A tap shows the queue.
-private struct UpNext: View {
-    @Environment(AppModel.self) private var model
-    @State private var next: Track?
-
-    var body: some View {
-        Button { withAnimation(.player) { model.nowPlayingMode = .queue } } label: {
-            HStack(spacing: 6) {
-                if let next {
-                    Text("Next").foregroundStyle(.white.opacity(0.7))
-                    Text(next.title).fontWeight(.semibold).lineLimit(1)
-                    Text(Format.time(Double(next.durationMs) / 1000)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
-                }
-            }
-            .font(.footnote)
-            .frame(maxWidth: .infinity, minHeight: 32)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.pressable)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("nowPlaying.next.song")
-        .task(id: model.player.queueVersion) {
-            let q = model.core.queue()
-            next = (q.upNext.first ?? q.context.first ?? q.autoplay.first)?.track
         }
     }
 }
@@ -488,68 +380,42 @@ private struct UpNext: View {
 /// Shuffle · previous · play · next · repeat.
 struct Transport: View {
     @Environment(AppModel.self) private var model
-    var size: CGFloat = 1
 
     var body: some View {
-        let shuffle = model.player.shuffle
-        let loop = model.player.repeat
+        let playing = model.player.status == .playing
         HStack(spacing: 0) {
-            toggle("shuffle", on: shuffle, label: "Shuffle", id: "nowPlaying.shuffle") {
-                model.setShuffle(!shuffle)
-            }
+            toggle("shuffle", on: model.player.shuffle, align: .leading, label: "Shuffle", id: "nowPlaying.shuffle") { model.setShuffle(!model.player.shuffle) }
             Spacer(minLength: 0)
-            Button { model.previous() } label: {
-                Image(systemName: "backward.fill").font(.system(size: 30 * size))
-                    .frame(width: 64 * size, height: 64 * size)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableStyle(scale: 0.82))
-            .accessibilityLabel("Previous")
-            .accessibilityIdentifier("nowPlaying.previous")
+            step("backward.fill", 30, "Previous", "nowPlaying.previous") { model.previous() }
             Spacer(minLength: 0)
-            Button { model.toggle() } label: {
-                Image(systemName: model.player.status == .playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 46 * size))
-                    .contentTransition(.symbolEffect(.replace.offUp))
-                    .frame(width: 76 * size, height: 76 * size)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableStyle(scale: 0.86))
-            .accessibilityLabel(model.player.status == .playing ? "Pause" : "Play")
-            .accessibilityIdentifier("nowPlaying.playPause")
-            .keyboardShortcut(.space, modifiers: [])
+            step(playing ? "pause.fill" : "play.fill", 46, playing ? "Pause" : "Play", "nowPlaying.playPause") { model.toggle() }
+                .contentTransition(.symbolEffect(.replace.offUp))
+                .keyboardShortcut(.space, modifiers: [])
             Spacer(minLength: 0)
-            Button { model.next() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 30 * size))
-                    .frame(width: 64 * size, height: 64 * size)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableStyle(scale: 0.82))
-            .accessibilityLabel("Next")
-            .accessibilityIdentifier("nowPlaying.next")
+            step("forward.fill", 30, "Next", "nowPlaying.next") { model.next() }
             Spacer(minLength: 0)
             // Repeat here means one thing: this song, forever.
-            toggle("repeat", on: loop, label: "Repeat", id: "nowPlaying.repeat") {
-                model.setRepeat(!loop)
-            }
+            toggle("repeat", on: model.player.repeat, align: .trailing, label: "Repeat", id: "nowPlaying.repeat") { model.setRepeat(!model.player.repeat) }
         }
         .foregroundStyle(.white)
         .disabled(model.player.track == nil)
     }
 
-    private func toggle(_ symbol: String, on: Bool, label: String, id: String, action: @escaping () -> Void) -> some View {
+    private func step(_ symbol: String, _ size: CGFloat, _ label: String, _ id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: NowPlayingMetrics.glyph * size))
-                .lit(on)
-                .frame(width: 48 * size, height: 64 * size)
-                .contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: size)).frame(width: 64, height: 64).contentShape(Rectangle())
         }
-        .buttonStyle(PressableStyle(scale: 0.82))
-        .animation(.snappy, value: on)
+        .buttonStyle(PressableStyle(scale: 0.84))
         .accessibilityLabel(label)
-        .accessibilityValue(on ? "on" : "off")
         .accessibilityIdentifier(id)
+    }
+
+    private func toggle(_ symbol: String, on: Bool, align: Alignment, label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { LitSymbol(symbol, on: on, align: align) }
+            .buttonStyle(PressableStyle(scale: 0.84))
+            .accessibilityLabel(label)
+            .accessibilityValue(on ? "on" : "off")
+            .accessibilityIdentifier(id)
     }
 }
 
@@ -567,7 +433,7 @@ struct AirPlayButton: View {
 private struct AirPlayRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
-        v.tintColor = .white.withAlphaComponent(0.8)
+        v.tintColor = .white.withAlphaComponent(0.55)
         v.activeTintColor = .white
         v.prioritizesVideoDevices = false
         return v

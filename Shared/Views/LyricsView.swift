@@ -3,13 +3,12 @@ import AzaUI
 import SwiftUI
 
 /// Synced lyrics: big left-aligned lines, the active one lit with a sweep
-/// across its words, the rest dimmer the further away. Tap a line to jump
+/// across its words, the rest dimmer. Tap a line to jump
 /// there.
 struct LyricsView: View {
     @Environment(\.accent) private var accent
     let track: Track?
-    /// He touched the words: scrolled them, or tapped.
-    var touched: () -> Void = {}
+    @Environment(\.ink) private var ink
     @Environment(AppModel.self) private var model
     @Environment(\.onScreen) private var onScreen
     @State private var lyrics: Lyrics?
@@ -26,7 +25,7 @@ struct LyricsView: View {
                     ScrollView {
                         Text(lyrics.lines.map(\.text).joined(separator: "\n"))
                             .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(ink.opacity(0.85))
                             .lineSpacing(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 24)
@@ -38,10 +37,10 @@ struct LyricsView: View {
                 }
             } else if loaded {
                 ContentUnavailableView("No lyrics", systemImage: "quote.bubble")
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(ink.opacity(0.6))
                     .frame(maxHeight: .infinity)
             } else {
-                ProgressView().tint(.white).frame(maxHeight: .infinity)
+                ProgressView().tint(ink).frame(maxHeight: .infinity)
             }
         }
         .task(id: track?.id) {
@@ -65,7 +64,7 @@ struct LyricsView: View {
         return Group {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 22) {
+                    LazyVStack(alignment: .leading, spacing: 24) {
                         Color.clear.frame(height: 40)
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
                             LyricLineView(line: line, next: i + 1 < lyrics.lines.count ? lyrics.lines[i + 1].startMs : nil,
@@ -73,7 +72,6 @@ struct LyricsView: View {
                                           accent: accent, playing: playing, position: { Int(core.positionMs()) + Self.lead })
                                 .id(i)
                                 .onTapGesture {
-                                    touched()
                                     if let s = line.startMs { model.seek(to: s); Haptics.tap() }
                                 }
                         }
@@ -83,11 +81,9 @@ struct LyricsView: View {
                     .padding(.trailing, 24)
                 }
                 .scrollIndicators(.never)
-                .onTapGesture(perform: touched)
                 .onScrollPhaseChange { _, phase in
                     if phase == .interacting {
                         userScrolling = true
-                        touched()
                         resumeFollow?.cancel()
                     } else if phase == .idle {
                         resumeFollow = Task {
@@ -126,7 +122,7 @@ struct LyricsView: View {
     private struct Moment: Equatable { var playing: Bool, at: Int64, ms: UInt32 }
 
     private func source(_ l: Lyrics) -> some View {
-        Text("Lyrics from \(l.source)").font(.caption).foregroundStyle(.white.opacity(0.7)).padding(.top, 12)
+        Text("Lyrics from \(l.source)").font(.caption).foregroundStyle(ink.opacity(0.7)).padding(.top, 12)
     }
 
     private func activeIndex(_ l: Lyrics, at ms: Int) -> Int? {
@@ -141,6 +137,7 @@ struct LyricsView: View {
 
 private struct LyricLineView: View {
     @ScaledMetric(relativeTo: .title) private var size = 30.0
+    @Environment(\.ink) private var ink
     enum LineState: Equatable { case active, inactive(ahead: Int) }
     let line: LyricLine
     let next: UInt32?
@@ -159,7 +156,7 @@ private struct LyricLineView: View {
                     text.foregroundStyle(fill(position()))
                 }
             } else {
-                text.foregroundStyle(isActive ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(dim)))
+                text.foregroundStyle(isActive ? AnyShapeStyle(ink) : AnyShapeStyle(ink.opacity(dim)))
             }
         }
             .scaleEffect(isActive ? 1 : 0.97, anchor: .leading)
@@ -168,10 +165,10 @@ private struct LyricLineView: View {
             .contentShape(Rectangle())
     }
 
-    /// The next line reads best, those after it a little less each; what's been sung is over.
+    /// Lines to come are sharp and easy to read ahead; what's been sung is over.
     private var dim: Double {
         guard case let .inactive(ahead) = state else { return 1 }
-        return ahead < 0 ? 0.45 : max(0.5, 0.75 - Double(ahead - 1) * 0.06)
+        return ahead < 0 ? 0.35 : 0.5
     }
 
     private var text: some View {
@@ -184,10 +181,10 @@ private struct LyricLineView: View {
     private func fill(_ ms: Int) -> some ShapeStyle {
         let p = progress(ms)
         return AnyShapeStyle(LinearGradient(stops: [
-            .init(color: .white, location: 0),
-            .init(color: .white, location: max(0, p - 0.02)),
-            .init(color: .white.opacity(0.6), location: min(1, p + 0.04)),
-            .init(color: .white.opacity(0.6), location: 1),
+            .init(color: ink, location: 0),
+            .init(color: ink, location: max(0, p - 0.02)),
+            .init(color: ink.opacity(0.5), location: min(1, p + 0.04)),
+            .init(color: ink.opacity(0.5), location: 1),
         ], startPoint: .leading, endPoint: .trailing))
     }
 

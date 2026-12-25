@@ -6,7 +6,6 @@ struct HomeView: View {
     @Environment(AppModel.self) private var model
     var columns = 4
     @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.accent) private var accent
     @Namespace private var pins
 
     var body: some View {
@@ -18,7 +17,7 @@ struct HomeView: View {
                     empty
                 }
                 if !home.pins.isEmpty {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: textSize.isAccessibilitySize ? 2 : columns), spacing: 14) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: textSize.isAccessibilitySize ? 2 : columns), spacing: 16) {
                         ForEach(home.pins) { item in
                             pinTile(item)
                                 .accessibilityIdentifier("pin.\(item.title)")
@@ -38,7 +37,7 @@ struct HomeView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(home.recents) { item in
                             HStack(spacing: 0) {
-                                link(item) { ItemRow(item: item).padding(.vertical, 6) }
+                                link(item) { ItemRow(item: item, playing: item.kind != .track).padding(.vertical, 6) }
                                     .accessibilityIdentifier("recent.\(item.title)")
                                 if item.kind != .track { PlayButton(item: item) }
                             }
@@ -108,9 +107,6 @@ struct HomeView: View {
         .scrollClipDisabled()
     }
 
-    /// It, or something from it, is what's on.
-    private func plays(_ item: Item) -> Bool { model.player.track != nil && (model.player.contextId == item.id || model.player.track?.id == item.id) }
-
     private func pinTile(_ item: Item) -> some View {
         link(item) {
             VStack(spacing: 6) {
@@ -119,7 +115,7 @@ struct HomeView: View {
                 }
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .bottomTrailing) {
-                    if item.kind == .track, !plays(item) {
+                    if item.kind == .track {
                         Image(systemName: "play.fill")
                             .font(.caption2)
                             .padding(6)
@@ -128,17 +124,7 @@ struct HomeView: View {
                     }
                 }
                 .playsOnHover(item)
-                .overlay(alignment: .bottomTrailing) {
-                    if plays(item) {
-                        NowPlayingBars(playing: model.player.status == .playing)
-                            .foregroundStyle(.white)
-                            .padding(7)
-                            .background(accent, in: .circle)
-                            .padding(4)
-                    }
-                }
-                Text(item.title).font(.caption.weight(.medium)).lineLimit(1)
-                    .foregroundStyle(plays(item) ? AnyShapeStyle(accent) : AnyShapeStyle(.primary))
+                Text(item.title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85).foregroundStyle(.primary.opacity(0.85))
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.title)
@@ -178,17 +164,17 @@ struct HomeView: View {
 struct PlayButton: View {
     let item: Item
     @Environment(AppModel.self) private var model
-    @Environment(\.accent) private var accent
 
     var body: some View {
         let current = model.player.contextId == item.id && model.player.track != nil
         let playing = current && model.player.status == .playing
         Button { if current { model.toggle() } else { model.play(item) } } label: {
             Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.body)
-                .foregroundStyle(current ? AnyShapeStyle(accent) : AnyShapeStyle(.primary.opacity(0.7)))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.primary.opacity(current ? 1 : 0.45))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 44, height: 44)
+                // The symbol's edge is the margin's; the whole cell answers.
+                .frame(width: 44, height: 44, alignment: .trailing)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)

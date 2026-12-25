@@ -106,9 +106,17 @@ struct SearchResultsView: View {
             } else {
                 chips
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: 4, leading: Metrics.page, bottom: 4, trailing: 0))
                 ForEach(search.results) { item in
-                    result(item).listRowSeparator(.hidden)
+                    Group {
+                        if item.kind == .track {
+                            SwipeRow { model.playNext(item.songs) } row: { result(item) }
+                        } else {
+                            result(item).padding(.horizontal, Metrics.page)
+                        }
+                    }
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 }
                 if search.loading {
                     HStack { Spacer(); ProgressView(); Spacer() }.listRowSeparator(.hidden)
@@ -142,7 +150,7 @@ struct SearchResultsView: View {
                     .accessibilityAddTraits(search.filter == f ? .isSelected : [])
                 }
             }
-            .padding(.trailing, 16)
+            .padding(.trailing, Metrics.page)
         }
     }
 
@@ -157,7 +165,7 @@ struct SearchResultsView: View {
             HStack {
                 Text("Recent searches").font(.headline)
                 Spacer()
-                clearButton.buttonStyle(.plain).foregroundStyle(.secondary)
+                clearButton.buttonStyle(.plain).foregroundStyle(.primary.opacity(0.6))
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
@@ -183,7 +191,7 @@ struct SearchResultsView: View {
                         removeButton(item)
                     }
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 8))
+                    .listRowInsets(EdgeInsets(top: 6, leading: Metrics.page, bottom: 6, trailing: 8))
                     .itemMenu(item)
                     .swipeActions { Button("Remove", role: .destructive) { remove(item) } }
                 }
@@ -202,7 +210,7 @@ struct SearchResultsView: View {
         Button { remove(item) } label: {
             Image(systemName: "xmark")
                 .font(.body.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.6))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -250,7 +258,7 @@ struct SearchResultsView: View {
             #endif
         }
         .font(.subheadline)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.primary.opacity(0.6))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("search.problem")
     }

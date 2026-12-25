@@ -12,7 +12,9 @@ struct TrackRow: View {
     /// Wide song lists (the Mac's playlists) give the album its own column.
     var showAlbum = false
     @Environment(AppModel.self) private var model
-    @ScaledMetric(relativeTo: .subheadline) private var numberWidth = 22.0
+    /// On a Mac, the pointer is over it.
+    @Environment(\.pointerOver) private var over
+    @ScaledMetric(relativeTo: .subheadline) private var numberWidth = 20.0
     @Environment(\.accent) private var accent
 
     var body: some View {
@@ -20,18 +22,20 @@ struct TrackRow: View {
             if let number, !showArt {
                 ZStack {
                     // The playing song's bars stand in for its number, so its name stays in line with the rest.
-                    if model.player.track?.id == track.id {
+                    if over {
+                        Image(systemName: "play.fill").font(.system(size: 11))
+                    } else if model.player.track?.id == track.id {
                         NowPlayingBars(playing: model.player.status == .playing).foregroundStyle(accent)
                     } else {
-                        Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
+                        Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.55)).lineLimit(1).fixedSize()
                     }
                 }
-                .frame(width: numberWidth)
+                .frame(minWidth: numberWidth)
             } else if showArt {
-                PlayingArt(id: track.id, url: track.art)
+                ArtworkView(url: track.art, size: 48)
             }
             VStack(alignment: .leading, spacing: 2) {
-                SongTitle(id: track.id, title: track.title)
+                SongTitle(id: track.id, title: track.title, bars: number == nil || showArt)
                 if showArtist {
                     HStack(spacing: 4) {
                         if track.downloadable { DownloadMark(id: track.id, downloaded: track.downloaded) }
@@ -48,60 +52,47 @@ struct TrackRow: View {
             }
             Spacer(minLength: 8)
             if !showArtist && track.downloadable { DownloadMark(id: track.id, downloaded: track.downloaded) }
-            SongTime(track: track)
+            #if os(macOS)
+            if over { RowButtons(track: track) }
+            #endif
+            Text(Format.time(Double(track.durationMs) / 1000)).font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.55))
         }
         .contentShape(Rectangle())
     }
 }
 
-/// How long a song is, or what's left of it while it plays.
-struct SongTime: View {
+extension EnvironmentValues {
+    @Entry var pointerOver = false
+}
+
+#if os(macOS)
+/// Under the pointer a row offers what's done most: play next, and the rest of its menu.
+struct RowButtons: View {
     let track: Track
-    @Environment(AppModel.self) private var model
-    @Environment(\.onScreen) private var onScreen
-    @Environment(\.accent) private var accent
 
     var body: some View {
-        let whole = Double(track.durationMs) / 1000
-        Group {
-            if model.player.track?.id == track.id {
-                TimelineView(.animation(minimumInterval: 1, paused: model.player.status != .playing || !onScreen)) { _ in
-                    Text("-" + Format.time(whole - min(whole, model.position()))).foregroundStyle(accent)
-                }
-            } else {
-                Text(Format.time(whole)).foregroundStyle(.primary.opacity(0.6))
-            }
+        HStack(spacing: 0) {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { AppModel.shared.playNext(.these(ids: [track.id])) }
+                .help("Play Next")
+                .frame(width: 28, height: 28)
+            Menu { SongMenu(item: track.item, track: track) } label: { Label("More", systemImage: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle()) }
+                .menuIndicator(.hidden)
+                .help("More")
         }
-        .font(.subheadline.monospacedDigit())
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary.opacity(0.7))
+        .fixedSize()
     }
 }
+#endif
 
-/// A song's cover in a list, with the bars over it while it's the one playing.
-struct PlayingArt: View {
-    let id: String
-    let url: String?
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let current = model.player.track?.id == id
-        ArtworkView(url: url, size: 48)
-            .overlay {
-                if current {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: Metrics.radius(for: 48), style: .continuous).fill(.black.opacity(0.5))
-                        NowPlayingBars(playing: model.player.status == .playing).foregroundStyle(.white)
-                    }
-                    .transition(.opacity)
-                }
-            }
-            .animation(.snappy(duration: 0.25), value: current)
-    }
-}
-
-/// A song's title in any list: pink while it's the one playing.
+/// A song's title in any list: pink, with the bars before it, while it's the one playing.
 struct SongTitle: View {
     let id: String
     let title: String
+    /// False where the bars stand in for the song's number.
+    var bars = true
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
@@ -112,9 +103,16 @@ struct SongTitle: View {
 
     var body: some View {
         let current = model.player.track?.id == id
-        Text(title)
-            .foregroundStyle(current ? accent : .primary)
-            .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
+        HStack(spacing: 6) {
+            if current, bars {
+                NowPlayingBars(playing: model.player.status == .playing)
+                    .foregroundStyle(accent)
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+            }
+            Text(title)
+                .foregroundStyle(current ? accent : .primary)
+                .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
+        }
         .animation(.snappy(duration: 0.25), value: current)
     }
 }
@@ -126,24 +124,27 @@ struct ItemRow: View {
     var showSubtitle = true
     /// Wide song lists (the Mac's) give the album its own column.
     var showAlbum = false
+    /// Marks an album, playlist or artist while it's what plays.
+    var playing = false
     /// The song itself, where the list has it; elsewhere it's looked up.
     var track: Track?
     @State private var found: Track?
     @Environment(AppModel.self) private var model
+    @Environment(\.accent) private var accent
 
     var body: some View {
         let song = track ?? found
+        let on = playing && model.player.contextId == item.id && model.player.track != nil
         HStack(spacing: Metrics.artGap) {
-            if item.kind == .track {
-                PlayingArt(id: item.id, url: item.art)
-            } else {
-                ArtworkView(url: item.art, size: 48, circle: item.kind == .artist)
-            }
+            ArtworkView(url: item.art, size: 48, circle: item.kind == .artist)
             VStack(alignment: .leading, spacing: 2) {
                 if item.kind == .track {
                     SongTitle(id: item.id, title: item.title)
                 } else {
-                    Text(item.title).lineLimit(1)
+                    HStack(spacing: 6) {
+                        if on { NowPlayingBars(playing: model.player.status == .playing).foregroundStyle(accent) }
+                        Text(item.title).lineLimit(1).foregroundStyle(on ? AnyShapeStyle(accent) : AnyShapeStyle(.primary))
+                    }
                 }
                 if showSubtitle && !item.subtitle.isEmpty {
                     HStack(spacing: 4) {
@@ -156,19 +157,19 @@ struct ItemRow: View {
                         Text(item.subtitle).lineLimit(1)
                     }
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.6))
                 }
             }
             .frame(maxWidth: showAlbum ? .infinity : nil, alignment: .leading)
             if showAlbum, let song {
                 Text(song.album)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-            if let t = song, t.durationMs > 0 { SongTime(track: t) }
+            if let t = song, t.durationMs > 0 { Text(Format.time(Double(t.durationMs) / 1000)).font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.55)) }
         }
         .contentShape(Rectangle())
         .looksUp(item, track == nil, into: $found)
@@ -207,7 +208,7 @@ struct ItemTile: View {
             if showCaption {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title).font(.footnote.weight(.medium)).lineLimit(1)
-                    Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(item.subtitle).font(.caption).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
                 }
                 .frame(width: size, alignment: .leading)
             }
@@ -402,18 +403,6 @@ extension View {
 
     func trackMenu(_ track: Track, songs: (() async -> SongList)? = nil, remove: (() -> Void)? = nil) -> some View {
         modifier(ItemMenu(item: track.item, track: track, songs: songs, remove: remove))
-    }
-}
-
-extension View {
-    /// Swiped right, a song plays next; left, after what's queued.
-    func queueSwipe(_ songs: SongList) -> some View {
-        swipeActions(edge: .leading) {
-            Button { AppModel.shared.playNext(songs) } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }.tint(.indigo)
-        }
-        .swipeActions(edge: .trailing) {
-            Button { AppModel.shared.playLater(songs) } label: { Label("Play Later", systemImage: "text.line.last.and.arrowtriangle.forward") }.tint(.orange)
-        }
     }
 }
 

@@ -64,27 +64,31 @@ extension SongOrder {
 
 /// Spacing and corner radii shared by every screen, so edges line up.
 enum Metrics {
-    /// Side margin of pages, lists and headers.
+    /// Side margin of pages, lists and headers. On iPhone the system's own, where its titles, back button and search field stand.
+    #if os(iOS)
+    static let page: CGFloat = 16
+    #else
     static let page: CGFloat = 20
+    #endif
     /// The right edge of rows that end in text (song lengths): on the Mac it also
     /// clears the overlay scroll bar.
     #if os(macOS)
     static let pageTrailing: CGFloat = 34
     #else
-    static let pageTrailing: CGFloat = 20
+    static let pageTrailing: CGFloat = page
     #endif
     /// Side margin of Now Playing's controls.
-    static let nowPlaying: CGFloat = 30
-    /// The Now Playing cover sits this much further in than the controls.
-    static let coverInset: CGFloat = 10
+    static let nowPlaying: CGFloat = 28
     /// Gap between artwork and the text beside it.
-    static let artGap: CGFloat = 12
+    static let artGap: CGFloat = 14
     /// Corner radius for artwork at a given size: small thumbnails are tighter.
     static func radius(for size: CGFloat) -> CGFloat {
         switch size {
         case ..<36: 4
-        case ..<64: 6
-        case ..<160: 10
+        case ..<40: 7
+        case ..<64: 9
+        case ..<120: 10
+        case ..<240: 12
         default: 14
         }
     }
@@ -163,12 +167,12 @@ struct DownloadedBadge: View {
 }
 
 extension View {
-    /// All 44 points round a symbol answer a tap on a phone, without moving what's next to it.
-    func target() -> some View {
+    /// A symbol in a row: on a phone 44 points answer. At the row's end it's drawn at its own edge, which is the margin's.
+    func cell(_ align: Alignment = .center) -> some View {
         #if os(iOS)
-        contentShape(Rectangle().inset(by: -11))
+        frame(width: 44, height: 44, alignment: align).contentShape(Rectangle())
         #else
-        contentShape(.rect)
+        frame(minWidth: 24, minHeight: 32, alignment: align).contentShape(Rectangle())
         #endif
     }
     /// Symbols in a fixed row grow with the text up to the largest standard size, so the row never runs off the screen.

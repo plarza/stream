@@ -122,17 +122,30 @@ struct SongClipboard: ViewModifier {
     }
 }
 
-extension View {
-    /// One row: a click plays it, ⇧- and ⌘-click only pick; tinted while picked.
-    func pickable(_ key: Int, in selection: SongSelection, play: @escaping () -> Void) -> some View {
-        self
+private struct Pickable: ViewModifier {
+    let key: Int
+    let selection: SongSelection
+    let play: () -> Void
+    @State private var over = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.pointerOver, over)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(selection.keys.contains(key) ? AnyShapeStyle(.tint.opacity(0.28)) : AnyShapeStyle(.clear))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selection.keys.contains(key) ? AnyShapeStyle(.tint.opacity(0.28)) : AnyShapeStyle(.primary.opacity(over ? 0.06 : 0)))
                     .padding(.horizontal, 8)
             }
             .contentShape(Rectangle())
             .onTapGesture { if selection.click(key) { play() } }
+            .onHover { over = $0 }
+    }
+}
+
+extension View {
+    /// One row: a click plays it, ⇧- and ⌘-click only pick; tinted while picked.
+    func pickable(_ key: Int, in selection: SongSelection, play: @escaping () -> Void) -> some View {
+        modifier(Pickable(key: key, selection: selection, play: play))
     }
 
     func songClipboard(_ selection: SongSelection, count: Int, tracks: @escaping ([Int]) async -> [SongRow],

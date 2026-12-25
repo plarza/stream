@@ -328,12 +328,6 @@ final class AppModel {
         open(Item(id: id, kind: .album, source: track.source, title: track.album, subtitle: track.artist, art: track.art, downloaded: false))
     }
 
-    /// The album, playlist or artist that's playing.
-    func openContext() {
-        guard let id = player.contextId else { return }
-        Task { if let item = await core.item(id: id) { open(item) } }
-    }
-
     /// Play with nothing on: goes on with what was played last.
     func playLast() {
         guard let last = home?.recents.first ?? home?.songs.first else { return }

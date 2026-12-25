@@ -170,30 +170,33 @@ struct MacRootView: View {
         if item.kind == .track { model.play(item) } else { path.append(item) }
     }
 
-    private let besideWidth: CGFloat = 340
+    private let besideWidth: CGFloat = 300
 
-    /// The lyrics or the queue next to the page, on the cover's colours as in the player.
+    /// The lyrics or the queue next to the page, in a panel of the sidebar's own shape.
     private func beside(_ mode: AppModel.NowPlayingMode) -> some View {
         Group {
             if mode == .lyrics { LyricsView(track: model.player.track) } else { QueueView() }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 36)
         .frame(maxHeight: .infinity)
-        .background { ImmersiveBackground(url: model.player.track?.art, palette: model.accent) }
-        .overlay(alignment: .topTrailing) {
-            Button("Close", systemImage: "xmark") { withAnimation(.player) { model.beside = nil } }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.8))
-                .frame(width: 32, height: 32)
-                .contentShape(Rectangle())
-                .padding(8)
-                .accessibilityIdentifier("beside.close")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                Text(mode == .lyrics ? "Lyrics" : "Queue").font(.title3.weight(.bold))
+                Spacer()
+                Button("Close", systemImage: "xmark") { withAnimation(.player) { model.beside = nil } }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary.opacity(0.6))
+                    .frame(width: 28, height: 28, alignment: .trailing)
+                    .contentShape(Rectangle())
+                    .accessibilityIdentifier("beside.close")
+            }
+            .frame(height: 28)
+            .padding(.top, 12)
         }
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
+        .padding(.horizontal, 16)
+        .environment(\.ink, .primary)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18 / zoom))
         .clipShape(.rect(cornerRadius: 18 / zoom))
     }
 
@@ -410,7 +413,6 @@ private struct SidebarRow<Label: View>: View {
 /// middle, extras on the right. The art sits far enough in that its rounded
 /// corners clear the capsule's curve.
 struct PlayerBar: View {
-    @Environment(\.accent) private var accent
     @Environment(AppModel.self) private var model
     private let height: CGFloat = 64
     private let art: CGFloat = 44
@@ -531,7 +533,7 @@ struct PlayerBar: View {
     private func control(_ symbol: String, tint: Bool? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .foregroundStyle(tint == true ? AnyShapeStyle(accent) : tint == false ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                .lit(tint)
                 .frame(width: target, height: target)
                 .contentShape(Rectangle())
         }
@@ -566,13 +568,25 @@ struct PlayerBar: View {
             withAnimation(.player) { model.toggle(m) }
         } label: {
             Image(systemName: symbol)
-                .foregroundStyle(on ? accent : .primary)
+                .lit(on)
                 .frame(width: target, height: target)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(label)
         .accessibilityIdentifier("player.\(label.lowercased())")
+    }
+}
+
+private extension View {
+    /// On is the symbol at full strength with a small dot of its own colour under it, off the same symbol dimmed;
+    /// nil is a symbol that's neither. A row's dots are all on one line.
+    func lit(_ on: Bool?) -> some View {
+        fontWeight(on == true ? .semibold : nil)
+            .foregroundStyle(.primary.opacity(on == false ? 0.5 : 1))
+            .fixedSize()
+            .overlay { Circle().fill(.primary).frame(width: 3.5, height: 3.5).opacity(on == true ? 1 : 0).offset(y: 13) }
+            .animation(.easeOut(duration: 0.15), value: on)
     }
 }
 
