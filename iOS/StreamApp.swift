@@ -93,7 +93,7 @@ struct RootView: View {
             NowPlayingView()
                 .navigationTransition(.zoom(sourceID: "nowplaying", in: zoom))
         }
-        .sheet(isPresented: $model.showSettings) { ProfileView() }
+        .settings($model.showSettings) { StreamSettings().environment(model) }
         .sheet(item: $model.newPlaylist) { NewPlaylistSheet(request: $0) }
         .overlay(alignment: .top) {
             if let t = model.toast { Toast(text: t).padding(.top, 8) }
@@ -145,7 +145,7 @@ extension View {
         toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ProfileButton(size: 36, action: open)
+                    ProfileButton(action: open)
                 }
                 .sharedBackgroundVisibility(.hidden)
             }

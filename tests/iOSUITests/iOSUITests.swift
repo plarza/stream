@@ -155,7 +155,7 @@ final class iOSUITests: StreamUITestCase {
     func testProfileOpens() {
         wait(el("profile")).tap()
         // Services in their order, each opening its own page.
-        wait(el("settings.service.Spotify")).tap()
+        wait(el("setting.Spotify")).tap()
         wait(el("settings.spotify.signIn"))
         back()
         let normalize = text("Normalize loudness")

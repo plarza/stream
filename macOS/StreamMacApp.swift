@@ -63,7 +63,7 @@ struct StreamMacApp: App {
         }
 
         Settings {
-            WhenOpen { ProfileView() }.environment(model).frame(width: 520, height: 640)
+            WhenOpen { StreamSettings() }.environment(model).frame(minWidth: 480, idealWidth: 860, minHeight: 480, idealHeight: 640)
                 .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
         }
 

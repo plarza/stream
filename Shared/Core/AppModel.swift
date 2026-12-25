@@ -44,8 +44,13 @@ final class AppModel {
     var showSettings = false
     /// "New Playlist" was asked for, with the songs to start it with.
     var newPlaylist: NewPlaylistRequest?
-    /// A service's own page to open in Settings (a deep link).
-    var settingsPage: SettingsPage?
+    /// The page to open in Settings: `["Spotify"]`.
+    var settingsPath: [String] = []
+    /// Whether there's a network.
+    var online = true
+    /// SoundCloud's page gave its token and the core is trying it; what was wrong with it.
+    private(set) var soundCloudSigningIn = false
+    private(set) var soundCloudProblem: String?
     var nowPlayingMode: NowPlayingMode = .artwork
     /// Colors derived from the current artwork (backgrounds, Now Playing).
     var accent: Palette = .fallback
@@ -272,7 +277,7 @@ final class AppModel {
 
     /// Spotify's own page in Settings, where it's connected.
     func connectSpotify() {
-        settingsPage = SettingsPage.all.first { $0.title == "Spotify" }
+        settingsPath = ["Spotify"]
         showNowPlaying = false
         showSettings = true
     }
@@ -445,13 +450,26 @@ final class AppModel {
         }
     }
 
-    /// Signs in to Spotify: the core does whichever steps are still missing and
-    /// reports them in `account.signIn`, failures included, so there's nothing to catch.
-    func signInToSpotify(clientID: String?) {
+    /// Signs in to Spotify: the core does whichever steps are still missing and reports them in `account.signIn`.
+    func signInToSpotify(clientID: String?) async throws {
         guard !signingIn else { return }
+        if let clientID { await core.setSpotifyClientId(id: clientID) }
+        do { try await core.spotifySignIn() } catch { throw Refused(Self.message(error)) }
+    }
+
+    func signInToSoundCloud(token: String) {
+        guard !soundCloudSigningIn else { return }
+        soundCloudSigningIn = true
+        soundCloudProblem = nil
         Task {
-            if let clientID { await core.setSpotifyClientId(id: clientID) }
-            try? await core.spotifySignIn()
+            do {
+                try await core.soundcloudSignIn(token: token)
+                Haptic.done.play()
+            } catch {
+                soundCloudProblem = Self.message(error)
+                Haptic.no.play()
+            }
+            soundCloudSigningIn = false
         }
     }
 
@@ -521,7 +539,7 @@ final class AppModel {
             showNowPlaying = false
         case "settings":
             // `page=Spotify` opens that service's own page.
-            settingsPage = SettingsPage.all.first { $0.title == value("page") }
+            settingsPath = value("page").map { [$0] } ?? []
             showNowPlaying = false
             showSettings = true
         case "newplaylist" where value("import") != nil:
@@ -664,7 +682,7 @@ nonisolated final class Bridge: Listener, @unchecked Sendable {
     }
 
     func playerChanged(state: PlayerState) { tell { $0.playerChanged(state) } }
-    func accountChanged(state: AccountState) { tell { $0.account = state } }
+    func accountChanged(state: AccountState) { tell { model in move { model.account = state } } }
     func downloadsChanged(status: DownloadStatus) { tell { $0.downloadsChanged(status) } }
     func filesChanged() { tell { $0.filesChanged() } }
     func signedOut() { Task { @MainActor in Account.shared.turnedAway() } }

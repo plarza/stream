@@ -11,6 +11,7 @@ unpack() { # repo, commit, folder
   [ "$(cat "$3/.rev" 2>/dev/null || true)" = "$2" ] && return
   rm -rf "$3"; mkdir -p "$3"
   git -C "../$1" archive "$2" | tar -xm -C "$3"  # stamped now: cargo goes by time
+  [ -n "$(ls "$3")" ] || { echo "$1 $2 isn't here" >&2; exit 1; }
   echo "$2" > "$3/.rev"
 }
 pin() { sed -n "s/^$1 //p" "$2"; }
