@@ -185,6 +185,11 @@ struct MiniPlayer: View {
         HStack(spacing: 0) {
             // Pulled aside, the next song or the one before comes along, as the cover does in Now Playing.
             SongPager(width: across) { song($0) }
+                // One element that names the song playing: the pages beside it aren't there for VoiceOver.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(t?.title ?? "Not Playing")
+                .accessibilityValue(t?.artist ?? "")
+                .accessibilityIdentifier("mini.title")
                 .frame(maxWidth: .infinity)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { across = $0 }
                 .mask {
@@ -231,7 +236,6 @@ struct MiniPlayer: View {
             VStack(alignment: .leading, spacing: 0) {
                 MarqueeText(text: t?.title ?? "Not Playing")
                     .type(.label)
-                    .accessibilityIdentifier("mini.title")
                 if let a = t?.artist {
                     Text(a).type(.note).foregroundStyle(.primary.opacity(0.65)).lineLimit(1)
                 }
