@@ -23,6 +23,9 @@ final class Listed<Element: Sendable> {
     @ObservationIgnored private var following: Task<Void, Never>?
     /// Where the part was asked to move to, until it's there.
     @ObservationIgnored private var asked: Int?
+    /// The last row on screen while it couldn't be asked for: one move at a time, or an answer to the one
+    /// before would be taken for this one's.
+    @ObservationIgnored private var wanted: Int?
     @ObservationIgnored private var animates = false
 
     /// Rows held at once.
@@ -43,12 +46,17 @@ final class Listed<Element: Sendable> {
         following = Task { [weak self] in
             let live = Live(core: await open())
             guard !Task.isCancelled, let first = self else { return }
-            (first.live, first.asked, first.animates) = (live, nil, animated)
+            // Nothing is asked of it before it first answered: that answer is its beginning.
+            (first.live, first.asked, first.wanted, first.animates) = (nil, nil, nil, animated)
             var updates = live.makeAsyncIterator(), fresh = true
             while !Task.isCancelled, let update = try? await updates.next() {
                 guard !Task.isCancelled, let self else { return }
                 for change in update.changes { self.take(change, fresh: fresh) }
-                fresh = false
+                if fresh { (self.live, fresh) = (live, false) }
+                if self.asked == nil, let row = self.wanted {
+                    self.wanted = nil
+                    self.appear(row)
+                }
             }
         }
     }
@@ -63,13 +71,16 @@ final class Listed<Element: Sendable> {
 
     /// The row at `i` is on screen.
     func appear(_ i: Int) {
-        guard let live, let total, total > held.count else { return }
+        guard let live, asked == nil else { return wanted = i }
+        guard let total, total > held.count else { return }
         let end = start + held.count
         guard (i < start + Self.margin && start > 0) || (i >= end - Self.margin && end < total) else { return }
         let to = max(0, min(i - Self.size / 2, total - Self.size))
-        guard to != asked ?? start else { return }
-        asked = to
-        try? live.window(Window.at(to, Self.size))
+        guard to != start else { return }
+        do {
+            try live.window(Window.at(to, Self.size))
+            asked = to
+        } catch {}
     }
 
     private func take(_ change: Change, fresh: Bool) {
