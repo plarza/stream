@@ -10,6 +10,9 @@ struct NowPlayingView: View {
     @Environment(AppModel.self) private var model
     @Namespace private var art
     @AppStorage("visualizer") private var visualizer = true
+    /// Reading along, the buttons are away until he touches the words.
+    @State private var away = false
+    @State private var touches = 0
     var compact = false
 
     private var track: Track? { model.player.track }
@@ -76,7 +79,7 @@ struct NowPlayingView: View {
     /// The lyrics or the queue, fading at its edges.
     private var panel: some View {
         Group {
-            if model.nowPlayingMode == .lyrics { LyricsView(track: track) } else { QueueView() }
+            if model.nowPlayingMode == .lyrics { LyricsView(track: track) { touches += 1 } } else { QueueView() }
         }
         .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .bottom)), removal: .opacity))
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
@@ -119,17 +122,33 @@ struct NowPlayingView: View {
             let reading = mode != .artwork
             Scrubber()
                 .padding(.top, reading ? 8 : 22)
-            Transport(size: reading ? 0.8 : 1)
-                .padding(.top, reading ? 2 : 14)
-                .padding(.bottom, reading ? 6 : 18)
-            bottomBar
-            if !reading { UpNext() }
+            if !(away && mode == .lyrics) {
+                VStack(spacing: 0) {
+                    Transport(size: reading ? 0.8 : 1)
+                        .padding(.top, reading ? 2 : 14)
+                        .padding(.bottom, reading ? 6 : 18)
+                    bottomBar
+                    if !reading { UpNext() }
+                }
+                .transition(.opacity)
+            }
         }
         // One cover, flying between the big slot and the header's: it morphs
         // continuously rather than crossfading two copies.
         .overlay { cover(size: mode == .artwork ? big : smallArt, expanded: mode == .artwork) }
         .animation(.player, value: mode)
+        #if os(iOS)
+        .task(id: Reading(on: mode == .lyrics && playing && model.lyricsShown == track?.id, touches: touches)) {
+            withAnimation(.smooth) { away = false }
+            // Never for someone who finds the buttons by ear or with a switch.
+            guard mode == .lyrics, playing, !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { withAnimation(.smooth(duration: 0.6)) { away = true } }
+        }
+        #endif
     }
+
+    private struct Reading: Equatable { var on: Bool, touches: Int }
 
     /// Where the cover sits in the current layout.
     private func artSlot(_ size: CGFloat) -> some View {
@@ -139,7 +158,13 @@ struct NowPlayingView: View {
     }
 
     private func cover(size: CGFloat, expanded: Bool) -> some View {
-        FillArtwork(url: track?.art)
+        ZStack {
+            // Next comes in from the right, Previous from the left, as a swipe across it does.
+            FillArtwork(url: track?.art)
+                .id(track?.id)
+                .transition(.push(from: model.wentBack ? .leading : .trailing))
+        }
+            .animation(.smooth(duration: 0.4), value: track?.id)
             .clipShape(RoundedRectangle(cornerRadius: Metrics.radius(for: size), style: .continuous))
             .matchedGeometryEffect(id: "art", in: art, isSource: false)
             .shadow(color: .black.opacity(expanded && playing ? 0.4 : 0.25), radius: expanded ? (playing ? 28 : 14) : 8, y: expanded ? (playing ? 16 : 8) : 4)
@@ -345,6 +370,22 @@ struct Scrubber: View {
     @Environment(AppModel.self) private var model
     @Environment(\.onScreen) private var onScreen
     @State private var dragging: Double?
+    @State private var lyrics: Lyrics?
+
+    /// Under the finger: the time there, large, and what's sung then.
+    private func bubble(_ at: Double) -> some View {
+        let ms = UInt32(max(0, at) * 1000)
+        let line = lyrics?.lines.last { ($0.startMs ?? .max) <= ms }?.text
+        return VStack(spacing: 2) {
+            Text(Format.time(at)).font(.title.weight(.bold).monospacedDigit())
+            if let line, !line.isEmpty { Text(line).font(.subheadline.weight(.medium)).lineLimit(1) }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .fixedSize(horizontal: false, vertical: true)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 
     var body: some View {
         let duration = max(1, Double(model.player.track?.durationMs ?? 0) / 1000)
@@ -361,6 +402,9 @@ struct Scrubber: View {
                     }
                     .frame(height: dragging == nil ? 7 : 12)
                     .frame(maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if let dragging { bubble(dragging).offset(x: (w * dragging / duration - w / 2) * 0.5, y: -44).transition(.opacity) }
+                    }
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -397,6 +441,11 @@ struct Scrubber: View {
                 .foregroundStyle(.white.opacity(dragging == nil ? 0.8 : 1))
             }
             .scaleEffect(x: dragging == nil ? 1 : 1.03, y: 1)
+        }
+        // Kept from when the song was first read: it's on the disk already.
+        .task(id: dragging != nil) {
+            guard dragging != nil, let track = model.player.track else { return }
+            lyrics = await model.core.lyrics(track: track)
         }
     }
 }

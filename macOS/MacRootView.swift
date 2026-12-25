@@ -66,6 +66,7 @@ struct MacRootView: View {
             .contentMargins(.bottom, 96, for: .scrollContent)
             // Inset rather than padded, so page backgrounds run on under the sidebar.
             .safeAreaPadding(.leading, pageLeading)
+            .safeAreaPadding(.trailing, model.beside == nil ? 0 : besideWidth + inset)
             .overlay(alignment: .top) {
                 topRow
                     .padding(.leading, pageLeading)
@@ -82,9 +83,24 @@ struct MacRootView: View {
 
             GeometryReader { geo in
                 sidebar(maxHeight: geo.size.height - inset * 2 - 96)
+                    .onChange(of: geo.size.width, initial: true) { _, width in
+                        model.roomBeside = width >= 960
+                        if !model.roomBeside { model.beside = nil }
+                    }
             }
             .padding(inset)
             .ignoresSafeArea()
+
+            if let mode = model.beside {
+                beside(mode)
+                    .frame(width: besideWidth)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(inset)
+                    // Clear of the playing bar.
+                    .padding(.bottom, 88)
+                    .ignoresSafeArea()
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
 
             if model.showNowPlaying {
                 NowPlayingView()
@@ -154,23 +170,41 @@ struct MacRootView: View {
         if item.kind == .track { model.play(item) } else { path.append(item) }
     }
 
+    private let besideWidth: CGFloat = 340
+
+    /// The lyrics or the queue next to the page, on the cover's colours as in the player.
+    private func beside(_ mode: AppModel.NowPlayingMode) -> some View {
+        Group {
+            if mode == .lyrics { LyricsView(track: model.player.track) } else { QueueView() }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 36)
+        .frame(maxHeight: .infinity)
+        .background { ImmersiveBackground(url: model.player.track?.art, palette: model.accent) }
+        .overlay(alignment: .topTrailing) {
+            Button("Close", systemImage: "xmark") { withAnimation(.player) { model.beside = nil } }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.8))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+                .padding(8)
+                .accessibilityIdentifier("beside.close")
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .clipShape(.rect(cornerRadius: 18 / zoom))
+    }
+
     // MARK: Top row
 
-    /// Root pages search; pages you've gone into have the back button instead.
-    private var searchable: Bool {
-        guard path.isEmpty else { return false }
-        if case .pin = selection { return false }
-        return true
-    }
 
     private var topRow: some View {
         ZStack {
-            if searchable {
-                searchField
-                    .frame(maxWidth: 560)
-                    .padding(.horizontal, 72)
-                    .transition(.opacity)
-            }
+            searchField
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 72)
             HStack {
                 backButton
                 Spacer()
@@ -180,7 +214,6 @@ struct MacRootView: View {
         .frame(height: 36)
         // Centred on the traffic lights (26pt down in the window, whatever the zoom).
         .padding(.top, max(0, 26 / zoom - 18))
-        .animation(.snappy(duration: 0.2), value: searchable)
         .animation(.snappy(duration: 0.2), value: path.isEmpty)
     }
 
@@ -207,25 +240,23 @@ struct MacRootView: View {
     }
 
     private var searchPrompt: String {
-        if case let .section(s) = selection { return "Search \(s.title)" }
+        if case let .section(s) = selection, path.isEmpty { return "Search \(s.title)" }
         return "Search"
     }
 
     /// In a library section the field filters it; elsewhere it searches everything,
-    /// and typing on Home moves over to Search.
+    /// and typing on Home or on a page moves over to Search.
     private var searchText: Binding<String> {
-        if case .section = selection { return $sectionFilter }
-        return Binding(get: { search.query }, set: { q in
+        if case .section = selection, path.isEmpty { return $sectionFilter }
+        return Binding(get: { selection == .search && path.isEmpty ? search.query : "" }, set: { q in
+            guard !q.isEmpty || selection == .search else { return }
             search.query = q
-            if selection == .home || selection == .history, !q.isEmpty { selection = .search }
+            path = NavigationPath()
+            selection = .search
         })
     }
 
     private func focusSearch() {
-        if !searchable {
-            path = NavigationPath()
-            if case .pin = selection { selection = .search }
-        }
         searchFocused = true
     }
 
@@ -530,16 +561,9 @@ struct PlayerBar: View {
     }
 
     private func modeButton(_ m: AppModel.NowPlayingMode, _ symbol: String, _ label: String) -> some View {
-        let on = model.showNowPlaying && model.nowPlayingMode == m
+        let on = model.showNowPlaying ? model.nowPlayingMode == m : model.beside == m
         return Button {
-            withAnimation(.player) {
-                if on {
-                    model.showNowPlaying = false
-                } else {
-                    model.nowPlayingMode = m
-                    model.showNowPlaying = true
-                }
-            }
+            withAnimation(.player) { model.toggle(m) }
         } label: {
             Image(systemName: symbol)
                 .foregroundStyle(on ? accent : .primary)

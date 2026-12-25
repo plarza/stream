@@ -418,9 +418,11 @@ extension View {
 }
 
 #if os(iOS)
-/// A song in a page pulled to the right plays next, as a swipe does in the lists.
+/// A song in a page pulled to the right plays next, as a swipe does in the lists; pulled to the left in your
+/// own playlist, it's taken out.
 private struct PullToQueue: ViewModifier {
     let songs: SongList
+    let remove: (() -> Void)?
     @State private var pulled: CGFloat = 0
     private let enough: CGFloat = 72
 
@@ -437,14 +439,26 @@ private struct PullToQueue: ViewModifier {
                         .clipped()
                 }
             }
+            .background(alignment: .trailing) {
+                if pulled < 0 {
+                    Label("Remove", systemImage: "minus.circle")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                        .opacity(-pulled >= enough ? 1 : 0.6)
+                        .frame(width: -pulled).frame(maxHeight: .infinity)
+                        .background(.red)
+                        .clipped()
+                }
+            }
             .simultaneousGesture(DragGesture(minimumDistance: 24).onChanged { v in
                 // Up and down is the page's, and the screen's edge is Back's.
-                guard v.startLocation.x > 32, v.translation.width > 0, v.translation.width > 2 * abs(v.translation.height) || pulled > 0 else { return }
-                let before = pulled
-                pulled = min(112, v.translation.width - 24)
-                if before < enough, pulled >= enough { Haptics.tap() }
+                let across = v.translation.width
+                guard v.startLocation.x > 32, pulled != 0 || abs(across) > 2 * abs(v.translation.height) else { return }
+                let before = abs(pulled)
+                pulled = across > 0 ? min(112, max(0, across - 24)) : remove == nil ? 0 : max(-128, min(0, across + 24))
+                if before < enough, abs(pulled) >= enough { Haptics.tap() }
             }.onEnded { _ in
                 if pulled >= enough { AppModel.shared.playNext(songs) }
+                if pulled <= -enough { remove?() }
                 withAnimation(.press) { pulled = 0 }
             })
             .accessibilityAction(named: "Play Next") { AppModel.shared.playNext(songs) }
@@ -452,7 +466,7 @@ private struct PullToQueue: ViewModifier {
 }
 
 extension View {
-    func pullToQueue(_ songs: SongList) -> some View { modifier(PullToQueue(songs: songs)) }
+    func pullToQueue(_ songs: SongList, remove: (() -> Void)? = nil) -> some View { modifier(PullToQueue(songs: songs, remove: remove)) }
 }
 #endif
 

@@ -162,6 +162,8 @@ final class AppModel {
 
     func playerChanged(_ state: PlayerState) {
         let trackChanged = state.track?.id != player.track?.id
+        // Once shown, the next change is forward again: songs end by themselves.
+        defer { if trackChanged { Task { wentBack = false } } }
         withAnimation(.smooth(duration: 0.35)) { player = state }
         audio?.setPlaying(state.status == .playing)
         nowPlaying?.update(state: state)
@@ -253,8 +255,27 @@ final class AppModel {
     }
 
     func toggle() { Haptics.tap(); core.toggle() }
-    func next() { Haptics.tap(); core.next() }
-    func previous() { Haptics.tap(); core.previous() }
+    /// Which way the last skip went, for the cover to come in from that side.
+    @ObservationIgnored private(set) var wentBack = false
+
+    func next() { Haptics.tap(); wentBack = false; core.next() }
+    func previous() { Haptics.tap(); wentBack = true; core.previous() }
+
+    /// Lyrics or the queue, from the Mac's bar and menus: beside the page where there's room, in the player otherwise.
+    func toggle(_ mode: NowPlayingMode) {
+        if showNowPlaying {
+            nowPlayingMode = nowPlayingMode == mode ? .artwork : mode
+        } else if roomBeside {
+            beside = beside == mode ? nil : mode
+        } else {
+            nowPlayingMode = mode
+            showNowPlaying = true
+        }
+    }
+
+    /// What's open beside the Mac's page, and whether its window is wide enough for it.
+    var beside: NowPlayingMode?
+    @ObservationIgnored var roomBeside = false
     /// A swipe across the cover or the small player.
     func skip(_ drag: DragGesture.Value) {
         let across = drag.predictedEndTranslation.width

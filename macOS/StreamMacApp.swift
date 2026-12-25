@@ -77,14 +77,7 @@ struct StreamMacApp: App {
     }
 
     private func showMode(_ m: AppModel.NowPlayingMode) {
-        withAnimation(.player) {
-            if model.showNowPlaying && model.nowPlayingMode == m {
-                model.nowPlayingMode = .artwork
-            } else {
-                model.nowPlayingMode = m
-                model.showNowPlaying = true
-            }
-        }
+        withAnimation(.player) { model.toggle(m) }
     }
 }
 

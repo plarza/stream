@@ -3,11 +3,13 @@ import AzaUI
 import SwiftUI
 
 /// Synced lyrics: big left-aligned lines, the active one lit with a sweep
-/// across its words, the rest dimmed and blurred by distance. Tap a line to
-/// jump there.
+/// across its words, the rest dimmer the further away. Tap a line to jump
+/// there.
 struct LyricsView: View {
     @Environment(\.accent) private var accent
     let track: Track?
+    /// He touched the words: scrolled them, or tapped.
+    var touched: () -> Void = {}
     @Environment(AppModel.self) private var model
     @Environment(\.onScreen) private var onScreen
     @State private var lyrics: Lyrics?
@@ -63,14 +65,15 @@ struct LyricsView: View {
         return Group {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 26) {
+                    LazyVStack(alignment: .leading, spacing: 22) {
                         Color.clear.frame(height: 40)
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
                             LyricLineView(line: line, next: i + 1 < lyrics.lines.count ? lyrics.lines[i + 1].startMs : nil,
-                                          state: i == active ? .active : .inactive(distance: abs(i - (active ?? -1))),
+                                          state: i == active ? .active : .inactive(ahead: i - (active ?? -1)),
                                           accent: accent, playing: playing, position: { Int(core.positionMs()) + Self.lead })
                                 .id(i)
                                 .onTapGesture {
+                                    touched()
                                     if let s = line.startMs { model.seek(to: s); Haptics.tap() }
                                 }
                         }
@@ -80,9 +83,11 @@ struct LyricsView: View {
                     .padding(.trailing, 24)
                 }
                 .scrollIndicators(.never)
+                .onTapGesture(perform: touched)
                 .onScrollPhaseChange { _, phase in
                     if phase == .interacting {
                         userScrolling = true
+                        touched()
                         resumeFollow?.cancel()
                     } else if phase == .idle {
                         resumeFollow = Task {
@@ -94,11 +99,11 @@ struct LyricsView: View {
                 .onChange(of: active) { _, new in
                     guard let new, !userScrolling else { return }
                     withAnimation(.spring(response: 0.6, dampingFraction: 0.9)) {
-                        proxy.scrollTo(new, anchor: UnitPoint(x: 0, y: 0.28))
+                        proxy.scrollTo(new, anchor: UnitPoint(x: 0, y: 0.18))
                     }
                 }
                 .onAppear {
-                    if let active { proxy.scrollTo(active, anchor: UnitPoint(x: 0, y: 0.28)) }
+                    if let active { proxy.scrollTo(active, anchor: UnitPoint(x: 0, y: 0.18)) }
                 }
             }
         }
@@ -136,7 +141,7 @@ struct LyricsView: View {
 
 private struct LyricLineView: View {
     @ScaledMetric(relativeTo: .title) private var size = 30.0
-    enum LineState: Equatable { case active, inactive(distance: Int) }
+    enum LineState: Equatable { case active, inactive(ahead: Int) }
     let line: LyricLine
     let next: UInt32?
     let state: LineState
@@ -154,19 +159,19 @@ private struct LyricLineView: View {
                     text.foregroundStyle(fill(position()))
                 }
             } else {
-                text.foregroundStyle(isActive ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(0.6)))
+                text.foregroundStyle(isActive ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(dim)))
             }
         }
-            .blur(radius: blur)
             .scaleEffect(isActive ? 1 : 0.97, anchor: .leading)
             .animation(.spring(response: 0.45, dampingFraction: 0.85), value: isActive)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
     }
 
-    private var blur: CGFloat {
-        if case let .inactive(d) = state { return min(2.4, CGFloat(max(0, d - 1)) * 0.8) }
-        return 0
+    /// The next line reads best, those after it a little less each; what's been sung is over.
+    private var dim: Double {
+        guard case let .inactive(ahead) = state else { return 1 }
+        return ahead < 0 ? 0.45 : max(0.5, 0.75 - Double(ahead - 1) * 0.06)
     }
 
     private var text: some View {
