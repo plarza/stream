@@ -158,8 +158,11 @@ final class iOSUITests: StreamUITestCase {
         wait(el("setting.Spotify")).tap()
         wait(el("setting.spotify.signIn"))
         back()
-        let normalise = text("Normalise loudness")
-        for _ in 0..<4 where !normalise.isHittable { app.swipeUp() }
+        let normalise = el("setting.Normalise loudness")
+        for _ in 0..<4 where !(normalise.exists && normalise.isHittable) { app.swipeUp() }
         wait(normalise)
+        // Shut, and the page under it is there again.
+        el("settings.close").tap()
+        wait(el("profile"))
     }
 }

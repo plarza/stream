@@ -18,7 +18,7 @@ final class SignInTests: StreamUITestCase {
         let approvals = FakeSpotify.shared.approvals
         wait(el("profile")).tap()
         wait(el("setting.Spotify")).tap()
-        let clientId = wait(app.textFields["Client ID"])
+        let clientId = wait(app.textFields.firstMatch)
         clientId.tap()
         clientId.typeText("test-client-id")
         el("setting.spotify.signIn").tap()

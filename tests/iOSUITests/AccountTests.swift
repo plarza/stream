@@ -28,7 +28,7 @@ final class AccountTests: XCTestCase {
         let out = app.buttons["signOut"]
         for _ in 0..<4 where !(out.exists && out.isHittable) { app.swipeUp() }
         out.tap()
-        wait(app.buttons["Sign out"]).tap()
+        wait(app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Sign out", "signOut")).firstMatch).tap()
         wait(app.staticTexts["Not signed in"])
     }
 
