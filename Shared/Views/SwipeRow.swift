@@ -124,15 +124,16 @@ private struct Stage<Row: View>: View, Animatable {
 /// A pull to the side, and only that: up and down stays the page's, and the screen's left edge stays Back's.
 struct Pull: UIGestureRecognizerRepresentable {
     let leftToo: Bool
+    var on = true
     var began: () -> Void = {}
     let moved: (CGFloat) -> Void
     let ended: (CGFloat, CGFloat) -> Void
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var leftToo = false
+        var leftToo = false, on = true
 
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let g = g as? UIPanGestureRecognizer else { return false }
+            guard on, let g = g as? UIPanGestureRecognizer else { return false }
             let v = g.velocity(in: g.view)
             return abs(v.x) > 1.5 * abs(v.y) && (v.x > 0 || leftToo)
         }
@@ -163,7 +164,7 @@ struct Pull: UIGestureRecognizerRepresentable {
         return g
     }
 
-    func updateUIGestureRecognizer(_ g: UIPanGestureRecognizer, context: Context) { context.coordinator.leftToo = leftToo }
+    func updateUIGestureRecognizer(_ g: UIPanGestureRecognizer, context: Context) { (context.coordinator.leftToo, context.coordinator.on) = (leftToo, on) }
 
     func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
         // Not the row's own view, which moves along.

@@ -23,7 +23,7 @@ struct SongPager<Page: View>: View {
 
     var body: some View {
         Pages(at: at, width: width, seen: seen, leaves: leaves, page: page)
-            .gesture(Pull(leftToo: true, began: began, moved: moved, ended: ended), isEnabled: pulls && model.player.track != nil)
+            .gesture(Pull(leftToo: true, on: pulls && model.player.track != nil, began: began, moved: moved, ended: ended))
             .onAppear {
                 shown = model.player.track
                 look()
