@@ -115,7 +115,7 @@ impl PlacedPlays {
     }
 }
 
-#[uniffi::export]
+#[uniffi::export(async_runtime = "tokio")]
 impl StreamCore {
     pub fn placed_songs(&self, list: SongList, order: SongOrder) -> Arc<PlacedSongs> {
         Arc::new(PlacedSongs(Placed::new(&self.lib, lists::songs(&list, &order, &self.prefs()))))
@@ -129,6 +129,11 @@ impl StreamCore {
     /// A page as it's known here, at once.
     pub fn page_now(&self, id: String) -> Option<Page> {
         PageFeed::read(self, &id)
+    }
+    /// Home as it is, for the app's first frame.
+    pub async fn home_now(&self) -> Home {
+        let (me, prefs) = (self.device.clone(), self.prefs());
+        self.lib.read(move |db| lists::home(db, &me, &prefs))
     }
     pub fn days_now(&self) -> Vec<HistoryDay> {
         crate::api::days(&self.lib)

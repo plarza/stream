@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -48,7 +49,56 @@ impl StreamCore {
         }
         let spotify = if self.prefs().is_on(Service::Spotify) { self.fetch_spotify().await } else { Ok(()) };
         self.sync_playlists().await;
+        self.clone().fetch_ahead();
         spotify
+    }
+
+    /// Fetches the pages in the library that were never here, one after another and slowly enough that what's
+    /// asked for on screen goes first: opened, each is there, with a network or without.
+    fn fetch_ahead(self: Arc<Self>) {
+        if self.metered.load(Ordering::Relaxed) || self.ahead.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (rt, weak) = (self.rt.clone(), Arc::downgrade(&self));
+        let pages = self.pages_ahead();
+        drop(self);
+        rt.spawn(async move {
+            for id in pages {
+                let Some(me) = weak.upgrade() else { return };
+                if me.metered.load(Ordering::Relaxed) || held(&me.web).is_none() {
+                    break;
+                }
+                let artist = id.contains(":artist:");
+                let known = me.is_whole(&id) || (!id.contains(":album:") && !id.contains(":playlist:") && crate::api::PageFeed::read(&me, &id).is_some());
+                // A service that has had enough says so to everything: the rest waits for the next time.
+                if !known && me.fetch_page(&id).await.is_err_and(|e| e.to_string().contains("rate limiting") || e.to_string() == "No connection") {
+                    break;
+                }
+                drop(me);
+                if !known {
+                    // An artist's page asks for all their releases, ten at a time.
+                    tokio::time::sleep(Duration::from_millis(if artist { 4096 } else { 1024 })).await;
+                }
+            }
+            if let Some(me) = weak.upgrade() {
+                me.ahead.store(false, Ordering::Release);
+            }
+        });
+    }
+
+    /// What he's likeliest to open first.
+    fn pages_ahead(&self) -> Vec<String> {
+        self.lib.read(|db| {
+            let sql = "SELECT item ->> 'id' FROM pins WHERE item ->> 'id' LIKE 'spotify:%'
+                UNION ALL SELECT id FROM (SELECT id FROM recents WHERE id LIKE 'spotify:%' ORDER BY at DESC)
+                UNION ALL SELECT id FROM (SELECT id FROM lists WHERE id LIKE 'spotify:%' ORDER BY position)
+                UNION ALL SELECT id FROM (SELECT id FROM albums WHERE saved = 1 AND source = 1 AND whole IS NULL ORDER BY added DESC)
+                UNION ALL SELECT id FROM shows WHERE saved = 1
+                UNION ALL SELECT id FROM (SELECT id FROM artists WHERE saved = 1 AND source = 1 ORDER BY k_name)";
+            let mut seen = std::collections::HashSet::new();
+            let all: Vec<Option<String>> = db.query(sql, (), |r| r.get(0))?;
+            Ok(all.into_iter().flatten().filter(|id| !id.contains(":track:") && !id.contains(":episode:") && seen.insert(id.clone())).collect())
+        })
     }
 
     async fn fetch_spotify(&self) -> Result<(), CoreError> {
@@ -69,6 +119,14 @@ impl StreamCore {
         if let Ok(all) = &albums {
             let one = |a: &Value| Some((api::album_item(&a["album"])?, a["album"]["artists"][0]["uri"].as_str().map(str::to_string), api::year_of(&a["album"])));
             self.lib.save_albums(all.iter().filter_map(one).collect());
+            // Each comes with its songs, up to 50: then its page is here before anyone opens it.
+            for a in all.iter().map(|a| &a["album"]).filter(|a| a["tracks"]["next"].is_null()) {
+                let (Some(id), Some(songs)) = (a["uri"].as_str(), a["tracks"]["items"].as_array().filter(|s| !s.is_empty())) else { continue };
+                if !self.is_whole(id) {
+                    self.lib.streamed(&songs.iter().filter_map(|t| api::track_row(t, Some(a))).collect::<Vec<_>>());
+                    self.lib.whole(id, a["label"].as_str().unwrap_or(""));
+                }
+            }
         }
         if let Ok(all) = &artists {
             self.lib.save_artists(all.iter().filter_map(api::artist_item).collect());

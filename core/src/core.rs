@@ -102,6 +102,8 @@ pub struct StreamCore {
     pub(crate) full_at: Mutex<Option<u64>>,
     /// The network costs money or is meant to be spared.
     pub(crate) metered: std::sync::atomic::AtomicBool,
+    /// Pages are being fetched before they're opened.
+    pub(crate) ahead: std::sync::atomic::AtomicBool,
     pub(crate) syncing: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub(crate) files_problem: Mutex<Option<String>>,
     /// The song autoplay last looked for others after.
@@ -220,6 +222,7 @@ impl StreamCore {
             to_give: Mutex::default(),
             full_at: Mutex::default(),
             metered: Default::default(),
+            ahead: Default::default(),
             syncing: Mutex::default(),
             files_problem: Mutex::default(),
             autoplay_after: AtomicU64::new(0),

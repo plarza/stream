@@ -289,3 +289,23 @@ fn every_row_of_a_list_can_be_read_by_its_place() {
     let album = d.item(Shelf::UploadedAlbums, "Night Drive");
     assert_eq!(d.core.page_now(album.id.clone()), d.page(&album.id));
 }
+
+#[test]
+fn a_saved_album_never_opened_is_there_without_asking() {
+    let fake = Fake::start();
+    let song = |n: u32| serde_json::json!({ "uri": format!("spotify:track:d{n}"), "name": format!("Dusk {n}"), "duration_ms": 60_000, "track_number": n, "disc_number": 1,
+        "artists": [{ "uri": "spotify:artist:lumen", "name": "Lumen" }] });
+    let album = |id: &str, next: serde_json::Value| serde_json::json!({ "uri": format!("spotify:album:{id}"), "name": id, "release_date": "2019-05-17", "label": "Night Label", "images": [],
+        "artists": [{ "uri": "spotify:artist:lumen", "name": "Lumen" }], "tracks": { "items": [song(1), song(2)], "next": next } });
+    fake.lock().spotify_saved_albums.push(album("dusk", serde_json::Value::Null));
+    // More songs than come along: fetched on its own, before anyone opens it.
+    fake.lock().spotify_saved_albums.push(album("long", "more".into()));
+    fake.lock().spotify_albums.insert("long".into(), album("long", serde_json::Value::Null));
+    let mac = Device::online(&fake);
+    wait(mac.core.clone().refresh_library(true)).unwrap();
+    until(8, "the long one", || mac.core.page_now("spotify:album:long".into()).is_some_and(|p| p.description.is_some()));
+    fake.lock().offline = true;
+    let p = mac.core.page_now("spotify:album:dusk".into()).unwrap();
+    assert_eq!((p.songs, p.description.as_deref()), (2, Some("℗ Night Label")));
+    assert_eq!(fake.requests("/spotify/albums/dusk"), 0);
+}

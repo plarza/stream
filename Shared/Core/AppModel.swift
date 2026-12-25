@@ -122,11 +122,14 @@ final class AppModel {
             }
             nowPlaying?.update(state: player)
         }
-        playlists.follow { [core] in await core!.shelf(shelf: .playlists, find: "") }
+        playlists.follow(near: { [core] in Near(core!.placedItems(shelf: .playlists, find: "")) }) { [core] in await core!.shelf(shelf: .playlists, find: "") }
         followHome()
         // UI tests' fixture library, on both: the iPhone has no music folders of its own otherwise.
         if Self.isTesting, let m = Self.argument("-musicFolder") { await core.setMusicFolders(folders: [m]) }
+        // All that the first screens show, so that the app's first frame has it.
         picked = await core.picked()
+        home = await core.homeNow()
+        for item in (home?.pins ?? []) + (home?.recents ?? []) { _ = page(item.id) }
         isOpen = true
         trackDidChange(player.track)
         await core.start()
