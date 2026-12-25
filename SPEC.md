@@ -195,7 +195,7 @@ same field, and then the later one does.
   device. A device's own file always wins over the same song from the account.
 - **The node before.** Until every Mac has sent its files, a song the account doesn't have is read
   from the old Stream node (`old_node.rs`), which nothing writes to any more.
-- Profile → Your music shows what the account holds, what's still to be sent and how many songs came
+- Settings → Your music shows what the account holds, what’s still to be sent and how many songs came
   from other devices.
 
 ## The app before 2.0

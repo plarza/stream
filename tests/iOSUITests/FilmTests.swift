@@ -103,6 +103,13 @@ final class FilmTests: StreamUITestCase {
             app.buttons["Home"].firstMatch.tap()
             _ = el("profile").waitForExistence(timeout: 5)
             step("settings-open", 1) { el("profile").tap() }
+            step("settings-toggle", 0.2) { el("setting.Autoplay similar songs").tap() }
+            step("settings-toggle-back", 0.8) { el("setting.Autoplay similar songs").tap() }
+            step("settings-page", 0.8) { el("setting.Spotify").tap() }
+            step("settings-page-half", 0.8) { point(0.01, 0.5).press(forDuration: 0.02, thenDragTo: point(0.5, 0.5), withVelocity: 600, thenHoldForDuration: 0.2) }
+            if !el("setting.Autoplay similar songs").exists { step("settings-page-back", 0.8) { back() } }
+            step("settings-down", 0.6) { flick(true) }
+            step("settings-up", 0.6) { flick(false) }
             step("settings-half", 0.8) { point(0.5, 0.1).press(forDuration: 0.02, thenDragTo: point(0.5, 0.4), withVelocity: 600, thenHoldForDuration: 0.2) }
             step("settings-close") { if el("settings.close").exists { el("settings.close").tap() } }
         }

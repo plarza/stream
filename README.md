@@ -23,7 +23,7 @@ python3 -I scripts/demo.py --screenshots   # the screenshots above
 ```
 
 For Spotify, make an app at developer.spotify.com with the redirect URI
-`http://127.0.0.1:8989/login` and paste its Client ID in Profile.
+`http://127.0.0.1:8989/login` and paste its Client ID in Settings, on Spotify’s page.
 
 ## How a song gets to the speaker
 
