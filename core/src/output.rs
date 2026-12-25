@@ -503,7 +503,9 @@ mod tests {
         full(&o, 0.1, RING);
         let rests = std::sync::Arc::new(AtomicU64::new(0));
         let (o2, r2) = (o.clone(), rests.clone());
-        let t = std::thread::spawn(move || o2.write(&[0.2; 2048], 0, || drop(r2.fetch_add(1, Relaxed))));
+        let t = std::thread::spawn(move || o2.write(&[0.2; 2048], 0, || {
+            r2.fetch_add(1, Relaxed);
+        }));
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(rests.load(Relaxed), 0, "paused: asleep for good");
         o.set_rate(48_000);

@@ -17,6 +17,10 @@ pub fn mac_and_phone() -> (Device, Device, Node) {
     let phone = Device::phone();
     phone.join(&node, 2);
     until(16, "the songs on the iPhone", || phone.songs(SongList::Uploads).len() == 8);
+    // Word that a song is there may come after the song itself.
+    let songs = walkdir::WalkDir::new(library()).into_iter().flatten().filter(|e| e.path().extension().is_some_and(|x| x != "jpg" && x != "lrc"));
+    let bytes: u64 = songs.map(|e| e.metadata().unwrap().len()).sum();
+    until(16, "word that the files are there", || phone.status().used >= bytes);
     (mac, phone, node)
 }
 

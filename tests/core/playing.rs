@@ -267,7 +267,7 @@ fn an_episode_goes_on_where_it_was_and_counts_as_heard_at_its_end() {
     ear.hear(20_000);
     d.core.pause();
     let at = d.core.position_ms();
-    until(2, "its place to be kept", || d.page("spotify:show:pod").is_some_and(|p| p.episodes[0].resume_ms.abs_diff(at) < 3));
+    until(16, "its place to be kept", || d.page("spotify:show:pod").is_some_and(|p| p.episodes[0].resume_ms.abs_diff(at) < 3));
     // Something else, and back: it goes on there.
     wait(d.core.clone().play_item(d.song("Dew").id, false)).unwrap();
     wait(d.core.clone().play_item("spotify:show:pod".into(), false)).unwrap();

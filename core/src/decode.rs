@@ -124,8 +124,9 @@ impl Decoder {
         let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow::anyhow!("no audio in the file"))?;
         let rate = params.sample_rate.unwrap_or(48_000);
         let decoder = codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).map_err(plain)?;
-        // What Opus asks for (RFC 7845): 80 ms. The others are themselves again within a packet.
-        let warmup = if params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS { 3840 } else { 0 };
+        // Opus asks for 80 ms (RFC 7845). More than a page of Ogg, a second as a rule: a file's last page is only counted right
+        // by Symphonia when it comes from the one before. The others are themselves again within a packet.
+        let warmup = if params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS { 1 << 16 } else { 0 };
         let tick = track.time_base.map_or(1.0 / f64::from(rate), |t| f64::from(t.numer.get()) / f64::from(t.denom.get()));
         Ok(Decoder { track: track.id, rate, tick, from: edges.lead, edges, warmup, broke, decoder, format, samples: vec![] })
     }
