@@ -124,7 +124,7 @@ struct HomeView: View {
                     }
                 }
                 .playsOnHover(item)
-                Text(item.title).type(.note).lineLimit(1).minimumScaleFactor(0.85).foregroundStyle(.primary.opacity(0.85))
+                Text(item.title).type(.note).lineLimit(2, reservesSpace: true).multilineTextAlignment(.center).foregroundStyle(.primary.opacity(0.85))
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.title)

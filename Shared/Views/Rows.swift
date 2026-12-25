@@ -24,10 +24,11 @@ struct TrackRow: View {
                     // The playing song's bars stand in for its number, so its name stays in line with the rest.
                     if over {
                         Image(systemName: "play.fill").type(.note)
-                    } else if model.player.track?.id == track.id {
-                        NowPlayingBars(playing: model.player.status == .playing).foregroundStyle(accent)
+                    } else if model.player.track?.id == track.id, model.player.status == .playing {
+                        NowPlayingBars(playing: true).foregroundStyle(accent).transition(.appear)
                     } else {
-                        Text("\(number)").type(.detail).monospacedDigit().foregroundStyle(.primary.opacity(0.55)).lineLimit(1).fixedSize()
+                        let current = model.player.track?.id == track.id
+                        Text("\(number)").type(.detail).monospacedDigit().foregroundStyle(current ? AnyShapeStyle(accent) : AnyShapeStyle(.primary.opacity(0.55))).lineLimit(1).fixedSize()
                     }
                 }
                 .frame(minWidth: numberWidth)
@@ -104,9 +105,11 @@ struct SongTitle: View {
 
     var body: some View {
         let current = model.player.track?.id == id
+        // Bars are for what's heard: paused, only its name says which song it is.
+        let heard = current && bars && model.player.status == .playing
         HStack(spacing: 6) {
-            if current, bars {
-                NowPlayingBars(playing: model.player.status == .playing)
+            if heard {
+                NowPlayingBars(playing: true)
                     .foregroundStyle(accent)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
@@ -114,7 +117,7 @@ struct SongTitle: View {
                 .foregroundStyle(current ? accent : .primary)
                 .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
         }
-        .motion(.quick, value: current)
+        .motion(.quick, value: current).motion(.quick, value: heard)
     }
 }
 
@@ -137,7 +140,8 @@ struct ItemRow: View {
 
     var body: some View {
         let song = track ?? found
-        let on = playing && model.player.contextId == item.id && model.player.track != nil
+        // Paused, it isn't playing.
+        let on = playing && model.player.contextId == item.id && model.player.track != nil && model.player.status == .playing
         HStack(spacing: Metrics.artGap) {
             ArtworkView(url: item.art, size: 48, circle: item.kind == .artist)
             VStack(alignment: .leading, spacing: 2) {
@@ -145,9 +149,10 @@ struct ItemRow: View {
                     SongTitle(id: item.id, title: item.title)
                 } else {
                     HStack(spacing: 6) {
-                        if on { NowPlayingBars(playing: model.player.status == .playing).foregroundStyle(accent) }
+                        if on { NowPlayingBars(playing: true).foregroundStyle(accent).transition(.appear) }
                         Text(item.title).lineLimit(1).foregroundStyle(on ? AnyShapeStyle(accent) : AnyShapeStyle(.primary))
                     }
+                    .motion(.quick, value: on)
                 }
                 if showSubtitle && !item.subtitle.isEmpty {
                     HStack(spacing: 4) {
