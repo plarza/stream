@@ -1,112 +1,270 @@
+//! Your files, the lists they make, and finding things in them.
+
 use stream_core::*;
 
-use serde_json::json;
-
-use crate::device::Device;
+use crate::device::{Device, Setup, library, until, wait};
 use crate::fake::Fake;
-use crate::playlists::tokio_block;
 
-fn titles(items: &[Item]) -> Vec<&str> {
-    items.iter().map(|i| i.title.as_str()).collect()
-}
 
 #[test]
 fn scanning_fills_every_section() {
     let mac = Device::mac();
-    let mut albums = titles(&mac.albums()).into_iter().map(String::from).collect::<Vec<_>>();
-    albums.sort();
-    assert_eq!(albums, ["Morning Light", "Night Drive", "Singles"]);
-
+    assert_eq!(mac.names(Shelf::UploadedAlbums), ["Morning Light", "Night Drive", "Singles"]);
     // A featured artist isn't an artist of their own.
-    let artists = mac.core.section(LibrarySection::UploadedArtists, 0, 100);
-    assert!(titles(&artists).contains(&"Ada Field"));
-    assert!(!titles(&artists).contains(&"Ada Field feat. Juno"), "{:?}", titles(&artists));
-
-    // Every format in the fixtures: FLAC, MP3, Opus.
-    assert_eq!(mac.core.section_tracks(LibrarySection::Uploads).len(), 8);
-    let songs = mac.album("Night Drive");
-    assert_eq!(songs.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Neon Lights", "Tunnel", "Overpass", "Last Exit"]);
-    assert!(songs[0].quality.starts_with("FLAC"), "{}", songs[0].quality);
-
-    // Your own files are Uploads; on the Mac that has them they're not "Downloaded".
-    assert!(!mac.core.section(LibrarySection::Uploads, 0, 100).is_empty());
+    let artists = mac.names(Shelf::UploadedArtists);
+    assert!(artists.contains(&"Ada Field".into()) && !artists.iter().any(|a| a.contains("feat")), "{artists:?}");
+    let night = mac.songs(Device::of(&mac.item(Shelf::UploadedAlbums, "Night Drive").id));
+    assert_eq!(night.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Neon Lights", "Tunnel", "Overpass", "Last Exit"]);
+    assert!(night[0].quality.starts_with("FLAC"), "{}", night[0].quality);
+    // Its cover is a file by its hash.
+    let cover = std::path::Path::new(&wait(mac.core.folders()).covers).join(night[0].art.as_ref().unwrap());
+    assert_eq!(std::fs::read(cover).unwrap(), std::fs::read(format!("{}/Neon Coast - Night Drive/cover.jpg", library())).unwrap());
+    // Your own files aren't downloads.
+    assert!(mac.songs(SongList::Downloaded).is_empty());
 }
 
 #[test]
-fn albums_and_artists_are_what_you_saved_on_spotify_and_uploads_keep_your_own() {
+fn files_that_come_change_and_go_are_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = |f: &str| format!("{}/{f}", library());
+    let put = |f: &str, to: &str| drop(std::fs::copy(from(f), dir.path().join(to)).unwrap());
+    put("Neon Coast - Night Drive/01 Neon Lights.flac", "a.flac");
+    put("Neon Coast - Night Drive/02 Tunnel.flac", "b.flac");
+    let d = Device::mac();
+    let folder = dir.path().display().to_string();
+    wait(d.core.clone().set_music_folders(vec![folder]));
+    until(8, "two songs", || d.titles(SongList::Uploads) == ["Neon Lights", "Tunnel"] && !d.status().scanning);
+    let pin = d.item(Shelf::UploadedAlbums, "Night Drive");
+    wait(d.core.set_pinned(pin, true));
+    // One is another song now, one is gone, one is new: the album has nothing left.
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // files keep whole seconds
+    put("Ada Field - Morning Light/03 Kettle.mp3", "c.mp3");
+    std::fs::remove_file(dir.path().join("b.flac")).unwrap();
+    std::fs::remove_file(dir.path().join("a.flac")).unwrap();
+    wait(d.core.clone().scan());
+    until(8, "the change", || d.titles(SongList::Uploads) == ["Kettle"]);
+    until(8, "the album to go", || d.names(Shelf::UploadedAlbums) == ["Morning Light"]);
+    // A folder that isn't there says nothing of what was in it.
+    let away = dir.path().with_extension("away");
+    std::fs::rename(dir.path(), &away).unwrap();
+    wait(d.core.clone().scan());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(d.titles(SongList::Uploads), ["Kettle"]);
+    std::fs::rename(&away, dir.path()).unwrap();
+}
+
+#[test]
+fn a_new_song_is_found_at_once() {
+    let mac = Device::mac();
+    let find = |q: &str, f| wait(mac.core.search_library(q.into(), f));
+    assert!(find("tunnel", SearchFilter::All).iter().any(|i| i.title == "Tunnel" && i.kind == ItemKind::Track && i.subtitle == "Song · Neon Coast"));
+    let hits = find("ada", SearchFilter::All);
+    assert_eq!(hits[0].kind, ItemKind::Artist, "an artist's name puts the artist first: {hits:?}");
+    // By any word, the last one unfinished, whatever the order, the case or the accents.
+    for q in ["coast tun", "TÜNNEL", "night tunn"] {
+        assert!(find(q, SearchFilter::Songs).iter().any(|i| i.title == "Tunnel"), "{q}");
+    }
+    assert!(find("tunnel", SearchFilter::Albums).is_empty());
+    assert!(find("  ", SearchFilter::All).is_empty());
+}
+
+#[test]
+fn songs_sort_and_filter_as_asked() {
+    let mac = Device::mac();
+    let titles = |sort, reversed, find: &str| -> Vec<String> {
+        let order = SongOrder { sort, reversed, find: find.into() };
+        mac.core.listed(SongList::Uploads, order).into_iter().map(|(_, t)| t.title).collect()
+    };
+    let all = titles(SongSort::Title, false, "");
+    assert_eq!(all, ["Dew", "Kettle", "Last Exit", "Loose Song", "Neon Lights", "Overpass", "Sunrise", "Tunnel"]);
+    let mut back = all.clone();
+    back.reverse();
+    assert_eq!(titles(SongSort::Title, true, ""), back);
+    assert_eq!(titles(SongSort::Album, false, ""), ["Sunrise", "Dew", "Kettle", "Neon Lights", "Tunnel", "Overpass", "Last Exit", "Loose Song"]);
+    assert_eq!(titles(SongSort::Own, false, "neon ex"), ["Last Exit"]);
+    // Playing it plays what's shown, from the one that was tapped.
+    let order = SongOrder { sort: SongSort::Title, reversed: true, find: "e".into() };
+    let shown = mac.core.listed(SongList::Uploads, order.clone());
+    wait(mac.core.clone().play(SongList::Uploads, order, Some(shown[1].0.clone()), None, false)).unwrap();
+    assert_eq!(mac.playing(), shown[1].1.title);
+    assert_eq!(mac.core.queue().context.iter().map(|e| &e.track.title).collect::<Vec<_>>(), shown[2..].iter().map(|(_, t)| &t.title).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_list_on_screen_hears_of_a_change_and_only_of_that() {
+    let mac = Device::mac();
+    let live = wait(mac.core.songs(SongList::Uploads, SongOrder::default()));
+    let first = wait(live.next()).unwrap().unwrap().count();
+    let next = || wait(async { tokio::time::timeout(std::time::Duration::from_millis(300), live.next()).await });
+    assert!(next().is_err(), "nothing happened");
+    wait(mac.core.pick(mac.song("Dew").as_item()));
+    assert!(next().is_err(), "another table is nobody's business");
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::copy(library().replace("Music", "Gapless/flac1.flac"), folder.path().join("New.flac")).unwrap();
+    wait(mac.core.clone().set_music_folders(vec![library(), folder.path().display().to_string()]));
+    let change = wait(live.next()).unwrap().unwrap().count();
+    assert!(change * 3 < first, "one row, not the list: {change} bytes after {first}");
+}
+
+#[test]
+fn albums_and_artists_are_what_you_saved_and_your_files_keep_their_own() {
     let fake = Fake::start();
     {
-        let mut w = fake.world.lock();
-        w.spotify_saved_albums.push(json!({ "uri": "spotify:album:dusk", "name": "Dusk", "artists": [{ "name": "Lumen", "uri": "spotify:artist:lumen" }], "images": [] }));
-        w.spotify_followed.push(json!({ "uri": "spotify:artist:lumen", "name": "Lumen", "images": [] }));
+        let mut w = fake.lock();
+        let by = serde_json::json!([{ "name": "Lumen", "uri": "spotify:artist:lumen" }]);
+        w.spotify_saved_albums.push(serde_json::json!({ "uri": "spotify:album:dusk", "name": "Dusk", "artists": by, "images": [] }));
+        w.spotify_followed.push(serde_json::json!({ "uri": "spotify:artist:lumen", "name": "Lumen", "images": [] }));
     }
     let mac = Device::online(&fake);
-    tokio_block(mac.core.clone().refresh_spotify(true)).unwrap();
-
-    assert_eq!(titles(&mac.core.section(LibrarySection::Albums, 0, 100)), ["Dusk"]);
-    assert_eq!(titles(&mac.core.section(LibrarySection::Artists, 0, 100)), ["Lumen"]);
-    let mut own = titles(&mac.core.section(LibrarySection::UploadedAlbums, 0, 100)).into_iter().map(String::from).collect::<Vec<_>>();
-    own.sort();
-    assert_eq!(own, ["Morning Light", "Night Drive", "Singles"]);
-    assert!(titles(&mac.core.section(LibrarySection::UploadedArtists, 0, 100)).contains(&"Ada Field"));
-    assert!(!titles(&mac.core.section(LibrarySection::UploadedArtists, 0, 100)).contains(&"Lumen"));
+    wait(mac.core.clone().refresh_library(true)).unwrap();
+    assert_eq!((mac.names(Shelf::Albums), mac.names(Shelf::Artists)), (vec!["Dusk".into()], vec!["Lumen".into()]));
+    assert_eq!(mac.names(Shelf::UploadedAlbums).len(), 3);
+    assert!(!mac.names(Shelf::UploadedArtists).contains(&"Lumen".into()));
+    // Off, a service leaves the library; taken out, an album does, there too.
+    let p = mac.core.preferences();
+    wait(mac.core.clone().set_preferences(Preferences { services_off: vec![Service::Spotify], ..p.clone() }));
+    assert!(mac.shelf(Shelf::Albums).is_empty());
+    wait(mac.core.clone().set_preferences(p));
+    wait(mac.core.set_saved("spotify:album:dusk".into(), false)).unwrap();
+    assert!(mac.shelf(Shelf::Albums).is_empty());
+    assert_eq!(fake.lock().saved, [("DELETE".to_string(), "spotify:album:dusk".to_string())]);
 }
 
 #[test]
-fn search_finds_your_own_songs() {
-    let mac = Device::mac();
-    let hits = mac.core.search_library("tunnel".into(), SearchFilter::All);
-    assert!(hits.iter().any(|h| h.title == "Tunnel" && h.kind == ItemKind::Track), "{:?}", titles(&hits));
-    let hits = mac.core.search_library("ada".into(), SearchFilter::All);
-    assert_eq!(hits.first().map(|h| h.kind), Some(ItemKind::Artist), "an artist's name puts the artist first: {:?}", titles(&hits));
+fn a_change_a_service_refuses_is_taken_back() {
+    let fake = Fake::start();
+    let by = serde_json::json!([{ "name": "Lumen", "uri": "spotify:artist:lumen" }]);
+    fake.lock().spotify_saved_albums.push(serde_json::json!({ "uri": "spotify:album:refused", "name": "Dusk", "artists": by, "images": [] }));
+    let mac = Device::online(&fake);
+    wait(mac.core.clone().refresh_library(true)).unwrap();
+    assert!(wait(mac.core.set_saved("spotify:album:refused".into(), false)).is_err());
+    assert_eq!(mac.names(Shelf::Albums), ["Dusk"]);
+}
+
+#[test]
+fn an_album_opens_with_what_is_known_then_whole_and_not_again() {
+    let fake = Fake::start();
+    let song = |n: u32| serde_json::json!({ "uri": format!("spotify:track:d{n}"), "name": format!("Dusk {n}"), "duration_ms": 60_000, "track_number": n, "disc_number": 1,
+        "artists": [{ "uri": "spotify:artist:lumen", "name": "Lumen" }] });
+    fake.lock().spotify_albums.insert(
+        "dusk".into(),
+        serde_json::json!({ "uri": "spotify:album:dusk", "name": "Dusk", "release_date": "2019-05-17", "label": "Night Label", "images": [],
+            "artists": [{ "uri": "spotify:artist:lumen", "name": "Lumen" }], "tracks": { "items": [song(2), song(1)], "next": null } }),
+    );
+    let mac = Device::online(&fake);
+    assert_eq!(mac.page("spotify:album:dusk"), None);
+    let feed = wait(mac.core.clone().page("spotify:album:dusk".into()));
+    wait(feed.refresh()).unwrap();
+    let p = wait(feed.next()).unwrap();
+    assert_eq!((p.item.title.as_str(), p.detail.as_str(), p.description.as_deref()), ("Dusk", "2019 · 2 songs · 2 min", Some("℗ Night Label")));
+    assert_eq!((p.songs, p.can_download, p.downloaded, p.saved, p.pinned), (2, 2, 0, false, false));
+    assert_eq!(mac.titles(Device::of("spotify:album:dusk")), ["Dusk 1", "Dusk 2"]);
+    wait(feed.refresh()).unwrap();
+    assert_eq!(fake.requests("/spotify/albums/dusk"), 1);
+    // Pinned, the page says so by itself.
+    wait(mac.core.set_pinned(p.item, true));
+    assert!(wait(feed.next()).unwrap().pinned);
+}
+
+#[test]
+fn a_playlist_spotify_keeps_to_itself_comes_over_the_session() {
+    let fake = Fake::start();
+    fake.lock().closed.insert("mix".into());
+    let mac = Device::online(&fake);
+    let feed = wait(mac.core.clone().page("spotify:playlist:mix".into()));
+    wait(feed.refresh()).unwrap();
+    assert_eq!(wait(feed.next()).unwrap().item.title, "Made for you");
+    assert_eq!(mac.titles(Device::of("spotify:playlist:mix")), ["First Mix", "Second Mix"]);
+    // Looked at, not kept: it isn't in the library.
+    assert!(mac.shelf(Shelf::Playlists).is_empty());
+}
+
+#[test]
+fn an_artists_page_opens_with_what_it_said_last() {
+    let fake = Fake::start();
+    let mac = Device::online(&fake);
+    let track = serde_json::json!({ "track": { "uri": "spotify:track:top", "name": "Top", "duration": { "totalMilliseconds": 1000 }, "artists": { "items": [] },
+        "albumOfTrack": { "uri": "spotify:album:x", "coverArt": { "sources": [] } } } });
+    let overview = serde_json::json!({ "data": { "artistUnion": { "uri": "spotify:artist:lumen", "profile": { "name": "Lumen", "biography": { "text": "From <a>here</a>." } },
+        "stats": { "monthlyListeners": 1_234_567, "followers": 9 }, "discography": { "topTracks": { "items": [track] } } } } });
+    mac.spotify.answers.lock().unwrap().insert("queryArtistOverview".into(), overview);
+    let feed = wait(mac.core.clone().page("spotify:artist:lumen".into()));
+    wait(feed.refresh()).unwrap();
+    let p = wait(feed.next()).unwrap();
+    assert_eq!((p.item.title.as_str(), p.detail.as_str()), ("Lumen", "1,234,567 monthly listeners"));
+    assert_eq!(p.artist.unwrap().biography.as_deref(), Some("From here."));
+    assert_eq!(mac.titles(Device::of("spotify:artist:lumen")), ["Top"]);
+    let mac = mac.again();
+    assert_eq!(mac.page("spotify:artist:lumen").unwrap().detail, "1,234,567 monthly listeners", "offline too");
 }
 
 #[test]
 fn pins_show_on_home_in_order() {
     let mac = Device::mac();
-    let morning = mac.item(LibrarySection::UploadedAlbums, "Morning Light");
-    let night = mac.item(LibrarySection::UploadedAlbums, "Night Drive");
-    mac.core.pin(morning.clone());
-    mac.core.pin(night.clone());
-    assert!(mac.core.is_pinned(morning.id.clone()));
+    let (morning, night) = (mac.item(Shelf::UploadedAlbums, "Morning Light"), mac.item(Shelf::UploadedAlbums, "Night Drive"));
+    wait(mac.core.set_pinned(morning.clone(), true));
+    wait(mac.core.set_pinned(night.clone(), true));
     assert_eq!(mac.pins(), ["Morning Light", "Night Drive"]);
-    mac.core.pin(morning.clone());
-    assert_eq!(mac.pins(), ["Morning Light", "Night Drive"], "pinning twice keeps one pin");
-    mac.core.unpin(night.id);
+    assert_eq!(mac.home().pins[0].art, morning.art, "with its cover here");
+    wait(mac.core.set_pinned(night, false));
     assert_eq!(mac.pins(), ["Morning Light"]);
 }
 
 #[test]
-fn a_songs_own_lrc_file_gives_its_synced_lyrics() {
+fn home_hears_of_what_you_played() {
     let mac = Device::mac();
-    let song = mac.core.section_tracks(LibrarySection::Uploads).into_iter().find(|t| t.title == "Loose Song").unwrap();
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let start = std::time::Instant::now();
-    let lyrics = rt.block_on(mac.core.clone().lyrics(song)).expect("the .lrc next to the song");
-    assert_eq!(lyrics.sync, LyricSync::Line);
-    assert_eq!(lyrics.lines[0].text, "First line of the loose song");
-    // From the file alone: nothing waits on LRCLIB.
-    assert!(start.elapsed() < std::time::Duration::from_secs(2), "took {:?}", start.elapsed());
+    let feed = wait(mac.core.clone().home());
+    assert!(wait(feed.next()).unwrap().recents.is_empty());
+    let album = mac.item(Shelf::UploadedAlbums, "Night Drive");
+    wait(mac.core.clone().play_item(album.id.clone(), false)).unwrap();
+    let home = wait(feed.next()).unwrap();
+    assert_eq!((home.recents[0].title.as_str(), home.artists[0].title.as_str()), ("Night Drive", "Neon Coast"));
 }
 
 #[test]
-fn recent_searches_are_what_you_picked_from_results() {
+fn lyrics_come_from_beside_the_file_and_from_the_net() {
+    let fake = Fake::start();
+    let mac = Device::online(&fake);
+    let own = wait(mac.core.lyrics(mac.song("Loose Song"))).expect("the .lrc next to the song");
+    assert_eq!((own.sync, own.lines[0].text.as_str()), (LyricSync::Line, "First line of the loose song"));
+    // Nothing anywhere: remembered, as LRCLIB said so.
+    let asked = fake.requests("/lyrics/");
+    assert_eq!(wait(mac.core.lyrics(mac.song("Tunnel"))), None);
+    assert_eq!(wait(mac.core.lyrics(mac.song("Tunnel"))), None);
+    assert_eq!(fake.requests("/lyrics/"), asked + 2);
+    // Offline it isn't: the next time finds them.
+    fake.lock().offline = true;
+    assert_eq!(wait(mac.core.lyrics(mac.song("Dew"))), None);
+    fake.lock().offline = false;
+    fake.lock().lyrics = Some(serde_json::json!({ "syncedLyrics": "[00:01.00]Dew <00:02.00>falls" }));
+    assert!(wait(mac.core.lyrics(mac.song("Dew"))).is_some());
+}
+
+#[test]
+fn what_you_picked_from_search_is_remembered() {
     let mac = Device::mac();
-    let core = &mac.core;
-    assert!(core.recent_searches().is_empty());
+    let find = |q: &str| wait(mac.core.search_library(q.into(), SearchFilter::All)).remove(0);
+    let (song, album) = (find("neon lights"), find("night drive"));
+    let names = || wait(mac.core.picked()).into_iter().map(|i| i.title).collect::<Vec<_>>();
+    wait(mac.core.pick(song.clone()));
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    wait(mac.core.pick(album.clone()));
+    assert_eq!(names(), [album.title.clone(), song.title.clone()]);
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    wait(mac.core.pick(song.clone()));
+    assert_eq!(names(), [song.title.clone(), album.title.clone()]);
+    wait(mac.core.forget_picked(Some(song.id)));
+    assert_eq!(names(), [album.title]);
+    wait(mac.core.forget_picked(None));
+    assert!(names().is_empty());
+}
 
-    let song = core.search_library("neon".into(), SearchFilter::All).into_iter().find(|i| i.title == "Neon Lights").unwrap();
-    let album = core.search_library("night drive".into(), SearchFilter::Albums).into_iter().next().unwrap();
-    core.add_recent_search(song.clone());
-    core.add_recent_search(album.clone());
-    assert_eq!(titles(&core.recent_searches()), ["Night Drive", "Neon Lights"]);
-
-    // Picking it again brings it back to the top, once.
-    core.add_recent_search(song.clone());
-    assert_eq!(titles(&core.recent_searches()), ["Neon Lights", "Night Drive"]);
-
-    core.remove_recent_search(song.id.clone());
-    assert_eq!(titles(&core.recent_searches()), ["Night Drive"]);
-    core.clear_recent_searches();
-    assert!(core.recent_searches().is_empty());
+#[test]
+fn it_all_works_without_a_network_or_an_account() {
+    let d = Device::new(Setup::default());
+    assert_eq!(d.home(), Home::default());
+    d.scan();
+    let r = wait(d.core.clone().search("tunnel".into(), SearchFilter::All));
+    assert_eq!(r.items[0].title, "Tunnel");
+    assert_eq!(r.problems.iter().map(|p| p.service).collect::<Vec<_>>(), [Service::Spotify, Service::SoundCloud]);
 }

@@ -194,13 +194,13 @@ struct PlaylistCopiesRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            chip(symbol: "checkmark.icloud", text: "aza", tint: Color.secondary)
+            chip(symbol: "checkmark.icloud", text: "aza", tint: .primary.opacity(0.7))
             ForEach(copies.filter(\.on), id: \.service) { c in
                 let missing = c.found < c.total
                 chip(
                     symbol: c.problem != nil ? "exclamationmark.triangle" : c.syncing ? "arrow.triangle.2.circlepath" : missing ? "circle.dashed" : "checkmark",
                     text: missing && c.problem == nil ? "\(c.service.title) \(c.found)/\(c.total)" : c.service.title,
-                    tint: c.problem != nil ? Color.red : Color.secondary
+                    tint: c.problem != nil ? Color.red : .primary.opacity(0.7)
                 )
                 .help(c.problem ?? (missing ? "\(c.total - c.found) songs aren’t on \(c.service.title)" : "The same on \(c.service.title)"))
                 .symbolEffect(.rotate, isActive: c.syncing)

@@ -1,15 +1,17 @@
-//! End-to-end tests of Stream's core, through the same API the iPhone and Mac apps
-//! call. Each "device" is a real core with its own database, scanning the fixture
-//! library in tests/library. Syncing between devices hands `sync_outgoing` from one
-//! to `sync_apply` on the other, which is what aza sync does in between.
-//!
-//! No Simulator, no network, no audio hardware: `cargo test` runs these in seconds.
+//! Stream's core through what the iPhone and Mac apps call. Each device is a real core with its
+//! own library, over the small library in tests/library. Devices of one person share a journal in
+//! memory that behaves as the aza node does; one test uses the real node. Spotify, SoundCloud,
+//! Last.fm and LRCLIB are invented (fake.rs), as is Spotify's streaming (session.rs). There's no
+//! audio device: a test pulls the sound itself.
 
 mod device;
 mod downloads;
 mod fake;
+mod importing;
 mod library;
-mod playback;
+mod node;
+mod playing;
 mod playlists;
 mod services;
-mod sync;
+mod session;
+mod sharing;

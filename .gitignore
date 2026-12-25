@@ -1,6 +1,3 @@
-core/target
-core/target.noindex/
-Generated/
 Stream.xcodeproj/
 StreamTests.xcodeproj/
 build
@@ -11,4 +8,7 @@ macOS/Info.plist
 macOS/Stream.entitlements
 tests/fixtures/
 iOS/Stream.entitlements
-node/target/
+/target/
+/.deps/
+/Core/
+Kit/.build/

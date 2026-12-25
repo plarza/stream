@@ -1,67 +1,81 @@
-//! Your own playlists: on every device through aza sync, and kept the same on Spotify and
-//! SoundCloud.
+//! Your own playlists, and their copies on Spotify and SoundCloud.
 
+use aza_sync::fake::Node;
 use stream_core::*;
 
-use crate::device::{Device, until};
+use crate::device::{Device, until, wait};
+use crate::downloads::now;
 use crate::fake::{Fake, SOUNDCLOUD_TOKEN, soundcloud_track, spotify_track};
 
-fn song(d: &Device, title: &str) -> Track {
-    d.core.section_tracks(LibrarySection::Uploads).into_iter().find(|t| t.title == title).unwrap_or_else(|| panic!("no {title:?}"))
+fn these(d: &Device, songs: &[&str]) -> SongList {
+    SongList::These { ids: songs.iter().map(|t| d.song(t).id).collect() }
+}
+
+fn make(d: &Device, name: &str, copies: &[Service], songs: &[&str]) -> Item {
+    wait(d.core.clone().create_playlist(name.into(), copies.to_vec(), Some(these(d, songs)))).unwrap()
 }
 
 fn titles(d: &Device, id: &str) -> Vec<String> {
-    d.core.cached_collection(id.into()).map(|p| p.tracks.into_iter().map(|t| t.title).collect()).unwrap_or_default()
+    d.titles(Device::of(id))
+}
+
+fn take_out(d: &Device, id: &str, at: usize) {
+    wait(d.core.clone().remove_songs(id.into(), vec![d.keys(Device::of(id)).remove(at)]));
 }
 
 fn copy(d: &Device, id: &str, s: Service) -> PlaylistCopy {
-    d.core.playlist_copies(id.into()).into_iter().find(|c| c.service == s).unwrap()
+    d.page(id).unwrap().copies.into_iter().find(|c| c.service == s).unwrap()
 }
 
 #[test]
-fn a_playlist_is_on_your_other_devices() {
-    let a = Device::mac();
-    let b = Device::mac();
-    let list = a.core.clone().create_playlist("Late".into(), vec![], vec![song(&a, "Tunnel"), song(&a, "Sunrise")]);
-    assert_eq!(a.core.section(LibrarySection::Playlists, 0, 50)[0].title, "Late");
-    assert_eq!(a.core.own_playlists().len(), 1);
-
-    a.sync_to(&b);
-    // The other Mac plays the same songs from its own files, found by their hashes.
-    until(10, "the other Mac to hash its files", || titles(&b, &list.id) == ["Tunnel", "Sunrise"]);
-    assert_eq!(b.core.cached_collection(list.id.clone()).unwrap().item.title, "Late");
-
-    // Edits there come back here.
-    b.core.clone().remove_from_playlist(list.id.clone(), vec![0]);
-    b.core.clone().add_to_playlist(list.id.clone(), vec![song(&b, "Kettle")]);
-    b.core.clone().rename_playlist(list.id.clone(), "Later".into());
-    b.sync_to(&a);
-    // This Mac finds Kettle among its own files by its hash, which may still be under way.
-    until(10, "this Mac to find the song the other added", || titles(&a, &list.id) == ["Sunrise", "Kettle"]);
-    assert_eq!(a.core.own_playlists()[0].title, "Later");
-
-    // Deleted here, it goes there too.
-    a.core.delete_playlist(list.id.clone());
-    a.sync_to(&b);
-    assert!(b.core.own_playlists().is_empty());
-    assert!(b.core.cached_collection(list.id.clone()).is_none());
+fn a_playlist_is_made_and_edited() {
+    let d = Device::mac();
+    let list = make(&d, "Late", &[], &["Tunnel", "Sunrise", "Tunnel"]);
+    assert_eq!(titles(&d, &list.id), ["Tunnel", "Sunrise", "Tunnel"], "a song may be in it twice");
+    let shown = d.item(Shelf::Playlists, "Late");
+    assert_eq!((shown.subtitle.as_str(), &shown.art), ("3 songs", &d.song("Tunnel").art));
+    take_out(&d, &list.id, 0);
+    wait(d.core.clone().add_songs(list.id.clone(), these(&d, &["Dew", "Kettle"]))).unwrap();
+    let keys = d.keys(Device::of(&list.id));
+    wait(d.core.clone().move_song(list.id.clone(), keys[3].clone(), Some(keys[0].clone())));
+    assert_eq!(titles(&d, &list.id), ["Kettle", "Sunrise", "Tunnel", "Dew"]);
+    wait(d.core.clone().rename(list.id.clone(), "  Later ".into()));
+    // A newer one is before it.
+    make(&d, "New", &[], &[]);
+    assert_eq!(d.names(Shelf::Playlists), ["New", "Later"]);
+    // Found by any part of its name.
+    assert_eq!(wait(d.core.search_library("ate".into(), SearchFilter::Playlists))[0].title, "Later");
+    wait(d.core.delete(list.id.clone()));
+    assert_eq!(d.names(Shelf::Playlists), ["New"]);
+    assert!(titles(&d, &list.id).is_empty() && d.page(&list.id).is_none());
 }
 
 #[test]
-fn songs_added_on_two_devices_at_once_are_all_kept() {
-    let a = Device::mac();
-    let b = Device::mac();
-    let list = a.core.clone().create_playlist("Both".into(), vec![], vec![song(&a, "Tunnel")]);
-    a.sync_to(&b);
-    a.core.clone().add_to_playlist(list.id.clone(), vec![song(&a, "Dew")]);
-    b.core.clone().add_to_playlist(list.id.clone(), vec![song(&b, "Kettle")]);
-    a.sync_to(&b);
-    b.sync_to(&a);
-    until(10, "both Macs to have every song", || {
-        let mut t = titles(&a, &list.id);
-        t.sort();
-        t == ["Dew", "Kettle", "Tunnel"] && titles(&a, &list.id) == titles(&b, &list.id)
+fn a_playlist_is_on_your_other_devices_and_both_ones_edits_stay() {
+    let node = Node::new(now(), 1 << 23);
+    let (a, b) = (Device::mac(), Device::mac());
+    a.join(&node, 1);
+    let list = make(&a, "Both", &[], &["Tunnel"]);
+    b.join(&node, 2);
+    until(16, "it to come", || titles(&b, &list.id) == ["Tunnel"]);
+    // Neither hears of the other.
+    a.core.unfollow();
+    b.core.unfollow();
+    wait(a.core.clone().add_songs(list.id.clone(), these(&a, &["Dew"]))).unwrap();
+    wait(b.core.clone().add_songs(list.id.clone(), these(&b, &["Kettle"]))).unwrap();
+    wait(b.core.clone().rename(list.id.clone(), "Later".into()));
+    take_out(&b, &list.id, 0);
+    a.join(&node, 1);
+    b.join(&node, 2);
+    until(16, "both to have every song", || {
+        let (mut x, y) = (titles(&a, &list.id), titles(&b, &list.id));
+        let same = x == y;
+        x.sort();
+        same && x == ["Dew", "Kettle"]
     });
+    assert_eq!(a.names(Shelf::Playlists), ["Later"]);
+    wait(a.core.delete(list.id));
+    until(16, "it to go there too", || b.names(Shelf::Playlists).is_empty());
 }
 
 /// Spotify has Tunnel and Dew, and SoundCloud has Tunnel twice (the real one and a remix),
@@ -69,7 +83,7 @@ fn songs_added_on_two_devices_at_once_are_all_kept() {
 fn world() -> Fake {
     let fake = Fake::start();
     {
-        let mut w = fake.world.lock();
+        let mut w = fake.lock();
         w.spotify.push(spotify_track("tunnel", "Tunnel", "Neon Coast", 6000, "USNC10000002"));
         w.spotify.push(spotify_track("dew", "Dew", "Ada Field", 6000, "USAF10000002"));
         w.soundcloud.push(soundcloud_track(11, "Neon Coast - Tunnel (Remix)", "dj someone", 6000, None, false));
@@ -82,19 +96,15 @@ fn world() -> Fake {
 fn a_playlist_is_kept_on_spotify_and_soundcloud() {
     let fake = world();
     let mac = Device::online(&fake);
-    tokio_block(mac.core.clone().soundcloud_sign_in(SOUNDCLOUD_TOKEN.into())).unwrap();
+    wait(mac.core.clone().soundcloud_sign_in(SOUNDCLOUD_TOKEN.into())).unwrap();
     assert_eq!(mac.core.account().soundcloud_user.as_deref(), Some("aiden-sc"));
 
-    let list = mac.core.clone().create_playlist(
-        "Drive".into(),
-        vec![Service::Spotify, Service::SoundCloud],
-        vec![song(&mac, "Tunnel"), song(&mac, "Sunrise")],
-    );
-    tokio_block(mac.core.clone().sync_playlists());
+    let list = make(&mac, "Drive", &[Service::Spotify, Service::SoundCloud], &["Tunnel", "Sunrise"]);
+    wait(mac.core.clone().refresh_library(true)).unwrap();
 
     // Each service has the songs it has, found by title, artist and length, and not the remix.
     {
-        let w = fake.world.lock();
+        let w = fake.lock();
         let (name, songs) = w.spotify_playlists.values().next().expect("a Spotify playlist");
         assert_eq!((name.as_str(), songs.as_slice()), ("Drive", ["spotify:track:tunnel".to_string()].as_slice()));
         let (name, songs) = w.soundcloud_playlists.values().next().expect("a SoundCloud playlist");
@@ -103,22 +113,22 @@ fn a_playlist_is_kept_on_spotify_and_soundcloud() {
     let sp = copy(&mac, &list.id, Service::Spotify);
     assert_eq!((sp.on, sp.found, sp.total, sp.problem), (true, 1, 2, None));
     // The copies don't show again in Library.
-    let lists: Vec<String> = mac.core.section(LibrarySection::Playlists, 0, 50).into_iter().map(|i| i.title).collect();
+    let lists: Vec<String> = mac.names(Shelf::Playlists);
     assert_eq!(lists, ["Drive"]);
 
     // Added on Spotify: it comes here, and goes on to SoundCloud (which doesn't have it).
-    fake.world.lock().spotify_playlists.values_mut().next().unwrap().1.push("spotify:track:dew".into());
-    tokio_block(mac.core.clone().sync_playlists());
+    fake.lock().spotify_playlists.values_mut().next().unwrap().1.push("spotify:track:dew".into());
+    wait(mac.core.clone().refresh_library(true)).unwrap();
     assert_eq!(titles(&mac, &list.id), ["Tunnel", "Sunrise", "Dew"]);
     // Each song plays from its best copy: your FLAC of Tunnel, but Spotify's Ogg 320 of Dew
     // over your MP3.
-    let tracks = mac.core.cached_collection(list.id.clone()).unwrap().tracks;
+    let tracks = mac.songs(Device::of(&list.id));
     assert_eq!((tracks[0].source, tracks[2].source), (Source::Local, Source::Spotify));
 
     // Taken out here: gone from both.
-    mac.core.clone().remove_from_playlist(list.id.clone(), vec![0]);
-    tokio_block(mac.core.clone().sync_playlists());
-    let w = fake.world.lock();
+    take_out(&mac, &list.id, 0);
+    wait(mac.core.clone().refresh_library(true)).unwrap();
+    let w = fake.lock();
     assert_eq!(w.spotify_playlists.values().next().unwrap().1, ["spotify:track:dew"]);
     assert!(w.soundcloud_playlists.values().next().unwrap().1.is_empty());
 }
@@ -127,10 +137,10 @@ fn a_playlist_is_kept_on_spotify_and_soundcloud() {
 fn a_copy_deleted_on_spotify_stops_being_kept() {
     let fake = world();
     let mac = Device::online(&fake);
-    let list = mac.core.clone().create_playlist("Gone".into(), vec![Service::Spotify], vec![song(&mac, "Tunnel")]);
-    tokio_block(mac.core.clone().sync_playlists());
-    fake.world.lock().spotify_playlists.clear();
-    tokio_block(mac.core.clone().sync_playlists());
+    let list = make(&mac, "Gone", &[Service::Spotify], &["Tunnel"]);
+    wait(mac.core.clone().refresh_library(true)).unwrap();
+    fake.lock().spotify_playlists.clear();
+    wait(mac.core.clone().refresh_library(true)).unwrap();
     let sp = copy(&mac, &list.id, Service::Spotify);
     assert!(!sp.on && sp.id.is_none(), "{sp:?}");
     assert!(sp.problem.is_some_and(|p| p.contains("deleted")));
@@ -141,26 +151,22 @@ fn a_copy_deleted_on_spotify_stops_being_kept() {
 fn a_playlist_comes_in_from_its_link() {
     let fake = world();
     {
-        let mut w = fake.world.lock();
+        let mut w = fake.lock();
         w.spotify_playlists.insert("37i9dQ".into(), ("Their Mix".into(), vec!["spotify:track:tunnel".into(), "spotify:track:dew".into()]));
         w.soundcloud_playlists.insert(77, ("Uploads I like".into(), vec![12]));
     }
     let mac = Device::online(&fake);
-    let list = tokio_block(mac.core.clone().import_playlist("https://open.spotify.com/playlist/37i9dQ?si=abc".into(), vec![])).unwrap();
+    let list = wait(mac.core.clone().import_from_link("https://open.spotify.com/playlist/37i9dQ?si=abc".into(), vec![])).unwrap();
     assert_eq!(list.title, "Their Mix");
     assert!(list.id.starts_with("stream:playlist:"));
     assert_eq!(titles(&mac, &list.id), ["Tunnel", "Dew"]);
     // Tunnel is one of your files, in FLAC: it plays from there. Dew sounds better on Spotify than your MP3.
-    let tracks = mac.core.cached_collection(list.id.clone()).unwrap().tracks;
+    let tracks = mac.songs(Device::of(&list.id));
     assert_eq!((tracks[0].source, tracks[1].source), (Source::Local, Source::Spotify));
 
-    let sc = tokio_block(mac.core.clone().import_playlist("https://soundcloud.com/someone/sets/77".into(), vec![])).unwrap();
+    let sc = wait(mac.core.clone().import_from_link("https://soundcloud.com/someone/sets/77".into(), vec![])).unwrap();
     assert_eq!((sc.title.as_str(), titles(&mac, &sc.id)), ("Uploads I like", vec!["Neon Coast - Tunnel".to_string()]));
 
-    let bad = tokio_block(mac.core.clone().import_playlist("https://example.com/whatever".into(), vec![]));
+    let bad = wait(mac.core.clone().import_from_link("https://example.com/whatever".into(), vec![]));
     assert!(bad.unwrap_err().to_string().contains("Spotify or SoundCloud"));
-}
-
-pub fn tokio_block<F: std::future::Future>(f: F) -> F::Output {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
 }

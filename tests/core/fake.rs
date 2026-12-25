@@ -5,9 +5,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -20,6 +19,12 @@ pub struct World {
     pub spotify_shows: Vec<Value>,
     /// Your Spotify playlists by ID: name and song URIs.
     pub spotify_playlists: HashMap<String, (String, Vec<String>)>,
+    /// Playlists Spotify keeps from its Web API.
+    pub closed: std::collections::HashSet<String>,
+    /// Albums whole, as their page has them, by ID; and what was saved or taken out.
+    pub spotify_albums: HashMap<String, Value>,
+    pub saved: Vec<(String, String)>,
+    pub episodes: Vec<Value>,
     /// SoundCloud's catalogue: what its search finds.
     pub soundcloud: Vec<Value>,
     /// SoundCloud's accounts, which its search finds by name.
@@ -30,10 +35,14 @@ pub struct World {
     pub soundcloud_playlists: HashMap<u64, (String, Vec<u64>)>,
     /// The Stream node's files by SHA-256.
     pub node_files: HashMap<String, Vec<u8>>,
-    /// While set, the node holds every file download until it's cleared.
-    pub node_hold: bool,
     /// The web player's client ID right now; SoundCloud turns it over now and then.
     pub client_id: String,
+    /// While set, nothing answers: the connection is closed.
+    pub offline: bool,
+    /// What Last.fm was told: the parameters of each call that isn't a sign-in.
+    pub lastfm: Vec<HashMap<String, String>>,
+    /// LRCLIB's one song.
+    pub lyrics: Option<Value>,
     /// Every request: "GET /sc-api/search/tracks".
     pub requests: Vec<String>,
 }
@@ -45,6 +54,10 @@ pub struct Fake {
 
 /// The token a SoundCloud sign-in hands over.
 pub const SOUNDCLOUD_TOKEN: &str = "2-123456-7-abcdef";
+
+fn held(m: &Mutex<World>) -> MutexGuard<'_, World> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 impl Fake {
     pub fn start() -> Fake {
@@ -61,8 +74,12 @@ impl Fake {
         Fake { url, world }
     }
 
+    pub fn lock(&self) -> MutexGuard<'_, World> {
+        held(&self.world)
+    }
+
     pub fn requests(&self, prefix: &str) -> usize {
-        self.world.lock().requests.iter().filter(|r| r.contains(prefix)).count()
+        self.held(world).requests.iter().filter(|r| r.contains(prefix)).count()
     }
 }
 
@@ -108,19 +125,33 @@ fn serve(mut conn: TcpStream, world: &Mutex<World>, base: &str) {
     let len: usize = headers.get("content-length").and_then(|l| l.parse().ok()).unwrap_or(0);
     let mut body = vec![0; len];
     let _ = reader.read_exact(&mut body);
+    if held(world).offline {
+        return;
+    }
+    let form: HashMap<String, String> = pairs(&String::from_utf8_lossy(&body));
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-    let query: HashMap<String, String> = query
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .map(|(k, v)| (k.to_string(), urlencoding::decode(&v.replace('+', " ")).map(|s| s.into_owned()).unwrap_or_default()))
-        .collect();
-    world.lock().requests.push(format!("{method} {path}"));
+    let query = pairs(query);
+    held(world).requests.push(format!("{method} {path}"));
     let auth = headers.get("authorization").cloned().unwrap_or_default();
-    let (status, kind, out) = route(&method, path, &query, &auth, &body, world, base);
+    if path == "/lastfm" && form.contains_key("sk") {
+        held(world).lastfm.push(form);
+    }
+    let range = headers.get("range").and_then(|r| r.strip_prefix("bytes=")?.split_once('-'));
+    let range = range.map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
+    let (mut status, kind, mut out) = route(&method, path, &query, &auth, &body, world, base);
+    if let Some((a, b)) = range.filter(|_| status == 200) {
+        out = out[a.min(out.len())..(b + 1).min(out.len())].to_vec();
+        status = 206;
+    }
     let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", out.len());
     let _ = conn.write_all(head.as_bytes());
     let _ = conn.write_all(&out);
+}
+
+fn pairs(s: &str) -> HashMap<String, String> {
+    let decode = |v: &str| urlencoding::decode(&v.replace('+', " ")).map(|s| s.into_owned()).unwrap_or_default();
+    s.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (decode(k), decode(v))).collect()
 }
 
 fn ok(v: Value) -> (u16, &'static str, Vec<u8>) {
@@ -141,28 +172,24 @@ fn words_in(q: &str, title: &str) -> bool {
 }
 
 fn route(method: &str, path: &str, q: &HashMap<String, String>, auth: &str, body: &Value, world: &Mutex<World>, base: &str) -> (u16, &'static str, Vec<u8>) {
-    let mut w = world.lock();
+    let mut w = held(world);
     let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, seg.as_slice()) {
-        // ---- the Stream node ----
-        ("GET", ["node", "v1", "files"]) => {
-            let files: Vec<Value> = w.node_files.keys().map(|h| json!({ "hash": h })).collect();
-            ok(json!({ "files": files, "used": 0, "quota": 10_000_000_000u64 }))
-        }
-        ("GET", ["node", "v1", "files", hash]) => {
-            let hash = hash.to_string();
-            if w.node_hold {
-                drop(w);
-                while world.lock().node_hold {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                w = world.lock();
-            }
-            match w.node_files.get(&hash) {
-                Some(bytes) => (200, "application/octet-stream", bytes.clone()),
-                None => status(404),
-            }
-        }
+        // ---- the Stream node of before ----
+        ("GET", ["node", "v1", "challenge"]) => ok(json!({ "challenge": "Y2hhbGxlbmdl" })),
+        ("POST", ["node", "v1", "session"]) => ok(json!({ "token": format!("for {}", body["certificate"].as_str().unwrap_or("")) })),
+        ("GET", ["node", "v1", "files", hash]) => match w.node_files.get(*hash) {
+            _ if auth != "Bearer for bWU=" => status(401),
+            Some(bytes) => (200, "application/octet-stream", bytes.clone()),
+            None => status(404),
+        },
+        // ---- Last.fm and LRCLIB ----
+        (_, ["lastfm"]) => ok(json!({ "token": "t", "session": { "key": "sk", "name": "ada" } })),
+        ("GET", ["lyrics", "get"]) => match &w.lyrics {
+            Some(l) => ok(l.clone()),
+            None => status(404),
+        },
+        ("GET", ["lyrics", "search"]) => ok(json!([])),
         // ---- Spotify Web API ----
         ("GET", ["spotify", "me"]) => ok(json!({ "id": "aiden", "display_name": "aiden", "product": "premium" })),
         ("GET", ["spotify", "me", "following"]) => {
@@ -172,6 +199,23 @@ fn route(method: &str, path: &str, q: &HashMap<String, String>, auth: &str, body
             let items: Vec<Value> = w.spotify_saved_albums.iter().map(|a| json!({ "album": a })).collect();
             ok(json!({ "items": items, "next": null }))
         }
+        (m @ ("PUT" | "DELETE"), ["spotify", "me", "library"]) => {
+            let uri = q.get("uris").cloned().unwrap_or_default();
+            if uri.contains("refused") {
+                return status(403);
+            }
+            w.saved.push((m.into(), uri));
+            ok(json!({}))
+        }
+        ("GET", ["spotify", "albums", id]) => match w.spotify_albums.get(*id) {
+            Some(a) => ok(a.clone()),
+            None => status(404),
+        },
+        ("GET", ["spotify", "shows", id]) => match w.spotify_shows.iter().find(|s| s["uri"].as_str().unwrap_or("").ends_with(*id)) {
+            Some(s) => ok(s.clone()),
+            None => status(404),
+        },
+        ("GET", ["spotify", "shows", _, "episodes"]) => ok(json!({ "items": w.episodes.clone(), "next": null })),
         ("GET", ["spotify", "me", _]) => ok(json!({ "items": [], "next": null })),
         ("GET", ["spotify", "search"]) => {
             let query = q.get("q").cloned().unwrap_or_default();
@@ -233,7 +277,7 @@ fn route(method: &str, path: &str, q: &HashMap<String, String>, auth: &str, body
                 None => status(404),
             }
         }
-        ("GET", ["spotify", "playlists", id]) => match w.spotify_playlists.get(*id) {
+        ("GET", ["spotify", "playlists", id]) if !w.closed.contains(*id) => match w.spotify_playlists.get(*id) {
             Some(p) => ok(json!({ "uri": format!("spotify:playlist:{id}"), "name": p.0, "snapshot_id": format!("s{}", p.1.len()), "owner": { "display_name": "someone" }, "images": [] })),
             None => status(404),
         },

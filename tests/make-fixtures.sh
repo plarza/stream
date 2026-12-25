@@ -38,3 +38,22 @@ ffmpeg -loglevel error -f lavfi -i "sine=frequency=523:duration=6" -af "volume=-
   -hls_segment_filename "$SC/seg%d.m4s" "$SC/playlist.m3u8"
 
 du -sh library
+
+# One recording cut into three songs at odd places, in every format: played one after another they
+# must be the recording again (core's tests, which work out the same wave).
+G=library/Gapless; rm -rf $G && mkdir -p $G
+WAVE="0.3*sin(2*PI*443*t)+0.2*sin(2*PI*997*t+0.5)|0.3*sin(2*PI*443*t)+0.2*sin(2*PI*1499*t)"
+for rate in 44100 48000; do ffmpeg -nostdin -loglevel error -f lavfi -i "aevalsrc=${WAVE}:s=${rate}:d=2" -t 2 -c:a pcm_s16le $G/whole-$rate.wav; done
+cut3() { # name ext rate codec...
+  local n=1; for range in "0:32003" "32003:60001" "60001:$((2 * $3))"; do
+    ffmpeg -nostdin -loglevel error -i $G/whole-$3.wav -af "atrim=start_sample=${range%:*}:end_sample=${range#*:},asetpts=N/SR/TB" "${@:4}" "$G/$1$n.$2"; n=$((n + 1)); done
+}
+cut3 flac flac 44100 -c:a flac
+cut3 alac m4a 44100 -c:a alac
+cut3 wav wav 44100 -c:a pcm_s16le
+cut3 aiff aiff 44100 -c:a pcm_s16be
+cut3 mp3 mp3 44100 -c:a libmp3lame -b:a 320k
+cut3 aac m4a 44100 -c:a aac -b:a 256k
+cut3 ogg ogg 44100 -c:a libvorbis -q:a 8
+cut3 opus opus 48000 -c:a libopus -b:a 192k
+rm $G/whole-*

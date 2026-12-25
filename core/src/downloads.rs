@@ -1,29 +1,15 @@
-//! The download queue: songs to keep on this device, fetched one at a time, with how far
-//! along the run is, so the apps can show it as Spotify does (a ring on the album, a count,
-//! the time left, and which songs are done, downloading or waiting).
+//! Songs being brought here to keep, one at a time, and how far along that is. What's asked for is
+//! noted in the library, so it goes on after the app was gone.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::types::Source;
-use crate::{CoreError, StreamCore, spotify};
+use anyhow::Context;
 
-/// Where the downloads are right now.
-#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
-pub struct DownloadStatus {
-    /// The song downloading now.
-    pub current: Option<String>,
-    /// How much of `current` has arrived, 0–1.
-    pub progress: f32,
-    /// Songs waiting their turn, in the order they'll download.
-    pub queued: Vec<String>,
-    /// Songs this run has finished, of `total`. Both go back to 0 once the queue is empty.
-    pub done: u32,
-    pub total: u32,
-    /// The time left for the whole run, once there's enough to go on.
-    pub seconds_left: Option<u32>,
-}
+use crate::core::{StreamCore, held, lock};
+use crate::spotify::KeyRefused;
+use crate::types::*;
 
 #[derive(Default)]
 pub(crate) struct Queue {
@@ -34,186 +20,196 @@ pub(crate) struct Queue {
     total: u32,
     started: Option<Instant>,
     running: bool,
-    /// Downloads taken off while they were downloading: dropped once they arrive.
+    /// Taken off while on their way.
     cancelled: HashSet<String>,
 }
 
 impl Queue {
-    fn status(&self) -> DownloadStatus {
-        let finished = self.done as f32 + self.progress;
-        let seconds_left = self.started.and_then(|t| {
-            let secs = t.elapsed().as_secs_f32();
-            (secs >= 1.0 && finished > 0.0).then(|| (secs / finished * (self.total as f32 - finished)).max(0.0).ceil() as u32)
-        });
+    pub fn status(&self) -> DownloadStatus {
+        let done = self.done as f32 + self.progress;
+        let left = self.started.filter(|t| done > 0.0 && t.elapsed().as_secs() >= 1);
         DownloadStatus {
             current: self.current.clone(),
             progress: self.progress,
             queued: self.waiting.iter().cloned().collect(),
             done: self.done,
             total: self.total,
-            seconds_left,
+            seconds_left: left.map(|t| (t.elapsed().as_secs_f32() / done * (self.total as f32 - done)).max(0.0).ceil() as u32),
         }
     }
-
-    fn has(&self, id: &str) -> bool {
-        self.current.as_deref() == Some(id) || self.waiting.iter().any(|w| w == id)
-    }
-}
-
-#[uniffi::export]
-impl StreamCore {
-    pub fn download_status(&self) -> DownloadStatus {
-        self.downloads.lock().status()
-    }
 }
 
 impl StreamCore {
-    /// Queues songs to keep on this device: Spotify songs and songs from the Stream node that
-    /// aren't here yet. Returns once they're queued; `download_status` follows them.
-    pub(crate) fn queue_downloads(self: &Arc<Self>, track_ids: Vec<String>) -> Result<(), CoreError> {
-        let songs: Vec<String> = track_ids
-            .into_iter()
-            .filter(|id| self.db.track(id).is_some_and(|t| (!t.downloaded || (t.source == Source::Spotify && self.node.download_path(id).is_none())) && (t.source == Source::Spotify || t.remote)))
-            .collect();
-        let needs_spotify = songs.iter().any(|id| id.starts_with("spotify:track:"));
-        if needs_spotify && self.playback.read().is_none() && !songs.iter().any(|id| !id.starts_with("spotify:track:")) {
+    fn tell_downloads(&self) {
+        let status = lock(&self.downloads).status();
+        self.listener.downloads_changed(status);
+    }
+
+    /// Queues songs that aren't here yet and can be: Spotify's, and your files on other devices.
+    pub(crate) fn download_songs(self: &Arc<Self>, ids: Vec<String>) -> Result<(), CoreError> {
+        let songs: Vec<Track> =
+            self.lib.tracks(ids).into_iter().filter(|t| !t.downloaded && (t.id.starts_with("spotify:track:") || t.remote)).collect();
+        let signed_in = held(&self.session).is_some() || self.listener.secret(crate::core::SPOTIFY_PLAYBACK.into()).is_some();
+        if !songs.is_empty() && !signed_in && songs.iter().all(|t| t.source == Source::Spotify) {
             return Err(CoreError::NotSignedIn);
         }
+        let ids: Vec<String> = songs.into_iter().map(|t| t.id).collect();
+        let noted = ids.clone();
+        self.lib.write(move |tx| noted.iter().try_for_each(|id| tx.run("UPDATE tracks SET kept = '' WHERE id = ?1 AND kept IS NULL", [id]).map(drop)));
+        self.enqueue(ids);
+        Ok(())
+    }
+
+    /// Those asked for before the app was gone.
+    pub(crate) fn resume_downloads(self: &Arc<Self>) {
+        let left = self.lib.read(|db| db.query("SELECT id FROM tracks WHERE kept = '' ORDER BY n", (), |r| r.get(0)));
+        if !left.is_empty() {
+            self.enqueue(left);
+        }
+    }
+
+    fn enqueue(self: &Arc<Self>, ids: Vec<String>) {
         let start = {
-            let mut q = self.downloads.lock();
-            for id in songs {
+            let mut q = lock(&self.downloads);
+            let has: HashSet<String> = q.waiting.iter().chain(&q.current).cloned().collect();
+            for id in ids {
                 q.cancelled.remove(&id);
-                if !q.has(&id) {
+                if !has.contains(&id) {
                     q.waiting.push_back(id);
                     q.total += 1;
                 }
             }
-            let start = !q.running && !q.waiting.is_empty();
-            if start {
-                q.running = true;
-                q.started = Some(Instant::now());
-            }
-            start
+            !q.waiting.is_empty() && !std::mem::replace(&mut q.running, true)
         };
-        self.delegate.downloads_changed();
+        self.tell_downloads();
         if start {
             let me = self.clone();
             self.rt.spawn(async move { me.run_downloads().await });
         }
-        Ok(())
     }
 
-    /// Takes songs out of the queue; one already downloading is dropped when it arrives.
-    pub(crate) fn unqueue_downloads(&self, track_ids: &[String]) {
-        let mut q = self.downloads.lock();
-        let before = q.waiting.len();
-        q.waiting.retain(|w| !track_ids.contains(w));
-        q.total -= (before - q.waiting.len()) as u32;
-        if let Some(current) = q.current.clone()
-            && track_ids.contains(&current)
+    /// Takes songs off the queue, and off this device; they still stream.
+    pub(crate) fn remove_downloads(&self, ids: Vec<String>) {
         {
-            q.cancelled.insert(current);
+            let mut q = lock(&self.downloads);
+            let before = q.waiting.len();
+            q.waiting.retain(|w| !ids.contains(w));
+            q.total -= (before - q.waiting.len()) as u32;
+            if let Some(c) = q.current.clone().filter(|c| ids.contains(c)) {
+                q.cancelled.insert(c);
+            }
         }
-        drop(q);
-        self.delegate.downloads_changed();
+        let names = self.lib.write(move |tx| {
+            let mut names: Vec<String> = vec![];
+            for id in &ids {
+                names.extend(tx.one("SELECT kept FROM tracks WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0))?.flatten());
+                tx.run("UPDATE tracks SET kept = NULL WHERE id = ?1 AND kept IS NOT NULL", [id])?;
+            }
+            Ok(names)
+        });
+        names.iter().for_each(|n| self.files.drop_kept(n));
+        self.tell_downloads();
+    }
+
+    pub(crate) fn cancel_downloads(&self) {
+        let all = {
+            let q = lock(&self.downloads);
+            q.waiting.iter().chain(&q.current).cloned().collect()
+        };
+        self.remove_downloads(all);
     }
 
     async fn run_downloads(self: Arc<Self>) {
         loop {
-            let id = {
-                let mut q = self.downloads.lock();
-                match q.waiting.pop_front() {
-                    Some(id) => {
-                        q.current = Some(id.clone());
-                        q.progress = 0.0;
-                        id
-                    }
-                    None => {
-                        *q = Queue { cancelled: std::mem::take(&mut q.cancelled), ..Queue::default() };
-                        drop(q);
-                        self.delegate.downloads_changed();
-                        return;
-                    }
+            let next = {
+                let mut q = lock(&self.downloads);
+                q.current = q.waiting.pop_front();
+                q.progress = 0.0;
+                q.started.get_or_insert_with(Instant::now);
+                if q.current.is_none() {
+                    *q = Queue::default();
                 }
+                q.current.clone()
             };
-            self.delegate.downloads_changed();
-            let result = self.download_patiently(&id).await;
+            self.tell_downloads();
+            self.pages_moved();
+            let Some(id) = next else { return };
+            let got = self.bring_patiently(&id).await;
             let cancelled = {
-                let mut q = self.downloads.lock();
+                let mut q = lock(&self.downloads);
                 q.current = None;
                 q.progress = 0.0;
                 q.done += 1;
                 q.cancelled.remove(&id)
             };
-            match result {
-                Ok(()) if cancelled => self.remove_downloads(vec![id]),
-                Ok(()) => {
-                    self.db.set_downloaded(std::slice::from_ref(&id), true);
-                    self.delegate.library_changed();
-                }
+            match got {
+                Ok(name) if cancelled => self.files.drop_kept(&name),
+                Ok(name) => self.lib.keep(&id, Some(&name)),
                 Err(_) if cancelled => {}
-                Err(e) => {
-                    log::warn!("downloading {id}: {e:#}");
-                    let title = self.db.track(&id).map(|t| t.title).unwrap_or_default();
-                    self.delegate.message(format!("Couldn’t download “{title}”"));
+                Err(_) => {
+                    self.lib.keep(&id, None);
+                    let title = self.lib.track(&id).map(|t| t.title).unwrap_or_default();
+                    self.say(format!("Couldn’t download “{title}”"));
                 }
             }
-            self.delegate.downloads_changed();
         }
     }
 
-    /// One song, waiting out Spotify turning down audio keys, as it does for a while after a
-    /// run of fast downloads (30 s, doubling, about 15 minutes in all), rather than failing it
-    /// and everything queued behind it. Taken off the queue meanwhile, it stops waiting.
-    async fn download_patiently(self: &Arc<Self>, id: &str) -> anyhow::Result<()> {
-        let cancelled = || self.downloads.lock().cancelled.contains(id);
-        let mut wait = 30;
+    /// One song. Where there's no way to it, or Spotify turns down its key as it does after many
+    /// in a row, it waits (1 s, then 32 s, doubling, about a quarter of an hour in all) rather
+    /// than fail it and everything behind it.
+    async fn bring_patiently(self: &Arc<Self>, id: &str) -> anyhow::Result<String> {
+        let gone = || lock(&self.downloads).cancelled.contains(id);
+        let mut waits = [1, 32, 64, 128, 256, 512].into_iter();
         loop {
-            let result = self.clone().download_one(id).await;
-            let refused = result.as_ref().is_err_and(|e| e.is::<spotify::download::KeyRefused>());
-            if !refused || wait > 480 || cancelled() {
-                return result;
-            }
-            log::warn!("Spotify turned down {id}'s audio key; trying again in {wait} s");
-            for _ in 0..wait {
-                if cancelled() {
-                    return result;
+            let got = self.bring(id).await;
+            let Err(e) = &got else { return got };
+            let later = e.is::<KeyRefused>() || e.is::<crate::player::Unreachable>() || e.chain().any(|c| c.is::<reqwest::Error>());
+            let Some(wait) = waits.next().filter(|_| later && !gone()) else { return got };
+            let until = tokio::time::Instant::now() + Duration::from_secs(wait);
+            while tokio::time::Instant::now() < until && !gone() {
+                // A new session, or the app coming forward, ends the wait.
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    () = self.download_added.notified() => break,
                 }
-                tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            wait *= 2;
         }
     }
 
-    /// One song, onto this device, telling the queue how far it got.
-    async fn download_one(self: Arc<Self>, id: &str) -> anyhow::Result<()> {
-        let me = self.clone();
+    async fn bring(self: &Arc<Self>, id: &str) -> anyhow::Result<String> {
+        let weak = Arc::downgrade(self);
         let progress: Arc<dyn Fn(f32) + Send + Sync> = Arc::new(move |p: f32| {
-            let mut q = me.downloads.lock();
-            // A notice per percent is plenty to draw a ring.
-            if (p - q.progress).abs() >= 0.01 || p >= 1.0 {
+            let Some(me) = weak.upgrade() else { return };
+            // A notice for each hundredth is plenty to draw a ring.
+            let mut q = lock(&me.downloads);
+            if (p - q.progress).abs() >= 0.01 {
                 q.progress = p.clamp(0.0, 1.0);
                 drop(q);
-                me.delegate.downloads_changed();
+                me.tell_downloads();
             }
         });
-        let ids = [id.to_string()];
-        if let Some((_, hash, rel, _)) = self.db.remote_songs(Some(&ids)).into_iter().next() {
-            return self.node.download_one(&hash, &rel, progress).await;
+        let t = self.lib.track(id).context("an unknown song")?;
+        let place = self.lib.place(id).unwrap_or_default();
+        if t.source == Source::Local {
+            let (hash, rel) = (place.hash.context("the song isn't in your account")?, place.rel.unwrap_or_default());
+            let file = self.files.take(&hash, &rel, place.size, progress).await?;
+            return self.files.keep(&file, &rel);
         }
-        let pb = self.playback.read().clone().ok_or_else(|| anyhow::anyhow!("not signed in to Spotify"))?;
-        if self.node.download_path(id).is_some() { return Ok(()); }
-        let track = self.db.track(id).ok_or_else(|| anyhow::anyhow!("unknown song"))?;
-        let folder = self.node.downloads_dir();
-        std::fs::create_dir_all(&folder)?;
-        let temp = folder.join(format!(".{}.part", id.replace(':', "-")));
-        let result = spotify::download::fetch(&pb.session, id, temp.clone(), progress).await;
-        let result = result.and_then(|()| {
-            let clean = |s: &str| s.chars().map(|c| if c == '/' || c == ':' || c.is_control() { '_' } else { c }).collect::<String>();
-            let name = format!("Spotify/{} - {} [{}].ogg", clean(&track.artist), clean(&track.title), id.trim_start_matches("spotify:track:"));
-            self.node.keep(id, &name, &temp).map(|_| ())
+        let Some(session) = held(&self.session).filter(|s| s.is_live()) else {
+            self.reconnect();
+            return Err(crate::player::Unreachable("not connected to Spotify".into()).into());
+        };
+        let part = self.files.downloads().join(format!(".{}.part", id.replace(':', "-")));
+        std::fs::create_dir_all(self.files.downloads())?;
+        let clean = |s: &str| s.chars().map(|c| if c == '/' || c == ':' || c.is_control() { '_' } else { c }).collect::<String>();
+        let name = format!("Spotify/{} - {} [{}].ogg", clean(&t.artist), clean(&t.title), id.trim_start_matches("spotify:track:"));
+        let got = session.save(id.to_owned(), part.clone(), progress).await;
+        let kept = got.and_then(|(gain, peak)| {
+            self.lib.set_loudness(id, gain, peak);
+            self.files.keep(&part, &name)
         });
-        let _ = std::fs::remove_file(temp);
-        result
+        let _ = std::fs::remove_file(part);
+        kept
     }
 }

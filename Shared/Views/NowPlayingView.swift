@@ -152,8 +152,8 @@ struct NowPlayingView: View {
     private var artistLink: some View {
         if let track {
             ArtistLinks(track: track)
-                .tint(.white.opacity(0.65))
-                .foregroundStyle(.white.opacity(0.65))
+                .tint(.white.opacity(0.8))
+                .foregroundStyle(.white.opacity(0.8))
                 .lineLimit(1)
                 .accessibilityIdentifier("nowPlaying.artist")
         }
@@ -299,14 +299,19 @@ struct Scrubber: View {
                             }
                     )
                 }
-                .frame(height: 20)
+                // 44 points answer, above and below the line, and nothing moves.
+                .frame(height: 44).padding(.vertical, -12)
+                .accessibilityRepresentation {
+                    Slider(value: Binding { pos } set: { model.seek(to: UInt32($0 * 1000)) }, in: 0...duration, step: 15) { Text("Position") }
+                        .accessibilityValue("\(Int(pos)) seconds").accessibilityIdentifier("nowPlaying.scrubber")
+                }
                 HStack {
                     Text(Format.time(pos))
                     Spacer()
                     Text("-" + Format.time(duration - pos))
                 }
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(dragging == nil ? 0.55 : 0.9))
+                .foregroundStyle(.white.opacity(dragging == nil ? 0.8 : 1))
             }
             .scaleEffect(x: dragging == nil ? 1 : 1.03, y: 1)
         }

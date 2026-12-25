@@ -1,115 +1,109 @@
-//! Play order: the context (album/playlist) plus songs queued with Play Next /
-//! Play Later, which sit directly after the current song.
+//! What plays, in what order: the album or playlist, with songs added by Play Next and Play Later
+//! right after the current one, and autoplay's at the end.
+
+use std::sync::Arc;
 
 use rand::seq::SliceRandom;
 
-use crate::types::{QueueEntry, QueueSnapshot, RepeatMode, Track};
+use crate::types::{QueueEntry, QueueSnapshot, Track};
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Entry {
     pub key: u64,
-    pub track: Track,
-    /// Added by Play Next / Play Later rather than from the context.
+    pub track: Arc<Track>,
+    /// Added by Play Next or Play Later.
     pub user: bool,
-    /// Position in the unshuffled context.
-    order: usize,
-    /// Added by autoplay when the context ran out.
+    /// Its place in the album or playlist, unshuffled; `NOWHERE` for added songs.
+    pub order: u32,
     pub autoplay: bool,
 }
+
+const NOWHERE: u32 = u32::MAX;
+/// Upcoming songs shown of the album or playlist.
+const SHOWN: usize = 512;
 
 #[derive(Default)]
 pub struct Queue {
     pub entries: Vec<Entry>,
     pub current: usize,
     pub shuffle: bool,
-    pub repeat: RepeatMode,
+    /// The current song again, for good.
+    pub repeat: bool,
     pub context_title: Option<String>,
     pub context_id: Option<String>,
     next_key: u64,
+    /// Rises whenever anything above but `current` changes.
     pub version: u64,
 }
 
-impl Default for RepeatMode {
-    fn default() -> Self {
-        RepeatMode::Off
-    }
+/// The queue as it's kept: the songs by ID, which the library knows.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Saved {
+    pub ids: Vec<String>,
+    pub order: Vec<u32>,
+    /// Places of added songs and of autoplay's.
+    pub user: Vec<u32>,
+    pub autoplay: Vec<u32>,
+    pub shuffle: bool,
+    pub repeat: bool,
+    pub context_title: Option<String>,
+    pub context_id: Option<String>,
 }
-
-/// The queue as written to disk, so the app opens on the song it closed on.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct SavedQueue {
-    entries: Vec<(Track, bool, usize)>,
-    current: usize,
-    shuffle: bool,
-    repeat: RepeatMode,
-    context_title: Option<String>,
-    context_id: Option<String>,
-    /// Where in `entries` autoplay's songs are.
-    #[serde(default)]
-    autoplay: Vec<usize>,
-}
-
-/// Songs kept either side of the current one, so a huge playlist stays a small write.
-const SAVED_AROUND: usize = 1000;
 
 impl Queue {
-    pub fn save(&self) -> SavedQueue {
-        let from = self.current.saturating_sub(SAVED_AROUND);
-        let to = (self.current + SAVED_AROUND).min(self.entries.len());
-        SavedQueue {
-            entries: self.entries[from..to].iter().map(|e| (e.track.clone(), e.user, e.order)).collect(),
-            current: self.current - from,
+    fn entry(&mut self, track: Arc<Track>, order: u32, user: bool, autoplay: bool) -> Entry {
+        self.next_key += 1;
+        Entry { key: self.next_key, track, user, order, autoplay }
+    }
+
+    pub fn save(&self) -> Saved {
+        let at = |f: fn(&Entry) -> bool| self.entries.iter().enumerate().filter(|(_, e)| f(e)).map(|(i, _)| i as u32).collect();
+        Saved {
+            ids: self.entries.iter().map(|e| e.track.id.clone()).collect(),
+            order: self.entries.iter().map(|e| e.order).collect(),
+            user: at(|e| e.user),
+            autoplay: at(|e| e.autoplay),
             shuffle: self.shuffle,
             repeat: self.repeat,
             context_title: self.context_title.clone(),
             context_id: self.context_id.clone(),
-            autoplay: self.entries[from..to].iter().enumerate().filter(|(_, e)| e.autoplay).map(|(i, _)| i).collect(),
         }
     }
 
-    pub fn restore(&mut self, saved: SavedQueue) {
-        self.entries = saved
-            .entries
-            .into_iter()
-            .enumerate()
-            .map(|(i, (track, user, order))| {
-                self.next_key += 1;
-                Entry { key: self.next_key, track, user, order, autoplay: saved.autoplay.contains(&i) }
-            })
-            .collect();
-        self.current = saved.current.min(self.entries.len().saturating_sub(1));
-        self.shuffle = saved.shuffle;
-        self.repeat = saved.repeat;
-        self.context_title = saved.context_title;
-        self.context_id = saved.context_id;
+    /// `track` finds a song by its ID: one that's gone is left out.
+    pub fn restore(&mut self, saved: Saved, current: usize, track: impl Fn(&str) -> Option<Arc<Track>>) {
+        let (mut entries, mut now) = (vec![], 0);
+        for (i, id) in saved.ids.iter().enumerate() {
+            if i == current {
+                now = entries.len();
+            }
+            if let Some(t) = track(id) {
+                let n = i as u32;
+                let e = self.entry(
+                    t,
+                    saved.order.get(i).copied().unwrap_or(n),
+                    saved.user.binary_search(&n).is_ok(),
+                    saved.autoplay.binary_search(&n).is_ok(),
+                );
+                entries.push(e);
+            }
+        }
+        self.current = now.min(entries.len().saturating_sub(1));
+        self.entries = entries;
+        (self.shuffle, self.repeat) = (saved.shuffle, saved.repeat);
+        (self.context_title, self.context_id) = (saved.context_title, saved.context_id);
         self.version += 1;
     }
 
-    fn key(&mut self) -> u64 {
-        self.next_key += 1;
-        self.next_key
-    }
-
-    pub fn set_context(&mut self, tracks: Vec<Track>, start: usize, title: Option<String>, id: Option<String>, shuffle: bool) {
-        self.entries = tracks
-            .into_iter()
-            .enumerate()
-            .map(|(order, track)| {
-                self.next_key += 1;
-                Entry { key: self.next_key, track, user: false, order, autoplay: false }
-            })
-            .collect();
+    pub fn set(&mut self, tracks: Vec<Arc<Track>>, start: usize, title: Option<String>, id: Option<String>, shuffle: bool) {
+        self.entries = tracks.into_iter().enumerate().map(|(i, t)| self.entry(t, i as u32, false, false)).collect();
         self.current = start.min(self.entries.len().saturating_sub(1));
-        self.context_title = title;
-        self.context_id = id;
-        self.shuffle = shuffle;
-        if shuffle {
-            // Start with the chosen song (or a random one) and shuffle the rest.
-            if self.entries.len() > 1 {
-                self.entries.swap(0, self.current);
-                self.current = 0;
-                self.entries[1..].shuffle(&mut rand::rng());
-            }
+        (self.context_title, self.context_id, self.shuffle) = (title, id, shuffle);
+        if shuffle && self.entries.len() > 1 {
+            // The song picked first, then the rest in any order.
+            self.entries.swap(0, self.current);
+            self.current = 0;
+            self.entries[1..].shuffle(&mut rand::rng());
         }
         self.version += 1;
     }
@@ -119,99 +113,84 @@ impl Queue {
     }
 
     pub fn index_of(&self, key: u64) -> Option<usize> {
-        self.entries.iter().position(|e| e.key == key)
+        // Nearly always the current one or the next.
+        let near = self.current..(self.current + 2).min(self.entries.len());
+        near.clone().find(|i| self.entries[*i].key == key).or_else(|| self.entries.iter().position(|e| e.key == key))
     }
 
-    /// What follows `i` in automatic advance (respects repeat).
+    /// What plays after `i` by itself.
     pub fn after(&self, i: usize) -> Option<usize> {
-        if self.entries.is_empty() {
-            return None;
+        if self.repeat {
+            return (i < self.entries.len()).then_some(i);
         }
-        match self.repeat {
-            RepeatMode::One => Some(i),
-            _ if i + 1 < self.entries.len() => Some(i + 1),
-            RepeatMode::All => Some(0),
-            RepeatMode::Off => None,
-        }
+        (i + 1 < self.entries.len()).then_some(i + 1)
     }
 
-    /// What the Next button goes to (ignores repeat-one).
-    pub fn skip_target(&self) -> Option<usize> {
+    /// Where Next goes: on, whatever repeats; from the last song of a repeating queue, to the top.
+    pub fn skip(&self) -> Option<usize> {
         if self.current + 1 < self.entries.len() {
-            Some(self.current + 1)
-        } else if self.repeat != RepeatMode::Off && !self.entries.is_empty() {
-            Some(0)
-        } else {
-            None
+            return Some(self.current + 1);
         }
+        (self.repeat && !self.entries.is_empty()).then_some(0)
     }
 
-    /// End of the Play Next block that follows the current song.
-    fn user_block_end(&self) -> usize {
-        let mut i = self.current + 1;
-        while i < self.entries.len() && self.entries[i].user {
-            i += 1;
-        }
-        i
+    /// The end of the added songs after the current one.
+    fn added_end(&self) -> usize {
+        let from = (self.current + 1).min(self.entries.len());
+        from + self.entries[from..].iter().take_while(|e| e.user).count()
     }
 
-    pub fn play_next(&mut self, tracks: Vec<Track>) {
-        let at = (self.current + 1).min(self.entries.len());
-        for (n, t) in tracks.into_iter().enumerate() {
-            let key = self.key();
-            self.entries.insert(at + n, Entry { key, track: t, user: true, order: usize::MAX, autoplay: false });
-        }
+    pub fn play_next(&mut self, tracks: Vec<Arc<Track>>) {
+        self.add(tracks, (self.current + 1).min(self.entries.len()));
+    }
+
+    pub fn play_later(&mut self, tracks: Vec<Arc<Track>>) {
+        self.add(tracks, self.added_end());
+    }
+
+    fn add(&mut self, tracks: Vec<Arc<Track>>, at: usize) {
+        let new: Vec<Entry> = tracks.into_iter().map(|t| self.entry(t, NOWHERE, true, false)).collect();
+        self.entries.splice(at..at, new);
         self.version += 1;
     }
 
-    pub fn play_later(&mut self, tracks: Vec<Track>) {
-        let mut at = if self.entries.is_empty() { 0 } else { self.user_block_end() };
-        for t in tracks {
-            let key = self.key();
-            self.entries.insert(at, Entry { key, track: t, user: true, order: usize::MAX, autoplay: false });
-            at += 1;
-        }
-        self.version += 1;
-    }
-
-    /// Songs left to play after the current one, as things stand.
     pub fn remaining(&self) -> usize {
         self.entries.len().saturating_sub(self.current + 1)
     }
 
-    /// Autoplay's songs, after everything else.
-    pub fn extend_autoplay(&mut self, tracks: Vec<Track>) {
-        let order = self.entries.iter().map(|e| e.order).filter(|o| *o != usize::MAX).max().map_or(0, |o| o + 1);
-        for (n, track) in tracks.into_iter().enumerate() {
-            let key = self.key();
-            self.entries.push(Entry { key, track, user: false, order: order + n, autoplay: true });
+    pub fn add_autoplay(&mut self, tracks: Vec<Arc<Track>>) {
+        let from = self.entries.iter().map(|e| e.order).filter(|o| *o != NOWHERE).max().map_or(0, |o| o + 1);
+        for (i, t) in tracks.into_iter().enumerate() {
+            let e = self.entry(t, from + i as u32, false, true);
+            self.entries.push(e);
         }
         self.version += 1;
     }
 
-    pub fn remove(&mut self, key: u64) {
-        if let Some(i) = self.index_of(key)
-            && i != self.current
-        {
-            self.entries.remove(i);
-            if i < self.current {
-                self.current -= 1;
-            }
-            self.version += 1;
-        }
+    /// Takes an entry out; the current one stays.
+    pub fn remove(&mut self, keys: &[u64]) {
+        let now = self.current().map(|e| e.key);
+        self.entries.retain(|e| Some(e.key) == now || !keys.contains(&e.key));
+        self.current = self.entries.iter().position(|e| Some(e.key) == now).unwrap_or(0);
+        self.version += 1;
     }
 
-    /// Moves an upcoming entry to sit before `before` (or to the end).
-    pub fn move_entry(&mut self, key: u64, before: Option<u64>) {
-        let Some(from) = self.index_of(key) else { return };
-        if from <= self.current {
-            return;
-        }
-        let e = self.entries.remove(from);
-        let to = before
-            .and_then(|b| self.index_of(b))
-            .map(|i| i.max(self.current + 1))
-            .unwrap_or(self.entries.len());
+    /// Clears the songs added.
+    pub fn clear_added(&mut self) {
+        let (from, to) = ((self.current + 1).min(self.entries.len()), self.added_end());
+        self.entries.drain(from..to);
+        self.version += 1;
+    }
+
+    /// Moves an upcoming entry to before another, or to the end. Dropped among the added songs it
+    /// becomes one of them, and among the rest it stops being one.
+    pub fn move_to(&mut self, key: u64, before: Option<u64>) {
+        let Some(from) = self.index_of(key).filter(|i| *i > self.current) else { return };
+        let mut e = self.entries.remove(from);
+        let to = before.and_then(|b| self.index_of(b)).map_or(self.entries.len(), |i| i.max(self.current + 1));
+        // The bounds of the added block, with this one out of it.
+        let end = self.added_end();
+        e.user = to < end || (to == end && e.user);
         self.entries.insert(to, e);
         self.version += 1;
     }
@@ -221,43 +200,148 @@ impl Queue {
             return;
         }
         self.shuffle = on;
-        let start = self.user_block_end();
+        self.version += 1;
+        let start = self.added_end();
         if start >= self.entries.len() {
-            self.version += 1;
             return;
         }
-        let tail = &mut self.entries[start..];
         if on {
-            tail.shuffle(&mut rand::rng());
-        } else {
-            tail.sort_by_key(|e| e.order);
-            // Continue from where the current song sits in the original order.
-            let cur_order = self.entries[self.current].order;
-            if cur_order != usize::MAX {
-                let mut tail: Vec<Entry> = self.entries.drain(start..).collect();
-                tail.retain(|e| e.order > cur_order || e.user);
-                self.entries.extend(tail);
-            }
+            self.entries[start..].shuffle(&mut rand::rng());
+            return;
         }
-        self.version += 1;
+        // What's left, from where the current song is in the original order.
+        let now = self.entries[self.current].order;
+        self.entries[start..].sort_by_key(|e| e.order);
+        if now != NOWHERE {
+            let tail = self.entries.split_off(start);
+            self.entries.extend(tail.into_iter().filter(|e| e.order > now));
+        }
     }
 
     pub fn snapshot(&self) -> QueueSnapshot {
-        let mut up_next = Vec::new();
-        let mut context = Vec::new();
-        let mut autoplay = Vec::new();
-        let mut in_user = true;
-        for e in self.entries.iter().skip(self.current + 1) {
-            if in_user && e.user {
-                up_next.push(QueueEntry { key: e.key, track: e.track.clone() });
-                continue;
-            }
-            in_user = false;
-            let list = if e.autoplay { &mut autoplay } else { &mut context };
-            if list.len() < 300 {
-                list.push(QueueEntry { key: e.key, track: e.track.clone() });
-            }
-        }
-        QueueSnapshot { up_next, context, autoplay, context_title: self.context_title.clone() }
+        let mut s = QueueSnapshot { context_title: self.context_title.clone(), ..Default::default() };
+        let from = (self.current + 1).min(self.entries.len());
+        let end = self.added_end();
+        let shown = |e: &Entry| QueueEntry { key: e.key, track: (*e.track).clone() };
+        s.up_next = self.entries[from..end].iter().map(shown).collect();
+        s.context = self.entries[end..].iter().filter(|e| !e.autoplay).take(SHOWN).map(shown).collect();
+        s.autoplay = self.entries[end..].iter().filter(|e| e.autoplay).take(SHOWN).map(shown).collect();
+        s
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::types::Source;
+
+    pub(crate) fn song(id: &str) -> Arc<Track> {
+        Arc::new(Track {
+            id: id.into(),
+            source: Source::Local,
+            title: id.into(),
+            artist: String::new(),
+            artist_id: None,
+            artists: vec![],
+            album: String::new(),
+            album_id: None,
+            art: None,
+            duration_ms: 1000,
+            track_number: 0,
+            disc_number: 0,
+            downloaded: false,
+            quality: String::new(),
+            remote: false,
+        })
+    }
+
+    fn songs(ids: &str) -> Vec<Arc<Track>> {
+        ids.split_whitespace().map(song).collect()
+    }
+
+    fn ids(q: &Queue) -> String {
+        q.entries.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>().join(" ")
+    }
+
+    fn of(ids: &str) -> Queue {
+        let mut q = Queue::default();
+        q.set(songs(ids), 0, None, None, false);
+        q
+    }
+
+    #[test]
+    fn added_songs_sit_between_this_song_and_the_rest() {
+        let mut q = of("a b c");
+        q.play_later(songs("x"));
+        q.play_next(songs("n m"));
+        q.play_later(songs("y"));
+        assert_eq!(ids(&q), "a n m x y b c");
+        let s = q.snapshot();
+        assert_eq!((s.up_next.len(), s.context.len()), (4, 2));
+        q.clear_added();
+        assert_eq!(ids(&q), "a b c");
+    }
+
+    #[test]
+    fn moving_a_song_keeps_the_groups_whole() {
+        let mut q = of("a b c d");
+        q.play_next(songs("n m"));
+        let key = |q: &Queue, id: &str| q.entries.iter().find(|e| e.track.id == id).unwrap().key;
+        // From the album in among the added.
+        q.move_to(key(&q, "c"), Some(key(&q, "m")));
+        assert_eq!(ids(&q), "a n c m b d");
+        assert_eq!(q.snapshot().up_next.len(), 3);
+        // And an added one out to the end.
+        q.move_to(key(&q, "n"), None);
+        assert_eq!(ids(&q), "a c m b d n");
+        assert_eq!(q.snapshot().up_next.len(), 2);
+        assert_eq!(q.snapshot().context.len(), 3);
+        // What played already stays.
+        q.move_to(key(&q, "a"), None);
+        assert_eq!(ids(&q), "a c m b d n");
+    }
+
+    #[test]
+    fn shuffle_starts_with_the_song_picked_and_goes_back_in_order() {
+        let mut q = Queue::default();
+        q.set(songs("a b c d e f"), 2, None, None, true);
+        assert_eq!((q.current, q.entries[0].track.id.as_str(), q.entries.len()), (0, "c", 6));
+        q.set_shuffle(false);
+        assert_eq!(ids(&q), "c d e f");
+    }
+
+    #[test]
+    fn repeat_is_this_song_and_next_still_goes_on() {
+        let mut q = of("a b");
+        q.repeat = true;
+        assert_eq!((q.after(0), q.skip()), (Some(0), Some(1)));
+        q.current = 1;
+        assert_eq!((q.after(1), q.skip()), (Some(1), Some(0)));
+        q.repeat = false;
+        assert_eq!((q.after(1), q.skip()), (None, None));
+    }
+
+    #[test]
+    fn it_comes_back_as_it_was_without_songs_that_are_gone() {
+        let mut q = of("a b c d");
+        q.play_next(songs("n"));
+        q.current = 3;
+        q.add_autoplay(songs("z"));
+        q.repeat = true;
+        let saved: Saved = serde_json::from_str(&serde_json::to_string(&q.save()).unwrap()).unwrap();
+        let mut back = Queue::default();
+        back.restore(saved.clone(), 3, |id| (id != "b").then(|| song(id)));
+        assert_eq!((ids(&back).as_str(), back.current, back.repeat), ("a n c d z", 2, true));
+        assert!(back.entries[1].user && back.entries[4].autoplay);
+        assert_eq!(back.entries[4].order, q.entries[5].order);
+    }
+
+    #[test]
+    fn taking_songs_out_leaves_the_current_one() {
+        let mut q = of("a b c d");
+        q.current = 2;
+        let keys: Vec<u64> = q.entries.iter().map(|e| e.key).collect();
+        q.remove(&keys[..3]);
+        assert_eq!((ids(&q).as_str(), q.current), ("c d", 0));
     }
 }

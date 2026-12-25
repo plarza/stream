@@ -1,0 +1,16 @@
+[package]
+name = "stream-library"
+description = "The one Rust library the apps link: Stream's core, aza-sync, aza-store and AzaKit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+stream-core.workspace = true
+aza-store-swift.workspace = true
+aza-swift.workspace = true
+aza-sync-swift.workspace = true

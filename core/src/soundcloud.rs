@@ -10,14 +10,14 @@
 //! play here; the player looks for the same song elsewhere (playlists.rs).
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result, anyhow, bail};
-use parking_lot::Mutex;
+use futures_util::{StreamExt, stream};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::db::{Db, SpotifyTrackRow};
+use crate::library::{Library, ServiceList};
 use crate::types::*;
 
 pub const WEB: &str = "https://soundcloud.com";
@@ -30,12 +30,12 @@ const BROWSER: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebK
 
 /// A song SoundCloud has only encrypted.
 #[derive(Debug, thiserror::Error)]
-#[error("SoundCloud only has “{0}” encrypted")]
-pub struct Encrypted(pub String);
+#[error("SoundCloud only has this song encrypted")]
+pub struct Encrypted;
 
 pub struct SoundCloud {
     http: reqwest::Client,
-    db: Arc<Db>,
+    lib: Arc<Library>,
     web: String,
     api: String,
     client_id: Mutex<Option<String>>,
@@ -44,6 +44,10 @@ pub struct SoundCloud {
     /// The signed-in web player's token.
     token: Mutex<Option<String>>,
     audio_dir: PathBuf,
+}
+
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn track_id(n: u64) -> String {
@@ -60,11 +64,11 @@ pub fn number(id: &str) -> Option<u64> {
 }
 
 impl SoundCloud {
-    pub fn new(http: reqwest::Client, db: Arc<Db>, web: Option<String>, api: Option<String>, audio_dir: PathBuf) -> Self {
-        let client_id = db.get_kv(CLIENT_ID_KV).filter(|s| !s.is_empty());
+    pub fn new(http: reqwest::Client, lib: Arc<Library>, web: Option<String>, api: Option<String>, audio_dir: PathBuf) -> Self {
+        let client_id = lib.get(CLIENT_ID_KV).filter(|s| !s.is_empty());
         Self {
             http,
-            db,
+            lib,
             web: web.unwrap_or_else(|| WEB.into()),
             api: api.unwrap_or_else(|| API.into()),
             client_id: Mutex::new(client_id),
@@ -75,11 +79,11 @@ impl SoundCloud {
     }
 
     pub fn set_token(&self, token: Option<String>) {
-        *self.token.lock() = token;
+        *held(&self.token) = token;
     }
 
     pub fn signed_in(&self) -> bool {
-        self.token.lock().is_some()
+        held(&self.token).is_some()
     }
 
     /// The web player's client ID, from the last of soundcloud.com's scripts that has one.
@@ -93,8 +97,8 @@ impl SoundCloud {
             let Ok(resp) = self.http.get(url).header("User-Agent", BROWSER).send().await else { continue };
             let Ok(js) = resp.text().await else { continue };
             if let Some(id) = client_id_in(&js) {
-                self.db.set_kv(CLIENT_ID_KV, &id);
-                *self.client_id.lock() = Some(id.clone());
+                self.lib.set(CLIENT_ID_KV, &id);
+                *held(&self.client_id) = Some(id.clone());
                 return Ok(id);
             }
         }
@@ -103,7 +107,7 @@ impl SoundCloud {
 
     /// The client ID to use; `refused` is one SoundCloud just turned away.
     async fn client_id(&self, refused: Option<&str>) -> Result<String> {
-        let current = || self.client_id.lock().clone().filter(|id| Some(id.as_str()) != refused);
+        let current = || held(&self.client_id).clone().filter(|id| Some(id.as_str()) != refused);
         if let Some(id) = current() {
             return Ok(id);
         }
@@ -131,7 +135,7 @@ impl SoundCloud {
                 .header("Referer", format!("{}/", self.web))
                 .header("Accept", "application/json")
                 .timeout(std::time::Duration::from_secs(15));
-            if let Some(t) = self.token.lock().clone() {
+            if let Some(t) = held(&self.token).clone() {
                 req = req.header("Authorization", format!("OAuth {t}"));
             }
             if let Some(b) = &body {
@@ -145,7 +149,7 @@ impl SoundCloud {
             }
             if !resp.status().is_success() {
                 let text = resp.text().await.unwrap_or_default();
-                log::warn!("SoundCloud {status} for {path}: {}", text.chars().take(200).collect::<String>());
+                aza_rt::warn!("SoundCloud refused a request", status = status, bytes = text.len());
                 match status {
                     401 => bail!("Sign in to SoundCloud again"),
                     404 => bail!("SoundCloud doesn't have this anymore"),
@@ -199,16 +203,12 @@ impl SoundCloud {
         };
         let v = self.get(path, &[("q", q.to_string()), ("limit", limit.to_string())]).await?;
         let found = collection(&v);
-        let rows: Vec<SpotifyTrackRow> = found.iter().filter(|x| x["kind"] == "track").filter_map(track_row).collect();
-        let _ = self.db.upsert_streamed_tracks(Source::SoundCloud, "AAC 160", &rows);
+        let rows: Vec<Streamed> = found.iter().filter(|x| x["kind"] == "track").filter_map(track_row).collect();
+        self.lib.streamed(&rows);
         Ok(found
             .iter()
             .filter_map(|x| match x["kind"].as_str()? {
-                "track" => track_row(x).map(|r| {
-                    let mut i = row_track(&r).as_item();
-                    i.subtitle = format!("Song · {}", r.artist);
-                    i
-                }),
+                "track" => track_row(x).map(|r| Item { subtitle: format!("Song · {}", r.artist), ..row_track(&r).as_item() }),
                 "user" => user_item(x),
                 _ => playlist_item(x),
             })
@@ -247,22 +247,20 @@ impl SoundCloud {
         let page = [("limit", "200".to_string())];
         let lists = self.all_pages(&format!("/users/{uid}/playlists_without_albums"), &page, 1_000).await;
         if let Ok(lists) = lists {
-            let rows: Vec<_> = lists
+            let rows = lists
                 .iter()
                 .filter_map(|p| {
                     let item = playlist_item(p)?;
-                    let count = p["track_count"].as_u64().unwrap_or(0) as u32;
-                    let snapshot = p["last_modified"].as_str().map(str::to_string);
-                    Some((item.clone(), item.subtitle, p["description"].as_str().map(str::to_string), count, snapshot, false))
+                    Some(service_list(item, p))
                 })
                 .collect();
-            self.db.replace_playlists_from("soundcloud:", &rows);
+            self.lib.save_lists("soundcloud:", rows);
         }
         Ok(())
     }
 
     /// A playlist and its songs, cached for its page.
-    pub async fn playlist(&self, n: u64) -> Result<(Item, Option<String>, Vec<Track>)> {
+    pub async fn playlist(&self, n: u64) -> Result<(Item, Vec<String>)> {
         let v = self.get(&format!("/playlists/{n}"), &[]).await?;
         let item = playlist_item(&v).ok_or_else(|| anyhow!("SoundCloud doesn't have this anymore"))?;
         // Only the first few songs come in full; the rest are numbers to look up.
@@ -275,12 +273,11 @@ impl SoundCloud {
             }
             fetched.iter().find(|f| f["id"] == t["id"]).cloned()
         };
-        let rows: Vec<SpotifyTrackRow> = listed.iter().filter_map(|t| full(t)).filter_map(|t| track_row(&t)).collect();
-        self.db.upsert_streamed_tracks(Source::SoundCloud, "AAC 160", &rows)?;
+        let rows: Vec<Streamed> = listed.iter().filter_map(|t| full(t)).filter_map(|t| track_row(&t)).collect();
+        self.lib.streamed(&rows);
         let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
-        self.db.set_playlist_tracks(&item.id, &ids, None);
-        let tracks = ids.iter().filter_map(|id| self.db.track(id)).collect();
-        Ok((item, v["description"].as_str().filter(|d| !d.is_empty()).map(str::to_string), tracks))
+        self.lib.set_list_songs(service_list(item.clone(), &v), ids.clone());
+        Ok((item, ids))
     }
 
     /// The song numbers in one of your playlists, in order.
@@ -304,62 +301,49 @@ impl SoundCloud {
 
     // ---- audio ----------------------------------------------------------------------
 
-    /// The song's audio as a file (fetched whole the first time) and its extension.
-    /// Blocks: call it off the async runtime.
-    pub fn audio(self: &Arc<Self>, rt: &tokio::runtime::Handle, id: &str) -> Result<(PathBuf, &'static str)> {
+    /// The song's audio, if it was fetched before, and its extension.
+    pub fn cached(&self, id: &str) -> Option<(PathBuf, &'static str)> {
+        let n = number(id)?;
+        ["m4a", "mp3"].into_iter().map(|ext| (self.audio_dir.join(format!("{n}.{ext}")), ext)).find(|(p, _)| p.exists())
+    }
+
+    /// The song's audio as a file, fetched whole the first time, and its extension.
+    pub async fn audio(&self, id: &str) -> Result<(PathBuf, &'static str)> {
+        if let Some(here) = self.cached(id) {
+            return Ok(here);
+        }
         let n = number(id).ok_or_else(|| anyhow!("not a SoundCloud song"))?;
-        for ext in ["m4a", "mp3"] {
-            let path = self.audio_dir.join(format!("{n}.{ext}"));
-            if path.exists() {
-                let _ = std::fs::File::open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                return Ok((path, ext));
-            }
-        }
-        let me = self.clone();
-        rt.block_on(async move { me.fetch_audio(n).await })
-    }
-
-    async fn fetch_audio(&self, n: u64) -> Result<(PathBuf, &'static str)> {
         let track = self.track(n).await?;
-        let title = track["title"].as_str().unwrap_or("this song").to_string();
-        let (url, ext) = pick_stream(&track).ok_or(Encrypted(title.clone()))?;
-        let m3u8_url = self.get(&url, &[]).await?["url"].as_str().map(str::to_string).context("no stream address")?;
-        let playlist = self.http.get(&m3u8_url).header("User-Agent", BROWSER).send().await?.error_for_status()?.text().await?;
-        let (init, segments) = hls_parts(&playlist, &m3u8_url);
+        let (url, ext) = pick_stream(&track).ok_or(Encrypted)?;
+        let list_url = self.get(&url, &[]).await?["url"].as_str().map(str::to_string).context("no stream address")?;
+        let list = self.http.get(&list_url).header("User-Agent", BROWSER).send().await?.error_for_status()?.text().await?;
+        let (init, segments) = hls_parts(&list, &list_url);
         std::fs::create_dir_all(&self.audio_dir)?;
-        self.trim_cache();
-        let dest = self.audio_dir.join(format!("{n}.{ext}"));
-        let part = dest.with_extension("part");
-        let mut out = tokio::fs::File::create(&part).await?;
-        for url in init.into_iter().chain(segments) {
-            let bytes = self.http.get(&url).header("User-Agent", BROWSER).send().await?.error_for_status()?.bytes().await?;
-            tokio::io::AsyncWriteExt::write_all(&mut out, &bytes).await?;
-        }
-        tokio::io::AsyncWriteExt::flush(&mut out).await?;
-        drop(out);
-        std::fs::rename(&part, &dest)?;
-        Ok((dest, ext))
-    }
-
-    fn trim_cache(&self) {
-        let Ok(dir) = std::fs::read_dir(&self.audio_dir) else { return };
-        let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = dir
-            .filter_map(Result::ok)
-            .filter_map(|e| {
-                let m = e.metadata().ok()?;
-                Some((m.modified().ok()?, m.len(), e.path()))
-            })
-            .collect();
-        let mut total: u64 = files.iter().map(|f| f.1).sum();
-        files.sort_by_key(|f| f.0);
-        for (_, len, path) in files {
-            if total <= AUDIO_CACHE {
-                break;
+        crate::files::trim(&self.audio_dir, AUDIO_CACHE);
+        let whole = self.audio_dir.join(format!("{n}.{ext}"));
+        // Its own name: the same song may be on its way twice.
+        let part = self.audio_dir.join(format!("{n}.{:08x}.part", rand::random::<u32>()));
+        let went = async {
+            let mut out = tokio::fs::File::create(&part).await?;
+            let get = |url: String| async move {
+                Ok::<_, reqwest::Error>(self.http.get(&url).header("User-Agent", BROWSER).send().await?.error_for_status()?.bytes().await?)
+            };
+            let mut parts = std::pin::pin!(stream::iter(init.into_iter().chain(segments)).map(get).buffered(8));
+            while let Some(bytes) = parts.next().await {
+                tokio::io::AsyncWriteExt::write_all(&mut out, &bytes?).await?;
             }
-            let _ = std::fs::remove_file(path);
-            total -= len;
-        }
+            tokio::io::AsyncWriteExt::flush(&mut out).await?;
+            anyhow::Ok(std::fs::rename(&part, &whole)?)
+        };
+        went.await.inspect_err(|_| drop(std::fs::remove_file(&part)))?;
+        Ok((whole, ext))
     }
+}
+
+/// A playlist as its record says.
+fn service_list(item: Item, v: &Value) -> ServiceList {
+    let text = |k: &str| v[k].as_str().filter(|d| !d.is_empty()).map(str::to_string);
+    ServiceList { item, description: text("description"), snapshot: text("last_modified"), made_for_you: false }
 }
 
 /// `client_id:"…"` in one of soundcloud.com's scripts.
@@ -425,13 +409,13 @@ fn art(v: &Value) -> Option<String> {
 
 /// A SoundCloud song as a library row. Publisher metadata names the real artist and album
 /// when there is any; otherwise it's whoever uploaded it.
-pub fn track_row(v: &Value) -> Option<SpotifyTrackRow> {
+pub fn track_row(v: &Value) -> Option<Streamed> {
     let n = v["id"].as_u64()?;
     let title = v["title"].as_str()?.to_string();
     let meta = &v["publisher_metadata"];
     let artist = meta["artist"].as_str().filter(|a| !a.is_empty()).or(v["user"]["username"].as_str()).unwrap_or("").to_string();
     let user = v["user"]["id"].as_u64().map(|u| format!("soundcloud:artist:{u}"));
-    Some(SpotifyTrackRow {
+    Some(Streamed {
         id: track_id(n),
         title,
         artist: artist.clone(),
@@ -447,7 +431,7 @@ pub fn track_row(v: &Value) -> Option<SpotifyTrackRow> {
     })
 }
 
-pub fn row_track(r: &SpotifyTrackRow) -> Track {
+pub fn row_track(r: &Streamed) -> Track {
     Track {
         id: r.id.clone(),
         source: Source::SoundCloud,

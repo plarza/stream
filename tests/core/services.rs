@@ -3,15 +3,13 @@
 
 use stream_core::*;
 
-use crate::device::{Device, until};
+use crate::device::{Device, Ear, until, wait};
 use crate::fake::{Fake, SOUNDCLOUD_TOKEN, soundcloud_track, spotify_track};
-use crate::playback::{OUTPUT, listen, playing};
-use crate::playlists::tokio_block;
 
 fn world() -> Fake {
     let fake = Fake::start();
     {
-        let mut w = fake.world.lock();
+        let mut w = fake.lock();
         w.spotify.push(spotify_track("tunnel", "Tunnel", "Neon Coast", 6000, "USNC10000002"));
         w.soundcloud.push(soundcloud_track(12, "Neon Coast - Tunnel", "neoncoast", 6000, None, false));
         w.soundcloud.push(soundcloud_track(13, "Tunnel Vision (Live)", "tv", 6000, None, false));
@@ -22,7 +20,7 @@ fn world() -> Fake {
 }
 
 fn search(d: &Device, q: &str) -> SearchResults {
-    tokio_block(d.core.clone().search(q.into(), SearchFilter::All))
+    wait(d.core.clone().search(q.into(), SearchFilter::All))
 }
 
 fn ids(r: &SearchResults) -> Vec<&str> {
@@ -43,13 +41,13 @@ fn search_shows_each_song_once_as_its_best_copy() {
     assert_eq!(r.items.iter().filter(|i| i.kind == ItemKind::Track && i.title.contains("Tunnel") && !i.title.contains("Live")).count(), 1);
 
     // Without your files, Spotify's Ogg 320 beats SoundCloud's AAC 160.
-    mac.core.set_settings(Preferences { services_off: vec![Service::Files], ..mac.core.settings() });
+    wait(mac.core.clone().set_preferences(Preferences { services_off: vec![Service::Files], ..mac.core.preferences() }));
     let found = ids(&search(&mac, "tunnel")).into_iter().map(str::to_string).collect::<Vec<_>>();
     assert!(found.contains(&"spotify:track:tunnel".to_string()) && !found.contains(&"soundcloud:track:12".to_string()), "{found:?}");
 
     // Off, a service isn't asked at all.
     let asked = fake.requests("/spotify/search");
-    mac.core.set_settings(Preferences { services_off: vec![Service::Files, Service::Spotify], ..mac.core.settings() });
+    wait(mac.core.clone().set_preferences(Preferences { services_off: vec![Service::Files, Service::Spotify], ..mac.core.preferences() }));
     let r = search(&mac, "tunnel");
     assert!(r.items.iter().all(|i| i.source == Source::SoundCloud), "{:?}", ids(&r));
     assert!(ids(&r).contains(&"soundcloud:track:12"));
@@ -60,7 +58,7 @@ fn search_shows_each_song_once_as_its_best_copy() {
 fn a_soundcloud_release_spotify_has_shows_as_spotifys_even_when_its_search_left_it_out() {
     let fake = Fake::start();
     {
-        let mut w = fake.world.lock();
+        let mut w = fake.lock();
         // The single and the album: one song on Spotify.
         w.spotify.push(spotify_track("bound2", "Bound 2", "Kanye West", 229000, "USUM71307523"));
         w.spotify.push(spotify_track("bound2album", "Bound 2", "Kanye West", 229000, "USUM71307523"));
@@ -94,7 +92,7 @@ fn a_soundcloud_release_spotify_has_shows_as_spotifys_even_when_its_search_left_
 fn an_artists_name_finds_the_artist_then_their_songs_not_everything_named_after_them() {
     let fake = Fake::start();
     {
-        let mut w = fake.world.lock();
+        let mut w = fake.lock();
         let artist = |id: &str, name: &str| serde_json::json!({ "uri": format!("spotify:artist:{id}"), "name": name, "images": [] });
         w.spotify_artists.push(artist("kanyewest", "Kanye West"));
         w.spotify_artists.push(artist("lover", "Kanye West Lover"));
@@ -127,7 +125,7 @@ fn an_artists_name_finds_the_artist_then_their_songs_not_everything_named_after_
 fn search_puts_what_you_typed_first_whichever_service_has_it() {
     let fake = Fake::start();
     {
-        let mut w = fake.world.lock();
+        let mut w = fake.lock();
         // As Spotify answers it: its nearest song first, then ones that share a word or two.
         w.spotify.push(spotify_track("shah", "Who Will Find Me - Original Summer Sunrise Mix", "DJ Shah", 6000, "DE0000000003"));
         w.spotify.push(spotify_track("fall", "When Will You Fall For Me", "Vika & Linda", 6000, "AU0000000001"));
@@ -155,7 +153,7 @@ fn search_puts_what_you_typed_first_whichever_service_has_it() {
 fn accounts_and_uploads_that_only_share_a_songs_name_come_after_the_song() {
     let fake = Fake::start();
     {
-        let mut w = fake.world.lock();
+        let mut w = fake.lock();
         w.spotify.push(spotify_track("sicko", "SICKO MODE", "Travis Scott", 312000, "USSM11806475"));
         let mut real = soundcloud_track(31, "SICKO MODE", "Travis Scott", 312000, None, false);
         real["playback_count"] = 71_713_494.into();
@@ -178,20 +176,11 @@ fn accounts_and_uploads_that_only_share_a_songs_name_come_after_the_song() {
 }
 
 #[test]
-fn services_turned_off_follow_you_to_your_other_devices() {
-    let a = Device::mac();
-    let b = Device::mac();
-    a.core.set_settings(Preferences { services_off: vec![Service::SoundCloud], ..a.core.settings() });
-    a.sync_to(&b);
-    assert_eq!(b.core.settings().services_on(), [Service::Files, Service::Spotify]);
-}
-
-#[test]
 fn soundcloud_finds_its_client_id_again_when_it_changes() {
     let fake = world();
     let mac = Device::online(&fake);
     assert!(search(&mac, "tunnel").items.iter().any(|i| i.source == Source::SoundCloud));
-    fake.world.lock().client_id = "turnedover0000000002".into();
+    fake.lock().client_id = "turnedover0000000002".into();
     let r = search(&mac, "tunnel");
     assert!(r.problems.is_empty(), "{:?}", r.problems);
     assert!(r.items.iter().any(|i| i.source == Source::SoundCloud));
@@ -200,55 +189,79 @@ fn soundcloud_finds_its_client_id_again_when_it_changes() {
 
 #[test]
 fn a_soundcloud_song_plays_without_an_account() {
-    let _out = OUTPUT.lock();
     let fake = world();
     let mac = Device::online(&fake);
-    mac.core.set_output_rate(44_100);
+    let mut ear = Ear::on(&mac, 44_100);
     // Only SoundCloud, or search shows your FLAC of the same song instead.
-    mac.core.set_settings(Preferences { services_off: vec![Service::Files, Service::Spotify], ..mac.core.settings() });
+    wait(mac.core.clone().set_preferences(Preferences { services_off: vec![Service::Files, Service::Spotify], ..mac.core.preferences() }));
     let item = search(&mac, "tunnel").items.into_iter().find(|i| i.id == "soundcloud:track:12").expect("the upload");
-    tokio_block(mac.core.clone().play_item(item, false)).unwrap();
-    until(5, "the upload to play", || playing(&mac) == "Neon Coast - Tunnel" && mac.core.player_state().status == PlaybackStatus::Playing);
-    listen(1000);
+    wait(mac.core.clone().play_item(item.id, false)).unwrap();
+    until(5, "the upload to play", || mac.playing() == "Neon Coast - Tunnel" && mac.core.state().status == PlaybackStatus::Playing);
+    ear.hear(44_100);
     assert!(mac.core.position_ms() > 0, "position didn't move");
-    assert_eq!(mac.core.player_state().track.unwrap().quality, "AAC 160");
-    assert!(mac.events.messages.lock().is_empty(), "{:?}", mac.events.messages.lock());
+    assert_eq!(mac.core.state().track.unwrap().quality, "AAC 160");
+    assert!(mac.events.said().is_empty(), "{:?}", mac.events.said());
 }
 
 #[test]
 fn an_encrypted_soundcloud_song_plays_from_your_files() {
-    let _out = OUTPUT.lock();
     let fake = world();
     let mac = Device::online(&fake);
-    mac.core.set_output_rate(44_100);
+    let mut ear = Ear::on(&mac, 44_100);
     // Search shows your FLAC of it while your files are on; this is the SoundCloud copy, played.
-    mac.core.set_settings(Preferences { services_off: vec![Service::Files], ..mac.core.settings() });
+    wait(mac.core.clone().set_preferences(Preferences { services_off: vec![Service::Files], ..mac.core.preferences() }));
     let item = search(&mac, "overpass").items.into_iter().find(|i| i.id == "soundcloud:track:14").expect("the release");
-    mac.core.set_settings(Preferences { services_off: vec![], ..mac.core.settings() });
-    tokio_block(mac.core.clone().play_item(item, false)).unwrap();
-    until(5, "it to play", || mac.core.player_state().status == PlaybackStatus::Playing);
-    listen(1000);
+    wait(mac.core.clone().set_preferences(Preferences { services_off: vec![], ..mac.core.preferences() }));
+    wait(mac.core.clone().play_item(item.id, false)).unwrap();
+    until(5, "it to play", || mac.core.state().status == PlaybackStatus::Playing);
+    ear.hear(44_100);
     assert!(mac.core.position_ms() > 0, "position didn't move");
-    assert!(mac.events.messages.lock().is_empty(), "{:?}", mac.events.messages.lock());
+    assert!(mac.events.said().is_empty(), "{:?}", mac.events.said());
     assert_eq!(fake.requests("/cdn/"), 0, "the encrypted stream isn't fetched");
 }
 
 #[test]
-fn signed_in_to_soundcloud_once_is_signed_in_everywhere() {
+fn signed_in_to_soundcloud_its_playlists_come() {
     let fake = world();
-    fake.world.lock().soundcloud_playlists.insert(31, ("Night Drives".into(), vec![12]));
-    let a = Device::online(&fake);
-    let b = Device::online(&fake);
-    assert!(tokio_block(a.core.clone().soundcloud_sign_in("wrong".into())).is_err());
-    assert_eq!(a.core.account().soundcloud_user, None);
-    tokio_block(a.core.clone().soundcloud_sign_in(SOUNDCLOUD_TOKEN.into())).unwrap();
-    let playlists = |d: &Device| d.core.section(LibrarySection::Playlists, 0, 100).into_iter().filter(|i| i.source == Source::SoundCloud).count();
-    until(5, "SoundCloud playlists", || playlists(&a) == 1);
-    a.sync_to(&b);
-    assert_eq!(b.core.account().soundcloud_user.as_deref(), Some("aiden-sc"));
+    fake.lock().soundcloud_playlists.insert(31, ("Night Drives".into(), vec![12]));
+    let mac = Device::online(&fake);
+    assert!(wait(mac.core.clone().soundcloud_sign_in("wrong".into())).is_err());
+    assert_eq!(mac.core.account().soundcloud_user, None);
+    wait(mac.core.clone().soundcloud_sign_in(SOUNDCLOUD_TOKEN.into())).unwrap();
+    until(5, "SoundCloud's playlists", || mac.names(Shelf::Playlists) == ["Night Drives"]);
+    let feed = wait(mac.core.clone().page("soundcloud:playlist:31".into()));
+    wait(feed.refresh()).unwrap();
+    assert_eq!(mac.titles(Device::of("soundcloud:playlist:31")), ["Neon Coast - Tunnel"]);
+    wait(mac.core.clone().soundcloud_sign_out());
+    assert!(mac.shelf(Shelf::Playlists).is_empty());
+}
 
-    a.core.soundcloud_sign_out();
-    assert_eq!(playlists(&a), 0);
-    a.sync_to(&b);
-    assert_eq!(b.core.account().soundcloud_user, None);
+#[test]
+fn the_next_song_from_a_service_is_fetched_ahead() {
+    let fake = world();
+    let mac = Device::online(&fake);
+    search(&mac, "tunnel");
+    let mut ear = Ear::on(&mac, 44_100);
+    let ids = vec!["soundcloud:track:13".into(), "soundcloud:track:12".into()];
+    wait(mac.core.clone().play(SongList::These { ids }, SongOrder::default(), None, None, false)).unwrap();
+    ear.hear(4096);
+    until(5, "both songs to be fetched", || fake.requests("/cdn/12/") > 1);
+    ear.hear_out(&mac);
+    assert!(ear.left.len() > 2 * 6 * 44_100 - 9000, "{}", ear.left.len());
+}
+
+#[test]
+fn a_sign_in_that_spotify_revoked_is_dropped_and_said() {
+    let fake = Fake::start();
+    let mac = Device::new(crate::device::Setup {
+        fake: Some(&fake),
+        before: &|_, e| e.set("spotify.playback", "revoked"),
+        ..Default::default()
+    });
+    until(5, "the credentials to be dropped", || mac.events.secret("spotify.playback".into()).is_none());
+    assert!(!mac.core.account().spotify_playback);
+    // Without a client ID there's nothing to approve, and it says so.
+    let e = wait(mac.core.clone().spotify_sign_in()).unwrap_err();
+    assert!(e.to_string().contains("Client ID"));
+    assert!(matches!(mac.core.account().sign_in, SignInStep::Failed { .. }));
 }

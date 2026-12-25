@@ -9,13 +9,14 @@ struct TrackRow: View {
     var number: Int?
     /// Album pages hide the artist when it's the album's own.
     var showArtist = true
+    @ScaledMetric(relativeTo: .subheadline) private var numberWidth = 22.0
     @Environment(\.accent) private var accent
 
     var body: some View {
         HStack(spacing: Metrics.artGap) {
             if let number, !showArt {
-                Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                    .frame(width: 22)
+                Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.primary.opacity(0.6))
+                    .lineLimit(1).frame(width: numberWidth)
             } else if showArt {
                 ArtworkView(url: track.art, size: 48)
             }
@@ -27,14 +28,14 @@ struct TrackRow: View {
                         Text(track.artist).lineLimit(1)
                     }
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.6)) // on the cover's colour
                 }
             }
             Spacer(minLength: 8)
             if !showArtist && track.downloadable { DownloadMark(id: track.id, downloaded: track.downloaded) }
             Text(Format.time(Double(track.durationMs) / 1000))
                 .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.primary.opacity(0.6))
         }
         .contentShape(Rectangle())
     }
@@ -44,7 +45,12 @@ struct TrackRow: View {
 struct SongTitle: View {
     let id: String
     let title: String
-    @Environment(\.accent) private var accent
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accent) private var picked
+    /// With Increase Contrast, a shade that reads as text.
+    private var accent: Color { contrast == .increased ? picked.mix(with: scheme == .dark ? .white : .black, by: 0.375) : picked }
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -57,7 +63,7 @@ struct SongTitle: View {
             }
             Text(title)
                 .foregroundStyle(current ? accent : .primary)
-                .lineLimit(1)
+                .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
         }
         .animation(.snappy(duration: 0.25), value: current)
     }
@@ -108,7 +114,7 @@ struct ItemRow: View {
             if let t = song, t.durationMs > 0 {
                 Text(Format.time(Double(t.durationMs) / 1000))
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.primary.opacity(0.6))
             }
         }
         .contentShape(Rectangle())

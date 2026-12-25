@@ -10,9 +10,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::auth::{self, Tokens};
-use crate::db::SpotifyTrackRow;
-use crate::types::{Item, ItemKind, Release, ReleaseKind, Source, Track};
-
+use crate::types::{Item, ItemKind, Release, ReleaseKind, Source, Streamed, Track};
 
 pub struct WebApi {
     http: reqwest::Client,
@@ -72,7 +70,7 @@ impl WebApi {
             }
             if !status.is_success() {
                 let text = resp.text().await.unwrap_or_default();
-                log::warn!("Spotify {status} for {path}: {}", text.chars().take(200).collect::<String>());
+                aza_rt::warn!("Spotify refused a request", status = status.as_u16(), bytes = text.len());
                 // Said to people, so in their words; the details go to the log.
                 match status.as_u16() {
                     404 => bail!("Spotify doesn't have this anymore"),
@@ -144,13 +142,13 @@ pub fn artist_credits(v: &Value) -> Vec<crate::types::ArtistCredit> {
         .unwrap_or_default()
 }
 
-pub fn track_row(v: &Value, album_fallback: Option<&Value>) -> Option<SpotifyTrackRow> {
+pub fn track_row(v: &Value, album_fallback: Option<&Value>) -> Option<Streamed> {
     let id = v["uri"].as_str()?;
     if !id.starts_with("spotify:track:") {
         return None;
     }
     let album = if v["album"].is_object() { &v["album"] } else { album_fallback.unwrap_or(&Value::Null) };
-    Some(SpotifyTrackRow {
+    Some(Streamed {
         id: id.to_string(),
         title: v["name"].as_str().unwrap_or("").to_string(),
         artist: artists_text(v),
@@ -166,7 +164,7 @@ pub fn track_row(v: &Value, album_fallback: Option<&Value>) -> Option<SpotifyTra
     })
 }
 
-pub fn row_to_track(r: &SpotifyTrackRow) -> Track {
+pub fn row_to_track(r: &Streamed) -> Track {
     Track {
         id: r.id.clone(),
         source: Source::Spotify,
@@ -237,12 +235,12 @@ pub fn show_item(v: &Value) -> Option<Item> {
 /// An episode as a song of its show (so it plays, queues and goes in History like one),
 /// with what only episodes have: when it came out, what it's about, and Spotify's
 /// resume point (`resume_position_ms`, `fully_played`), when the sign-in may read it.
-pub fn episode_row(v: &Value, show: &Item) -> Option<(SpotifyTrackRow, String, String, Option<(u32, bool)>)> {
+pub fn episode_row(v: &Value, show: &Item) -> Option<super::EpisodeRow> {
     let id = v["uri"].as_str()?;
     if !id.starts_with("spotify:episode:") {
         return None;
     }
-    let row = SpotifyTrackRow {
+    let row = Streamed {
         id: id.to_string(),
         title: v["name"].as_str().unwrap_or("").to_string(),
         artist: show.title.clone(),
@@ -256,15 +254,11 @@ pub fn episode_row(v: &Value, show: &Item) -> Option<(SpotifyTrackRow, String, S
         disc_no: 0,
         isrc: None,
     };
-    let resume = v["resume_point"].is_object().then(|| {
+    let left = v["resume_point"].is_object().then(|| {
         (v["resume_point"]["resume_position_ms"].as_u64().unwrap_or(0) as u32, v["resume_point"]["fully_played"].as_bool().unwrap_or(false))
     });
-    Some((
-        row,
-        v["release_date"].as_str().unwrap_or("").to_string(),
-        v["description"].as_str().unwrap_or("").to_string(),
-        resume,
-    ))
+    let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    Some(super::EpisodeRow { row, released: text("release_date"), description: text("description"), left })
 }
 
 pub fn year_of(v: &Value) -> Option<u32> {
@@ -297,10 +291,10 @@ fn best_source(v: &Value) -> Option<String> {
 }
 
 /// A song in the Spotify apps' GraphQL.
-fn graph_track_row(t: &Value) -> Option<SpotifyTrackRow> {
+fn graph_track_row(t: &Value) -> Option<Streamed> {
     let album = &t["albumOfTrack"];
     let artists: Vec<&Value> = t["artists"]["items"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
-    Some(SpotifyTrackRow {
+    Some(Streamed {
         id: t["uri"].as_str().filter(|u| u.starts_with("spotify:track:"))?.to_string(),
         title: t["name"].as_str().unwrap_or("").to_string(),
         artist: artists.iter().filter_map(|x| x["profile"]["name"].as_str()).collect::<Vec<_>>().join(", "),
@@ -328,7 +322,7 @@ pub const SEARCH_DESKTOP: (&str, &str) = ("searchDesktop", "eef7cc54888d91bdd680
 
 /// One result of Spotify's own search: a song, or anything else as it shows in results.
 pub enum Found {
-    Song(SpotifyTrackRow),
+    Song(Streamed),
     Other(Item),
 }
 
@@ -386,7 +380,7 @@ fn graph_found(wrapper: &Value) -> Option<Found> {
 pub struct ArtistOverview {
     pub item: Item,
     pub info: crate::types::ArtistInfo,
-    pub top: Vec<SpotifyTrackRow>,
+    pub top: Vec<Streamed>,
     /// The releases the overview lists (the first few of each kind), newest first.
     pub releases: Vec<Release>,
 }

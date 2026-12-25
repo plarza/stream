@@ -1,43 +1,38 @@
-//! Indexes audio files in music folders: tags, format, ReplayGain, artwork.
+//! Your music folders: which files are new, changed or gone, and what their tags say. Nothing in
+//! them is ever changed.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::picture::PictureType;
 use lofty::tag::{Accessor, ItemKey, Tag};
 
-use crate::db::{Db, LocalTrack};
+use crate::library::FileSong;
 
-pub const AUDIO_EXTENSIONS: &[&str] = &["flac", "mp3", "m4a", "mp4", "aac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff"];
+const AUDIO: &[&str] = &["flac", "mp3", "m4a", "mp4", "aac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff"];
 
-pub fn is_audio(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+fn is_audio(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-pub struct Progress {
-    pub done: AtomicU32,
-    pub total: AtomicU32,
+/// Raised when what's read from a file changes, so that every file is read again.
+pub const VERSION: &str = "6";
+
+/// A file to read.
+pub struct New {
+    pub path: PathBuf,
+    pub rel: String,
+    pub mtime: i64,
+    pub size: i64,
 }
 
-/// Scans `roots`, indexing new or changed files and dropping removed ones.
-/// Returns whether anything changed.
-/// Bump when what the scanner extracts changes, so every file is read again.
-const SCAN_VERSION: &str = "5";
-
-/// `skip` is the downloads folder: songs there are downloads, even inside a music folder.
-pub fn scan(db: &Db, roots: &[PathBuf], skip: &Path, art_dir: &Path, downloaded: bool, progress: &Progress) -> anyhow::Result<bool> {
-    let mut known = db.local_index();
-    if db.get_kv("scan_version").as_deref() != Some(SCAN_VERSION) {
-        known.values_mut().for_each(|v| *v = (-1, -1));
-        db.set_kv("scan_version", SCAN_VERSION);
-    }
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut todo: Vec<(PathBuf, String, i64, i64)> = Vec::new();
-
+/// Looks through the folders. Answers the files that are new or changed since `known` (size and
+/// date by path) and the paths that are gone. A folder that isn't there, as on a disk that's
+/// unplugged, says nothing about its files: they stay. `skip` is the downloads folder.
+pub fn look(roots: &[PathBuf], skip: &Path, known: &HashMap<String, (i64, i64)>) -> (Vec<New>, Vec<String>) {
+    let (mut seen, mut new) = (HashSet::new(), vec![]);
+    let away: Vec<&PathBuf> = roots.iter().filter(|r| std::fs::read_dir(r).is_err()).collect();
     for root in roots {
         let walk = walkdir::WalkDir::new(root).follow_links(true).into_iter();
         for entry in walk.filter_entry(|e| e.depth() == 0 || !(is_project(e) || e.path() == skip)).filter_map(Result::ok) {
@@ -46,78 +41,25 @@ pub fn scan(db: &Db, roots: &[PathBuf], skip: &Path, art_dir: &Path, downloaded:
                 continue;
             }
             let Ok(meta) = entry.metadata() else { continue };
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let size = meta.len() as i64;
-            let key = path.to_string_lossy().into_owned();
-            seen.insert(key.clone());
-            if known.get(&key) == Some(&(mtime, size)) {
-                continue;
+            let mtime = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+            let (key, size) = (path.to_string_lossy().into_owned(), meta.len() as i64);
+            if known.get(&key) != Some(&(mtime, size)) && !seen.contains(&key) {
+                let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
+                new.push(New { path: path.into(), rel, mtime, size });
             }
-            let rel = path
-                .strip_prefix(root)
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| key.clone());
-            todo.push((path.to_path_buf(), rel, mtime, size));
+            seen.insert(key);
         }
     }
-
-    let removed: Vec<String> = known.keys().filter(|p| !seen.contains(*p)).cloned().collect();
-    progress.total.store(todo.len() as u32, Ordering::Relaxed);
-    progress.done.store(0, Ordering::Relaxed);
-
-    std::fs::create_dir_all(art_dir)?;
-    let mut batch = Vec::with_capacity(256);
-    // Folder art is shared by every file in a folder: read each folder once.
-    let mut folder_art: std::collections::HashMap<PathBuf, Option<String>> = Default::default();
-    for (path, rel, mtime, size) in &todo {
-        match read_file(path, rel, *mtime, *size, art_dir, &mut folder_art) {
-            Ok(t) => batch.push(t),
-            Err(e) => log::warn!("skipping {}: {e:#}", path.display()),
-        }
-        progress.done.fetch_add(1, Ordering::Relaxed);
-        if batch.len() >= 256 {
-            db.upsert_local(&batch, downloaded)?;
-            batch.clear();
-        }
-    }
-    db.upsert_local(&batch, downloaded)?;
-    if !removed.is_empty() || !todo.is_empty() {
-        db.remove_local_paths(&removed)?;
-    }
-    let changed = !todo.is_empty() || !removed.is_empty();
-    if changed {
-        db.rebuild_search()?;
-    }
-    Ok(changed)
+    let gone = known.keys().filter(|p| !seen.contains(*p) && !away.iter().any(|r| Path::new(p.as_str()).starts_with(r))).cloned().collect();
+    (new, gone)
 }
 
-/// Hidden folders and app projects (GarageBand, Logic, ...): their audio is
-/// recordings and stems, not songs.
-fn is_project(entry: &walkdir::DirEntry) -> bool {
-    const PACKAGES: &[&str] = &["band", "logicx", "logic", "app", "bundle", "musiclibrary", "photoslibrary", "tvlibrary", "ptx", "als"];
-    if !entry.file_type().is_dir() {
-        return false;
-    }
-    let name = entry.file_name().to_string_lossy();
-    name.starts_with('.')
-        || name == "GarageBand"
-        || name == "Ableton"
-        || Path::new(&*name).extension().is_some_and(|x| PACKAGES.contains(&x.to_string_lossy().to_lowercase().as_str()))
-}
+/// The cover in a file's folder is the same for every file in it: each folder is read once.
+pub type FolderCovers = HashMap<PathBuf, Option<String>>;
 
-fn read_file(
-    path: &Path,
-    rel: &str,
-    mtime: i64,
-    size: i64,
-    art_dir: &Path,
-    folder_art: &mut std::collections::HashMap<PathBuf, Option<String>>,
-) -> anyhow::Result<LocalTrack> {
+/// What a file's tags say. `keep` stores its cover and answers what it's called.
+pub fn read(new: &New, folders: &mut FolderCovers, keep: &dyn Fn(Vec<u8>) -> Option<String>) -> anyhow::Result<FileSong> {
+    let path = &new.path;
     let tagged = lofty::read_from_path(path)?;
     let props = tagged.properties();
     let tag: Option<&Tag> = tagged.primary_tag().or_else(|| tagged.first_tag());
@@ -142,19 +84,21 @@ fn read_file(
     let year = tag.and_then(|t| t.date()).map(|d| d.year as u32).filter(|y| *y > 0);
     let track_no = tag.and_then(|t| t.track()).unwrap_or(0);
     let disc_no = tag.and_then(|t| t.disk()).unwrap_or(0);
-    let rg_gain = tag.and_then(|t| t.get_string(ItemKey::ReplayGainTrackGain)).and_then(parse_db);
-    let rg_peak = tag
+    let gain = tag.and_then(|t| t.get_string(ItemKey::ReplayGainTrackGain)).and_then(parse_db);
+    let peak = tag
         .and_then(|t| t.get_string(ItemKey::ReplayGainTrackPeak))
         .and_then(|s| s.trim().parse::<f32>().ok());
 
-    let art_key = embedded_art(tag, art_dir).or_else(|| {
-        let dir = path.parent()?.to_path_buf();
-        folder_art.entry(dir.clone()).or_insert_with(|| folder_image(&dir, art_dir)).clone()
+    let art = embedded(tag).and_then(keep).or_else(|| {
+        let dir = path.parent()?;
+        if !folders.contains_key(dir) {
+            folders.insert(dir.into(), beside(dir).and_then(keep));
+        }
+        folders.get(dir)?.clone()
     });
-
-    Ok(LocalTrack {
-        path: path.to_string_lossy().into_owned(),
-        rel_path: rel.to_string(),
+    Ok(FileSong {
+        path: Some(path.to_string_lossy().into_owned()),
+        rel: new.rel.clone(),
         title,
         artist,
         album_artist,
@@ -164,12 +108,27 @@ fn read_file(
         year,
         duration_ms: props.duration().as_millis() as u32,
         quality: quality_label(tagged.file_type(), props.bit_depth(), props.sample_rate(), props.audio_bitrate()),
-        rg_gain,
-        rg_peak,
-        art_key,
-        mtime,
-        size,
+        gain,
+        peak,
+        art,
+        size: new.size,
+        mtime: new.mtime,
+        hash: None,
     })
+}
+
+/// Hidden folders and app projects (GarageBand, Logic, ...): their audio is
+/// recordings and stems, not songs.
+fn is_project(entry: &walkdir::DirEntry) -> bool {
+    const PACKAGES: &[&str] = &["band", "logicx", "logic", "app", "bundle", "musiclibrary", "photoslibrary", "tvlibrary", "ptx", "als"];
+    if !entry.file_type().is_dir() {
+        return false;
+    }
+    let name = entry.file_name().to_string_lossy();
+    name.starts_with('.')
+        || name == "GarageBand"
+        || name == "Ableton"
+        || Path::new(&*name).extension().is_some_and(|x| PACKAGES.contains(&x.to_string_lossy().to_lowercase().as_str()))
 }
 
 /// The main credited artist: "Kanye West feat. Desiigner" → "Kanye West".
@@ -264,47 +223,46 @@ pub fn quality_label(ft: FileType, bits: Option<u8>, rate: Option<u32>, kbps: Op
     }
 }
 
-fn embedded_art(tag: Option<&Tag>, art_dir: &Path) -> Option<String> {
-    let pics = tag?.pictures();
-    let pic = pics
-        .iter()
-        .find(|p| p.pic_type() == PictureType::CoverFront)
-        .or_else(|| pics.first())?;
-    store_art(pic.data(), art_dir)
+fn embedded(tag: Option<&Tag>) -> Option<Vec<u8>> {
+    let pictures = tag?.pictures();
+    let p = pictures.iter().find(|p| p.pic_type() == PictureType::CoverFront).or_else(|| pictures.first())?;
+    (p.data().len() >= 64).then(|| p.data().to_vec())
 }
 
-fn folder_image(dir: &Path, art_dir: &Path) -> Option<String> {
+fn beside(dir: &Path) -> Option<Vec<u8>> {
     const NAMES: &[&str] = &["cover", "folder", "front", "album", "artwork"];
-    let entries = std::fs::read_dir(dir).ok()?;
-    let mut best: Option<PathBuf> = None;
-    for e in entries.filter_map(Result::ok) {
-        let p = e.path();
-        let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
-        if !matches!(ext.as_deref(), Some("jpg" | "jpeg" | "png")) {
-            continue;
-        }
-        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-        if NAMES.contains(&stem.as_str()) {
-            best = Some(p);
-            break;
-        }
-        best.get_or_insert(p);
-    }
-    let bytes = std::fs::read(best?).ok()?;
-    store_art(&bytes, art_dir)
+    let ending = |p: &Path| p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(Result::ok).map(|e| e.path()).collect();
+    all.retain(|p| matches!(ending(p).as_deref(), Some("jpg" | "jpeg" | "png")));
+    // The same one every time, whatever order the disk gives them in.
+    all.sort();
+    let stem = |p: &Path| p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let best = NAMES.iter().find_map(|n| all.iter().find(|p| stem(p) == *n)).or_else(|| all.first())?;
+    std::fs::read(best).ok().filter(|b| b.len() >= 64)
 }
 
-/// Writes artwork once, named by content hash, and returns its key.
-pub fn store_art(bytes: &[u8], art_dir: &Path) -> Option<String> {
-    if bytes.len() < 64 {
-        return None;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn features_and_spellings_dont_split_an_artist() {
+        assert_eq!(primary_artist("Ada Field feat. Juno"), "Ada Field");
+        assert_eq!(primary_artist("Ada & Field"), "Ada & Field");
+        assert_eq!(credited_artist("Ada Field & The Choir", Some("Ada Field")), "Ada Field");
+        assert_eq!(credited_artist("Field, The Maker", Some("Juno")), "Field, The Maker");
+        assert_eq!(artist_key("Ada\u{2010}Z"), artist_key("ada z"));
     }
-    let key = blake3::hash(bytes).to_hex()[..20].to_string();
-    let path = art_dir.join(format!("{key}.jpg"));
-    if !path.exists() {
-        let tmp = art_dir.join(format!("{key}.tmp"));
-        std::fs::write(&tmp, bytes).ok()?;
-        std::fs::rename(&tmp, &path).ok()?;
+
+    #[test]
+    fn a_disk_thats_unplugged_loses_nothing() {
+        let here = tempfile::tempdir().unwrap();
+        std::fs::write(here.path().join("a.mp3"), "x").unwrap();
+        let known: HashMap<String, (i64, i64)> = ["/Volumes/Gone/b.mp3", &here.path().join("c.mp3").to_string_lossy()].iter().map(|p| (p.to_string(), (1, 1))).collect();
+        let (new, gone) = look(&[here.path().into(), "/Volumes/Gone".into()], Path::new("/nowhere"), &known);
+        assert_eq!(new.len(), 1);
+        assert_eq!(gone, [here.path().join("c.mp3").to_string_lossy()]);
+        // A folder that's taken off the list does.
+        assert_eq!(look(&[here.path().into()], Path::new("/nowhere"), &known).1.len(), 2);
     }
-    Some(key)
 }

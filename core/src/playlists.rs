@@ -1,32 +1,36 @@
-//! Your own playlists. Each one lives in aza sync (`playlists/<id>`), so every device has it,
-//! and can be kept on Spotify and SoundCloud too: the same songs, found there by ISRC or by
-//! title, artist and length (matching.rs).
-//!
-//! A song remembers where it was found on each service (and a file's hash), so finding it is
-//! done once, on whichever device gets there first. Songs added or taken out on Spotify or
-//! SoundCloud come back here: what changed there since Stream last wrote it is taken up first,
-//! then Stream writes the whole list again.
-//!
-//! Playing one plays each song from the first service that's on and has it.
+//! Your own playlists. Each lives in your account, a record for each song, so two devices can edit
+//! one at once. It can be kept on Spotify and SoundCloud too: the same songs, found there by ISRC
+//! or by title, artist and length (matching.rs). A song remembers where it was found, so finding
+//! it is done once, on whichever device gets there first. What was added or taken out there comes
+//! back here first; then the whole list is written there again.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
+use anyhow::{Context, anyhow, bail};
+use aza_store::rusqlite::params_from_iter;
+use aza_sync::{Order, SyncTx};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::core::{StreamCore, held, lock};
 use crate::matching::{self, Tags};
+use crate::soundcloud;
 use crate::spotify::api;
-use crate::*;
+use crate::types::*;
 
 pub const PREFIX: &str = "stream:playlist:";
-/// A song not found on a service is looked for again after this long.
-const MISS_RETRY: i64 = 7 * 86_400;
+/// A song a service doesn't have is looked for again after a week.
+const AGAIN: i64 = 7 * 86_400;
+/// After an edit, a moment for the next one.
+const PAUSE: Duration = Duration::from_millis(1500);
 
+/// A song as a playlist holds it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Song {
-    /// Unique in its playlist, the same on every device.
+    #[serde(default)]
     pub key: String,
     pub title: String,
     pub artist: String,
@@ -36,29 +40,29 @@ pub struct Song {
     pub duration_ms: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isrc: Option<String>,
-    /// Web artwork only: a file's artwork is found from its hash.
+    /// Only from the web: a file's cover is found by its hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub art: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotify: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soundcloud: Option<String>,
-    /// A music file's SHA-256.
+    /// A file's SHA-256.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
 }
 
 impl Song {
-    fn id_on(&self, service: Service) -> Option<&String> {
-        match service {
+    fn on(&self, s: Service) -> Option<&String> {
+        match s {
             Service::Spotify => self.spotify.as_ref(),
             Service::SoundCloud => self.soundcloud.as_ref(),
             Service::Files => self.hash.as_ref(),
         }
     }
 
-    fn set_id(&mut self, service: Service, id: String) {
-        match service {
+    fn found(&mut self, s: Service, id: String) {
+        match s {
             Service::Spotify => self.spotify = Some(id),
             Service::SoundCloud => self.soundcloud = Some(id),
             Service::Files => self.hash = Some(id),
@@ -70,266 +74,100 @@ impl Song {
     }
 }
 
-/// A playlist's copy on Spotify or SoundCloud.
+/// A playlist's copy on a service.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Copy {
     pub on: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Its songs as Stream last wrote or read them: what changed there since is theirs.
-    #[serde(default)]
+    /// Its songs as last written or read here: what's different there since is theirs.
     pub songs: Vec<String>,
-    #[serde(default)]
     pub name: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Playlist {
-    pub name: String,
-    #[serde(default)]
-    pub spotify: Copy,
-    #[serde(default)]
-    pub soundcloud: Copy,
-    #[serde(default)]
-    pub songs: Vec<Song>,
+/// A copy being kept: syncing now or why it couldn't, edits so far, and one at a time.
+#[derive(Default)]
+pub(crate) struct Copies {
+    states: HashMap<(String, Service), (bool, Option<String>)>,
+    edits: HashMap<String, u64>,
+    turns: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
-impl Playlist {
-    fn copy(&self, s: Service) -> Option<&Copy> {
-        match s {
-            Service::Spotify => Some(&self.spotify),
-            Service::SoundCloud => Some(&self.soundcloud),
-            Service::Files => None,
-        }
-    }
+const KEPT: [Service; 2] = [Service::Spotify, Service::SoundCloud];
 
-    fn copy_mut(&mut self, s: Service) -> Option<&mut Copy> {
-        match s {
-            Service::Spotify => Some(&mut self.spotify),
-            Service::SoundCloud => Some(&mut self.soundcloud),
-            Service::Files => None,
-        }
-    }
-
-    /// As keyed entries for the three-way merge in sync.rs: each song is its own entry.
-    pub fn to_doc(&self) -> Vec<(String, Value)> {
-        let mut doc = vec![
-            ("name".to_string(), json!(self.name)),
-            ("spotify".to_string(), serde_json::to_value(&self.spotify).unwrap_or_default()),
-            ("soundcloud".to_string(), serde_json::to_value(&self.soundcloud).unwrap_or_default()),
-        ];
-        doc.extend(self.songs.iter().map(|s| (format!("song:{}", s.key), serde_json::to_value(s).unwrap_or_default())));
-        doc
-    }
-
-    pub fn from_doc(doc: &[(String, Value)]) -> Playlist {
-        let get = |k: &str| doc.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-        Playlist {
-            name: get("name").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
-            spotify: get("spotify").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(),
-            soundcloud: get("soundcloud").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(),
-            songs: doc.iter().filter(|(k, _)| k.starts_with("song:")).filter_map(|(_, v)| serde_json::from_value(v.clone()).ok()).collect(),
-        }
-    }
-}
-
-fn new_key() -> String {
-    format!("{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff)
-}
-
-/// Where a playlist's copy stands right now, on this device.
-#[derive(Default, Clone)]
-pub struct CopyState {
-    pub syncing: bool,
-    pub problem: Option<String>,
-}
-
-#[uniffi::export]
-impl StreamCore {
-    /// A new playlist of these songs, kept with aza and on the services in `copies` too.
-    pub fn create_playlist(self: Arc<Self>, name: String, copies: Vec<Service>, tracks: Vec<Track>) -> Item {
-        let id = format!("{:016x}", rand::random::<u64>());
-        let name = if name.trim().is_empty() { "New Playlist".to_string() } else { name.trim().to_string() };
-        let mut p = Playlist { name, songs: tracks.iter().map(|t| self.song_of(t)).collect(), ..Default::default() };
-        for s in copies {
-            if let Some(c) = p.copy_mut(s) {
-                c.on = true;
-            }
-        }
-        self.save_playlist(&id, &p);
-        self.clone().sync_copies_soon(&id);
-        self.own_item(&id, &p)
-    }
-
-    /// A Spotify or SoundCloud playlist (or album) from its link, as a new playlist of your own
-    /// with the same songs, kept on the services in `copies` too.
-    pub async fn import_playlist(self: Arc<Self>, link: String, copies: Vec<Service>) -> Result<Item, CoreError> {
-        let me = self.clone();
-        self.rt.spawn(async move {
-            let id = me.link_to_id(link.trim()).await?;
-            let page = me.clone().collection_inner(&id).await?;
-            if page.tracks.is_empty() {
-                return Err(err("That playlist has no songs Stream can find"));
-            }
-            Ok(me.clone().create_playlist(page.item.title.clone(), copies, page.tracks))
-        })
-        .await
-        .map_err(err)?
-    }
-
-    /// Your own playlists, newest first: for "Add to Playlist".
-    pub fn own_playlists(&self) -> Vec<Item> {
-        self.db.own_playlists().into_iter().filter_map(|(id, doc)| Some(self.own_item(&id, &serde_json::from_str(&doc).ok()?))).collect()
-    }
-
-    pub fn rename_playlist(self: Arc<Self>, id: String, name: String) {
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        self.edit_playlist(&id, |p| p.name = name);
-    }
-
-    /// Gone from every device. Its copies on Spotify and SoundCloud stay there, as yours.
-    pub fn delete_playlist(&self, id: String) {
-        let bare = bare(&id);
-        self.db.remove_own_playlist(bare);
-        self.db.set_kv(&format!("playlist.deleted:{bare}"), "1");
-        self.unpin(id);
-        self.delegate.library_changed();
-        self.delegate.sync_needed();
-    }
-
-    pub fn add_to_playlist(self: Arc<Self>, id: String, tracks: Vec<Track>) {
-        let songs: Vec<Song> = tracks.iter().map(|t| self.song_of(t)).collect();
-        self.edit_playlist(&id, |p| p.songs.extend(songs));
-    }
-
-    /// Takes out the songs at these places in the playlist as its page lists them.
-    pub fn remove_from_playlist(self: Arc<Self>, id: String, positions: Vec<u32>) {
-        self.edit_playlist(&id, |p| {
-            let mut i = 0u32;
-            p.songs.retain(|_| {
-                let keep = !positions.contains(&i);
-                i += 1;
-                keep
-            });
-        });
-    }
-
-    /// Moves the song at `from` so it's at `to`.
-    pub fn move_in_playlist(self: Arc<Self>, id: String, from: u32, to: u32) {
-        self.edit_playlist(&id, |p| {
-            let (from, to) = (from as usize, to as usize);
-            if from < p.songs.len() {
-                let s = p.songs.remove(from);
-                p.songs.insert(to.min(p.songs.len()), s);
-            }
-        });
-    }
-
-    /// Keeps the playlist on `service` too, or stops (the copy there stays, as yours).
-    pub fn set_playlist_copy(self: Arc<Self>, id: String, service: Service, on: bool) {
-        self.edit_playlist(&id, |p| {
-            if let Some(c) = p.copy_mut(service) {
-                c.on = on;
-            }
-        });
-    }
-
-    /// Where the playlist is kept besides aza, and how much of it each service has.
-    pub fn playlist_copies(&self, id: String) -> Vec<PlaylistCopy> {
-        let Some(p) = self.load_playlist(bare(&id)) else { return vec![] };
-        let states = self.copy_states.lock().clone();
-        [Service::Spotify, Service::SoundCloud]
-            .into_iter()
-            .filter_map(|s| {
-                let c = p.copy(s)?;
-                let st = states.get(&(bare(&id).to_string(), s)).cloned().unwrap_or_default();
-                Some(PlaylistCopy {
-                    service: s,
-                    on: c.on,
-                    id: c.id.clone(),
-                    found: p.songs.iter().filter(|x| x.id_on(s).is_some()).count() as u32,
-                    total: p.songs.len() as u32,
-                    syncing: st.syncing,
-                    problem: st.problem,
-                })
-            })
-            .collect()
-    }
-
-    /// Brings every playlist's copies up to date both ways. Called when the library refreshes.
-    pub async fn sync_playlists(self: Arc<Self>) {
-        let me = self.clone();
-        let _ = self.rt.spawn(async move {
-            for (id, _) in me.db.own_playlists() {
-                me.clone().sync_copies(&id).await;
-            }
-        })
-        .await;
-    }
-}
-
-impl StreamCore {
-    /// `https://open.spotify.com/playlist/…`, `spotify:album:…`, `https://soundcloud.com/…/sets/…`
-    /// or a short `on.soundcloud.com` link, as the ID Stream knows it by.
-    async fn link_to_id(&self, link: &str) -> Result<String, CoreError> {
-        let not_one = || err("Paste a link to a Spotify or SoundCloud playlist or album");
-        if let Some(rest) = link.strip_prefix("spotify:") {
-            let (kind, id) = rest.split_once(':').ok_or_else(not_one)?;
-            return matches!(kind, "playlist" | "album").then(|| format!("spotify:{kind}:{id}")).ok_or_else(not_one);
-        }
-        let url = reqwest::Url::parse(link).map_err(|_| not_one())?;
-        let host = url.host_str().unwrap_or("");
-        let parts: Vec<&str> = url.path_segments().map(|s| s.filter(|p| !p.is_empty()).collect()).unwrap_or_default();
-        if host.ends_with("spotify.com") {
-            // `/playlist/<id>`, or `/intl-xx/playlist/<id>`.
-            let i = parts.iter().position(|p| *p == "playlist" || *p == "album").ok_or_else(not_one)?;
-            let id = parts.get(i + 1).ok_or_else(not_one)?;
-            return Ok(format!("spotify:{}:{id}", parts[i]));
-        }
-        if host.ends_with("soundcloud.com") {
-            // Short links lead to the real one.
-            let full = if host.starts_with("on.") {
-                self.http.get(link).send().await.map_err(err)?.url().to_string()
-            } else {
-                link.to_string()
-            };
-            let v = self.soundcloud.get("/resolve", &[("url", full)]).await.map_err(err)?;
-            return match (v["kind"].as_str(), v["id"].as_u64()) {
-                (Some("playlist"), Some(n)) => Ok(crate::soundcloud::playlist_id(n)),
-                _ => Err(not_one()),
-            };
-        }
-        Err(not_one())
-    }
+fn column(s: Service) -> &'static str {
+    if s == Service::Spotify { "spotify" } else { "soundcloud" }
 }
 
 pub fn bare(id: &str) -> &str {
     id.strip_prefix(PREFIX).unwrap_or(id)
 }
 
+fn new_key() -> String {
+    format!("{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff)
+}
+
+/// Adds songs at the end.
+fn append(tx: &SyncTx<'_>, id: &str, songs: &[Song]) -> aza_sync::Result<()> {
+    let last = tx.store()?.one("SELECT max(position) FROM entries WHERE id > ?1 || '/' AND id < ?1 || '0'", [id], |r| r.get::<_, Option<String>>(0))?;
+    let places = Order::spread(last.flatten().as_deref(), None, songs.len().max(1), rand::random());
+    for (s, place) in songs.iter().zip(places) {
+        let json = serde_json::to_string(s).unwrap_or_default();
+        tx.insert("entries", &format!("{id}/{}", s.key), [("position", place.into()), ("song", json.into())])?;
+    }
+    Ok(())
+}
+
 impl StreamCore {
-    pub(crate) fn load_playlist(&self, bare: &str) -> Option<Playlist> {
-        serde_json::from_str(&self.db.own_playlist(bare)?).ok()
+    // ---- reading ------------------------------------------------------------------------------
+
+    fn entries(&self, id: &str) -> Vec<Song> {
+        let id = id.to_owned();
+        let sql = "SELECT id, song FROM entries WHERE id > ?1 || '/' AND id < ?1 || '0' ORDER BY position, id";
+        let rows = self.lib.read(move |db| db.query(sql, [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))));
+        let song = |(id, json): (String, Option<String>)| {
+            let mut s: Song = serde_json::from_str(&json?).ok()?;
+            s.key = id.split_once('/')?.1.to_owned();
+            Some(s)
+        };
+        rows.into_iter().filter_map(song).collect()
     }
 
-    pub(crate) fn save_playlist(&self, bare: &str, p: &Playlist) {
-        self.db.set_own_playlist(bare, &serde_json::to_string(p).unwrap_or_default());
-        self.delegate.library_changed();
-        self.delegate.sync_needed();
+    /// Its name and a copy; `None` when the playlist is gone.
+    fn copy(&self, id: &str, s: Service) -> Option<(String, Copy)> {
+        let (id, sql) = (id.to_owned(), format!("SELECT ifnull(name, ''), {} FROM playlists WHERE id = ?1", column(s)));
+        let (name, json) = self.lib.read(move |db| db.one(&sql, [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))))?;
+        Some((name, json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()))
     }
 
-    fn edit_playlist(self: Arc<Self>, id: &str, f: impl FnOnce(&mut Playlist)) {
-        let bare = bare(id).to_string();
-        let Some(mut p) = self.load_playlist(&bare) else { return };
-        f(&mut p);
-        self.save_playlist(&bare, &p);
-        self.sync_copies_soon(&bare);
+    fn set_copy(&self, id: &str, s: Service, c: &Copy) {
+        let (id, json) = (id.to_owned(), serde_json::to_string(c).unwrap_or_default());
+        self.lib.share(move |tx| tx.set("playlists", &id, column(s), json));
     }
 
-    /// A song as a playlist keeps it, from wherever it was added.
+    /// The services' playlists that are copies of yours.
+    pub(crate) fn copy_ids(&self) -> HashSet<String> {
+        let sql = "SELECT spotify ->> 'id', soundcloud ->> 'id' FROM playlists";
+        let all = self.lib.read(move |db| db.query(sql, (), |r| Ok([r.get::<_, Option<String>>(0)?, r.get(1)?])));
+        all.into_iter().flatten().flatten().collect()
+    }
+
+    pub(crate) fn copies_of(&self, id: &str) -> Vec<PlaylistCopy> {
+        let songs = self.entries(bare(id));
+        let state = |s| lock(&self.copies).states.get(&(bare(id).to_owned(), s)).cloned().unwrap_or_default();
+        let one = |s: Service| {
+            let (_, c) = self.copy(bare(id), s)?;
+            let (syncing, problem) = state(s);
+            let found = songs.iter().filter(|x| x.on(s).is_some()).count() as u32;
+            Some(PlaylistCopy { service: s, on: c.on, id: c.id, found, total: songs.len() as u32, syncing, problem })
+        };
+        KEPT.into_iter().filter_map(one).collect()
+    }
+
+    // ---- editing ------------------------------------------------------------------------------
+
+    /// A song as a playlist holds it, from wherever it was added.
     fn song_of(&self, t: &Track) -> Song {
         let mut s = Song {
             key: new_key(),
@@ -343,431 +181,378 @@ impl StreamCore {
         match t.source {
             Source::Spotify => s.spotify = Some(t.id.clone()),
             Source::SoundCloud => s.soundcloud = Some(t.id.clone()),
-            Source::Local => s.hash = self.db.track_hash(&t.id).or_else(|| self.hash_now(&t.id)),
+            Source::Local => s.hash = self.hash_now(&t.id),
         }
-        // The same song among your files plays from there when they come first.
+        // The same song among your files plays from there when that's the better copy.
         if s.hash.is_none() {
             s.hash = self.find_file(&s);
         }
         s
     }
 
-    pub(crate) fn own_item(&self, bare: &str, p: &Playlist) -> Item {
-        let art = p.songs.iter().find_map(|s| self.song_track(s, &[]).and_then(|t| t.art));
-        let n = p.songs.len();
-        Item {
-            id: format!("{PREFIX}{bare}"),
+    pub(crate) fn new_playlist(self: &Arc<Self>, name: &str, copies: &[Service], tracks: &[Track]) -> Item {
+        let id = format!("{:016x}", rand::random::<u64>());
+        let name = if name.trim().is_empty() { "New Playlist".to_string() } else { name.trim().to_string() };
+        let songs: Vec<Song> = tracks.iter().map(|t| self.song_of(t)).collect();
+        let kept = |s| serde_json::to_string(&Copy { on: copies.contains(&s), ..Default::default() }).unwrap_or_default();
+        let (spotify, soundcloud, id2, name2) = (kept(Service::Spotify), kept(Service::SoundCloud), id.clone(), name.clone());
+        self.lib.share(move |tx| {
+            let fields = [("name", name2.into()), ("spotify", spotify.into()), ("soundcloud", soundcloud.into()), ("made", now_ms().into())];
+            tx.insert("playlists", &id2, fields)?;
+            append(tx, &id2, &songs)
+        });
+        self.copy_soon(&id);
+        let id = format!("{PREFIX}{id}");
+        self.lib.item(&id).unwrap_or(Item {
+            id,
             kind: ItemKind::Playlist,
             source: Source::Local,
-            title: p.name.clone(),
-            subtitle: format!("{n} song{}", if n == 1 { "" } else { "s" }),
-            art,
+            title: name,
+            subtitle: String::new(),
+            art: None,
             downloaded: false,
-        }
-    }
-
-    /// A file added before its hash was worked out in the background: work it out now.
-    fn hash_now(&self, id: &str) -> Option<String> {
-        let Some(db::LocalSource::File { path, .. }) = self.db.local_source(id) else { return None };
-        let hash = crate::node::sha256_file(std::path::Path::new(&path)).ok()?;
-        self.db.set_hash(id, &hash);
-        Some(hash)
-    }
-
-    /// The copy of a playlist song that plays: the best sounding of those on services that
-    /// are on (see [`matching::rank`]), or any copy at all when none of those has it.
-    fn song_track(&self, s: &Song, on: &[Service]) -> Option<Track> {
-        let copy = |service: Service| match service {
-            Service::Files => s.hash.as_deref().and_then(|h| self.db.track_for_hash(h)),
-            Service::Spotify => s.spotify.as_ref().map(|id| self.db.track(id).unwrap_or_else(|| self.song_as(s, id, Source::Spotify))),
-            Service::SoundCloud => s.soundcloud.as_ref().map(|id| self.db.track(id).unwrap_or_else(|| self.song_as(s, id, Source::SoundCloud))),
-        };
-        let best = |services: &[Service]| services.iter().filter_map(|x| copy(*x)).min_by_key(matching::rank);
-        best(on).or_else(|| best(&Service::all()))
-    }
-
-    fn song_as(&self, s: &Song, id: &str, source: Source) -> Track {
-        Track {
-            id: id.to_string(),
-            source,
-            title: s.title.clone(),
-            artist: s.artist.clone(),
-            artist_id: None,
-            artists: vec![],
-            album: s.album.clone(),
-            album_id: None,
-            art: s.art.clone(),
-            duration_ms: s.duration_ms,
-            track_number: 0,
-            disc_number: 0,
-            downloaded: false,
-            quality: if source == Source::Spotify { "OGG 320".into() } else { "AAC 160".into() },
-            remote: false,
-        }
-    }
-
-    /// One of your playlists as a page: each song as it'll play.
-    pub(crate) fn own_page(&self, id: &str, pinned: bool) -> Option<CollectionPage> {
-        let bare = bare(id);
-        let p = self.load_playlist(bare)?;
-        let order = self.settings().services_on();
-        let tracks: Vec<Track> = p.songs.iter().filter_map(|s| self.song_track(s, &order)).collect();
-        let on: Vec<&str> = [Service::Spotify, Service::SoundCloud].into_iter().filter(|s| p.copy(*s).is_some_and(|c| c.on)).map(Service::name).collect();
-        let mut detail = detail(None, &tracks);
-        if !on.is_empty() {
-            detail = format!("{detail} · also on {}", on.join(" and "));
-        }
-        Some(CollectionPage { detail, item: self.own_item(bare, &p), description: None, tracks, releases: vec![], artist: None, saved: false, pinned, episodes: vec![] })
-    }
-
-    /// The same song somewhere it plays: for a SoundCloud song only offered encrypted.
-    /// Blocks: called from the player's thread.
-    pub(crate) fn playable_elsewhere(self: &Arc<Self>, t: &Track) -> Option<Track> {
-        let me = self.clone();
-        let t = t.clone();
-        self.rt.handle().block_on(async move {
-            let isrc = match (me.db.isrc(&t.id), crate::soundcloud::number(&t.id)) {
-                (Some(isrc), _) => Some(isrc),
-                (None, Some(n)) => me.soundcloud.track(n).await.ok().and_then(|v| crate::soundcloud::isrc(&v)),
-                (None, None) => None,
-            };
-            let song = Song { title: t.title, artist: t.artist, duration_ms: t.duration_ms, isrc, ..Default::default() };
-            // Every copy that's here or quickly found, and the best sounding of them.
-            let on = me.settings();
-            let file = if on.is_on(Service::Files) { me.find_file(&song).and_then(|h| me.db.track_for_hash(&h)) } else { None };
-            let spotify = match on.is_on(Service::Spotify) && me.web.read().is_some() {
-                true => me.find_on_spotify(&song).await.ok().flatten().and_then(|id| me.db.track(&id)),
-                false => None,
-            };
-            [file, spotify].into_iter().flatten().min_by_key(matching::rank)
         })
     }
 
-    // ---- keeping the copies -------------------------------------------------------------
+    pub(crate) async fn import_playlist(self: &Arc<Self>, link: &str, copies: Vec<Service>) -> Result<Item, CoreError> {
+        let id = self.link_id(link.trim()).await?;
+        self.fetch_page(&id).await?;
+        let songs = self.songs_of(SongList::Of { id: id.clone() });
+        if songs.is_empty() {
+            return Err(failed("That playlist has no songs Stream can find"));
+        }
+        let name = self.lib.item(&id).map(|i| i.title).unwrap_or_default();
+        Ok(self.new_playlist(&name, &copies, &songs))
+    }
 
-    /// Syncs the copies in a moment, so a burst of edits goes out once.
-    fn sync_copies_soon(self: Arc<Self>, bare: &str) {
-        let bare = bare.to_string();
+    pub(crate) fn rename_playlist(self: &Arc<Self>, id: &str, name: &str) {
+        let (id, name) = (bare(id).to_owned(), name.trim().to_owned());
+        if name.is_empty() {
+            return;
+        }
+        let i = id.clone();
+        self.lib.share(move |tx| tx.set("playlists", &i, "name", name));
+        self.copy_soon(&id);
+    }
+
+    /// Gone from every device. Its copies elsewhere stay, as yours.
+    pub(crate) fn delete_playlist(&self, id: &str) {
+        self.unpin(id);
+        let id = bare(id).to_owned();
+        self.lib.share(move |tx| {
+            tx.delete("playlists", &id)?;
+            tx.clear_under("entries", &id)
+        });
+    }
+
+    pub(crate) fn add_to_playlist(self: &Arc<Self>, id: &str, tracks: &[Track]) {
+        let songs: Vec<Song> = tracks.iter().map(|t| self.song_of(t)).collect();
+        let id = bare(id).to_owned();
+        let i = id.clone();
+        self.lib.share(move |tx| append(tx, &i, &songs));
+        self.copy_soon(&id);
+    }
+
+    /// `keys`: as the playlist's own list has them.
+    pub(crate) fn remove_from_playlist(self: &Arc<Self>, id: &str, keys: Vec<String>) {
+        let id = bare(id).to_owned();
+        self.lib.share(move |tx| keys.iter().try_for_each(|k| tx.erase("entries", k).map(drop)));
+        self.copy_soon(&id);
+    }
+
+    /// Moves a song to before another, or to the end.
+    pub(crate) fn move_in_playlist(self: &Arc<Self>, id: &str, key: String, before: Option<String>) {
+        let id = bare(id).to_owned();
+        let i = id.clone();
+        self.lib.share(move |tx| {
+            let sql = "SELECT id, position FROM entries WHERE id > ?1 || '/' AND id < ?1 || '0' AND id <> ?2 ORDER BY position, id";
+            let all = tx.store()?.query(sql, [&i, &key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let at = before.and_then(|b| all.iter().position(|(k, _)| *k == b)).unwrap_or(all.len());
+            let place = Order::between(at.checked_sub(1).map(|a| all[a].1.as_str()), all.get(at).map(|a| a.1.as_str()));
+            tx.set("entries", &key, "position", place)
+        });
+        self.copy_soon(&id);
+    }
+
+    pub(crate) fn keep_copy(self: &Arc<Self>, id: &str, s: Service, on: bool) {
+        let id = bare(id);
+        if let Some((_, c)) = self.copy(id, s) {
+            self.set_copy(id, s, &Copy { on, ..c });
+            self.copy_soon(id);
+        }
+    }
+
+    /// `https://open.spotify.com/playlist/…`, `spotify:album:…`, `https://soundcloud.com/…/sets/…`
+    /// or a short `on.soundcloud.com` link, as the ID it goes by here.
+    async fn link_id(&self, link: &str) -> Result<String, CoreError> {
+        let not_one = || failed("Paste a link to a Spotify or SoundCloud playlist or album");
+        if let Some((kind, id)) = link.strip_prefix("spotify:").and_then(|r| r.split_once(':')) {
+            return matches!(kind, "playlist" | "album").then(|| format!("spotify:{kind}:{id}")).ok_or_else(not_one);
+        }
+        let url = reqwest::Url::parse(link).map_err(|_| not_one())?;
+        let (host, parts) = (url.host_str().unwrap_or(""), url.path_segments().into_iter().flatten().filter(|p| !p.is_empty()).collect::<Vec<_>>());
+        let of = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
+        if of("spotify.com") {
+            // `/playlist/<id>`, or `/intl-xx/playlist/<id>`.
+            let i = parts.iter().position(|p| matches!(*p, "playlist" | "album")).ok_or_else(not_one)?;
+            return Ok(format!("spotify:{}:{}", parts[i], parts.get(i + 1).ok_or_else(not_one)?));
+        }
+        if of("soundcloud.com") {
+            // Short links lead to the real one.
+            let full = if host.starts_with("on.") { self.http.get(link).send().await.map_err(failed)?.url().to_string() } else { link.to_string() };
+            let v = self.soundcloud.get("/resolve", &[("url", full)]).await?;
+            if let (Some("playlist"), Some(n)) = (v["kind"].as_str(), v["id"].as_u64()) {
+                return Ok(soundcloud::playlist_id(n));
+            }
+        }
+        Err(not_one())
+    }
+
+    // ---- keeping the copies -------------------------------------------------------------------
+
+    /// In a moment, so that a run of edits goes out once.
+    fn copy_soon(self: &Arc<Self>, id: &str) {
+        let id = id.to_owned();
         let edit = {
-            let mut g = self.copy_edits.lock();
-            let n = g.entry(bare.clone()).or_default();
+            let mut c = lock(&self.copies);
+            let n = c.edits.entry(id.clone()).or_default();
             *n += 1;
             *n
         };
         let me = self.clone();
         self.rt.spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-            if me.copy_edits.lock().get(&bare) == Some(&edit) {
-                me.sync_copies(&bare).await;
+            tokio::time::sleep(PAUSE).await;
+            if lock(&me.copies).edits.get(&id) == Some(&edit) {
+                me.sync_copies(&id).await;
             }
         });
     }
 
-    pub(crate) async fn sync_copies(self: Arc<Self>, bare: &str) {
-        // One sync of a playlist at a time; another waits its turn, then looks again.
-        let lock = self.copy_locks.lock().entry(bare.to_string()).or_default().clone();
-        let _held = lock.lock().await;
-        for s in [Service::Spotify, Service::SoundCloud] {
-            let Some(p) = self.load_playlist(bare) else { return };
-            if !p.copy(s).is_some_and(|c| c.on) || !self.settings().is_on(s) {
-                continue;
-            }
-            let key = (bare.to_string(), s);
-            self.copy_states.lock().entry(key.clone()).or_default().syncing = true;
-            self.delegate.library_changed();
-            let result = self.sync_copy(bare, s).await;
-            self.copy_states.lock().insert(key, CopyState { syncing: false, problem: result.err().map(|e| format!("{e:#}")) });
-            self.delegate.library_changed();
+    /// Brings every playlist's copies up to date, both ways.
+    pub(crate) async fn sync_playlists(&self) {
+        for id in self.lib.read(|db| db.query("SELECT id FROM playlists", (), |r| r.get::<_, String>(0))) {
+            self.sync_copies(&id).await;
         }
     }
 
-    /// One copy: take up what changed there, find the songs it doesn't have yet, write it.
-    async fn sync_copy(&self, bare: &str, service: Service) -> anyhow::Result<()> {
-        let connected = match service {
-            Service::Spotify => self.web.read().is_some(),
-            Service::SoundCloud => self.soundcloud.signed_in(),
-            Service::Files => true,
-        };
-        if !connected {
-            anyhow::bail!("Connect {} in Settings", service.name());
+    pub(crate) async fn sync_copies(&self, id: &str) {
+        let turn = lock(&self.copies).turns.entry(id.to_owned()).or_default().clone();
+        let _mine = turn.lock().await;
+        for s in KEPT {
+            let Some((_, c)) = self.copy(id, s) else { return };
+            if !c.on || !self.prefs().is_on(s) {
+                continue;
+            }
+            let key = (id.to_owned(), s);
+            lock(&self.copies).states.entry(key.clone()).or_default().0 = true;
+            self.pages_moved();
+            let problem = self.sync_copy(id, s).await.err().map(|e| format!("{e:#}"));
+            lock(&self.copies).states.insert(key, (false, problem));
+            self.pages_moved();
         }
-        let mut p = self.load_playlist(bare).ok_or_else(|| anyhow::anyhow!("gone"))?;
-        let copy = p.copy(service).cloned().unwrap_or_default();
+    }
 
-        // 1. What was added or taken out there since Stream last wrote it.
-        if let Some(remote_id) = &copy.id {
-            match self.copy_songs(service, remote_id).await {
+    /// One copy: takes up what changed there, finds the songs it hasn't got, writes it.
+    async fn sync_copy(&self, id: &str, service: Service) -> anyhow::Result<()> {
+        let connected = if service == Service::Spotify { held(&self.web).is_some() } else { self.soundcloud.signed_in() };
+        if !connected {
+            bail!("Connect {} in Settings", service.name());
+        }
+        let (_, copy) = self.copy(id, service).context("gone")?;
+        if let Some(theirs) = &copy.id {
+            match self.copy_songs(service, theirs).await {
                 Ok(there) if there != copy.songs => {
-                    let before: HashSet<&String> = copy.songs.iter().collect();
-                    let now: HashSet<&String> = there.iter().collect();
-                    p.songs.retain(|s| !s.id_on(service).is_some_and(|id| before.contains(id) && !now.contains(id)));
-                    let added: Vec<String> = there.iter().filter(|id| !before.contains(id)).cloned().collect();
-                    for id in added {
-                        if let Some(t) = self.db.track(&id) {
-                            p.songs.push(self.song_of(&t));
-                        }
-                    }
-                    if let Some(c) = p.copy_mut(service) {
-                        c.songs = there;
-                    }
-                    self.save_playlist(bare, &p);
+                    let (before, now): (HashSet<&String>, HashSet<&String>) = (copy.songs.iter().collect(), there.iter().collect());
+                    let out = |s: &Song| s.on(service).is_some_and(|i| before.contains(i) && !now.contains(i));
+                    let gone: Vec<String> = self.entries(id).iter().filter(|s| out(s)).map(|s| format!("{id}/{}", s.key)).collect();
+                    let new = there.iter().filter(|i| !before.contains(i)).cloned().collect();
+                    let new: Vec<Song> = self.lib.tracks(new).iter().map(|t| self.song_of(t)).collect();
+                    let i = id.to_owned();
+                    self.lib.share(move |tx| {
+                        gone.iter().try_for_each(|k| tx.erase("entries", k).map(drop))?;
+                        if new.is_empty() { Ok(()) } else { append(tx, &i, &new) }
+                    });
+                    self.set_copy(id, service, &Copy { songs: there, ..copy.clone() });
                 }
                 Ok(_) => {}
                 Err(e) if format!("{e:#}").contains("doesn't have this anymore") => {
-                    // Deleted there: stop keeping it there.
-                    if let Some(c) = p.copy_mut(service) {
-                        *c = Copy::default();
-                    }
-                    self.save_playlist(bare, &p);
-                    anyhow::bail!("The {} copy was deleted there", service.name());
+                    self.set_copy(id, service, &Copy::default());
+                    bail!("The {} copy was deleted there", service.name());
                 }
                 Err(e) => return Err(e),
             }
         }
-
-        // 2. Find the songs it doesn't have yet.
-        let mut found_any = false;
-        for i in 0..p.songs.len() {
-            if p.songs[i].id_on(service).is_some() || self.missed_recently(bare, &p.songs[i].key, service) {
+        for mut song in self.entries(id) {
+            let what = format!("{id}/{}/{}", song.key, column(service));
+            if song.on(service).is_some() || self.lib.missed(&what, now() - AGAIN) {
                 continue;
             }
-            let song = p.songs[i].clone();
-            let found = match service {
-                Service::Spotify => self.find_on_spotify(&song).await,
-                Service::SoundCloud => self.find_on_soundcloud(&song).await,
-                Service::Files => Ok(self.find_file(&song)),
-            };
+            let found = if service == Service::Spotify { self.find_on_spotify(&song).await } else { self.find_on_soundcloud(&song).await };
             match found {
-                Ok(Some(id)) => {
-                    p.songs[i].set_id(service, id);
-                    found_any = true;
+                Ok(Some(there)) => {
+                    song.found(service, there);
+                    let (key, json) = (format!("{id}/{}", song.key), serde_json::to_string(&song).unwrap_or_default());
+                    self.lib.share(move |tx| tx.set("entries", &key, "song", json));
                 }
-                Ok(None) => self.db.set_kv(&miss_key(bare, &song.key, service), &db::now().to_string()),
-                Err(e) => log::warn!("finding {} on {}: {e:#}", song.title, service.name()),
+                Ok(None) => self.lib.miss(&what),
+                Err(_) => aza_rt::warn!("a song couldn't be looked for"),
             }
         }
-        if found_any {
-            // Another device may have edited it meanwhile: keep theirs, with what was found.
-            let mut latest = self.load_playlist(bare).unwrap_or_else(|| p.clone());
-            for s in &mut latest.songs {
-                if let Some(f) = p.songs.iter().find(|f| f.key == s.key) {
-                    for svc in [Service::Spotify, Service::SoundCloud] {
-                        if s.id_on(svc).is_none()
-                            && let Some(id) = f.id_on(svc)
-                        {
-                            s.set_id(svc, id.clone());
-                        }
-                    }
-                    s.isrc = s.isrc.clone().or(f.isrc.clone());
+        let (name, copy) = self.copy(id, service).context("gone")?;
+        let want: Vec<String> = self.entries(id).iter().filter_map(|s| s.on(service).cloned()).collect();
+        let there = match &copy.id {
+            Some(there) => {
+                if want != copy.songs || name != copy.name {
+                    self.write_copy(service, there, &name, &want).await?;
                 }
+                there.clone()
             }
-            p = latest;
-            self.save_playlist(bare, &p);
-        }
-
-        // 3. Write it.
-        let want: Vec<String> = p.songs.iter().filter_map(|s| s.id_on(service).cloned()).collect();
-        let copy = p.copy(service).cloned().unwrap_or_default();
-        let id = match &copy.id {
-            Some(id) => {
-                if want != copy.songs || p.name != copy.name {
-                    self.write_copy(service, id, &p.name, &want).await?;
-                }
-                id.clone()
-            }
-            None => self.create_copy(service, &p.name, &want).await?,
+            None => self.create_copy(service, &name, &want).await?,
         };
-        let mut latest = self.load_playlist(bare).unwrap_or(p.clone());
-        if let Some(c) = latest.copy_mut(service) {
-            c.id = Some(id);
-            c.songs = want;
-            c.name = p.name.clone();
-        }
-        if Some(&latest) != self.load_playlist(bare).as_ref() {
-            self.save_playlist(bare, &latest);
+        let new = Copy { on: self.copy(id, service).context("gone")?.1.on, id: Some(there), songs: want, name };
+        if new != copy {
+            self.set_copy(id, service, &new);
         }
         Ok(())
     }
 
-    fn missed_recently(&self, bare: &str, key: &str, s: Service) -> bool {
-        self.db.get_kv(&miss_key(bare, key, s)).and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| db::now() - t < MISS_RETRY)
-    }
-
-    /// The songs in the copy there, as their IDs, in order.
+    /// The songs in the copy there, in order.
     async fn copy_songs(&self, service: Service, id: &str) -> anyhow::Result<Vec<String>> {
-        match service {
-            Service::Spotify => {
-                let web = self.web.read().clone().ok_or_else(|| anyhow::anyhow!("Connect Spotify in Settings"))?;
-                let items = web.all_pages(&format!("/playlists/{}/items", api::bare_id(id)), &[("limit", "100".into())], 10_000).await?;
-                let rows: Vec<_> = items.iter().filter_map(|it| api::track_row(if it["item"].is_object() { &it["item"] } else { &it["track"] }, None)).collect();
-                self.db.upsert_spotify_tracks(&rows)?;
-                Ok(rows.into_iter().map(|r| r.id).collect())
-            }
-            Service::SoundCloud => {
-                let n = crate::soundcloud::number(id).ok_or_else(|| anyhow::anyhow!("not a SoundCloud playlist"))?;
-                let nums = self.soundcloud.playlist_track_numbers(n).await?;
-                let unknown: Vec<u64> = nums.iter().copied().filter(|n| self.db.track(&crate::soundcloud::track_id(*n)).is_none()).collect();
-                if !unknown.is_empty() {
-                    let rows: Vec<_> = self.soundcloud.tracks(&unknown).await?.iter().filter_map(crate::soundcloud::track_row).collect();
-                    self.db.upsert_streamed_tracks(Source::SoundCloud, "AAC 160", &rows)?;
-                }
-                Ok(nums.into_iter().map(crate::soundcloud::track_id).collect())
-            }
-            Service::Files => Ok(vec![]),
+        if service == Service::Spotify {
+            let web = held(&self.web).context("Connect Spotify in Settings")?;
+            let items = web.all_pages(&format!("/playlists/{}/items", api::bare_id(id)), &[("limit", "100".into())], 10_000).await?;
+            let rows: Vec<Streamed> = items.iter().filter_map(|i| api::track_row(if i["item"].is_object() { &i["item"] } else { &i["track"] }, None)).collect();
+            self.lib.streamed(&rows);
+            return Ok(rows.into_iter().map(|r| r.id).collect());
         }
+        let n = soundcloud::number(id).context("not a SoundCloud playlist")?;
+        let all = self.soundcloud.playlist_track_numbers(n).await?;
+        let new: Vec<u64> = all.iter().copied().filter(|n| self.lib.track(&soundcloud::track_id(*n)).is_none()).collect();
+        if !new.is_empty() {
+            let rows: Vec<Streamed> = self.soundcloud.tracks(&new).await?.iter().filter_map(soundcloud::track_row).collect();
+            self.lib.streamed(&rows);
+        }
+        Ok(all.into_iter().map(soundcloud::track_id).collect())
     }
 
     async fn create_copy(&self, service: Service, name: &str, songs: &[String]) -> anyhow::Result<String> {
-        match service {
-            Service::Spotify => {
-                let web = self.web.read().clone().ok_or_else(|| anyhow::anyhow!("Connect Spotify in Settings"))?;
-                let v = web.request(Method::POST, "/me/playlists", &[], Some(json!({ "name": name, "public": false, "description": "Kept in sync by Stream" }))).await?;
-                let id = v["uri"].as_str().map(str::to_string).ok_or_else(|| anyhow::anyhow!("Spotify didn't make the playlist"))?;
-                self.write_copy(service, &id, name, songs).await?;
-                Ok(id)
-            }
-            Service::SoundCloud => {
-                let nums: Vec<u64> = songs.iter().filter_map(|s| crate::soundcloud::number(s)).collect();
-                self.soundcloud.create_playlist(name, &nums).await
-            }
-            Service::Files => anyhow::bail!("not a service with playlists"),
+        if service == Service::Spotify {
+            let web = held(&self.web).context("Connect Spotify in Settings")?;
+            let body = json!({ "name": name, "public": false, "description": "Kept in sync by Stream" });
+            let v = web.request(Method::POST, "/me/playlists", &[], Some(body)).await?;
+            let id = v["uri"].as_str().ok_or_else(|| anyhow!("Spotify didn't make the playlist"))?.to_string();
+            self.write_copy(service, &id, name, songs).await?;
+            return Ok(id);
         }
+        self.soundcloud.create_playlist(name, &songs.iter().filter_map(|s| soundcloud::number(s)).collect::<Vec<_>>()).await
     }
 
     async fn write_copy(&self, service: Service, id: &str, name: &str, songs: &[String]) -> anyhow::Result<()> {
-        match service {
-            Service::Spotify => {
-                let web = self.web.read().clone().ok_or_else(|| anyhow::anyhow!("Connect Spotify in Settings"))?;
-                let bare = api::bare_id(id);
-                web.request(Method::PUT, &format!("/playlists/{bare}"), &[], Some(json!({ "name": name }))).await?;
-                let mut chunks = songs.chunks(100);
-                let first: Vec<&String> = chunks.next().map(|c| c.iter().collect()).unwrap_or_default();
-                web.request(Method::PUT, &format!("/playlists/{bare}/items"), &[], Some(json!({ "uris": first }))).await?;
-                for chunk in chunks {
-                    web.request(Method::POST, &format!("/playlists/{bare}/items"), &[], Some(json!({ "uris": chunk }))).await?;
-                }
-                Ok(())
+        if service == Service::Spotify {
+            let web = held(&self.web).context("Connect Spotify in Settings")?;
+            let there = format!("/playlists/{}", api::bare_id(id));
+            web.request(Method::PUT, &there, &[], Some(json!({ "name": name }))).await?;
+            // The first hundred take the place of what's there.
+            let mut parts = songs.chunks(100);
+            let first = parts.next().unwrap_or_default();
+            web.request(Method::PUT, &format!("{there}/items"), &[], Some(json!({ "uris": first }))).await?;
+            for part in parts {
+                web.request(Method::POST, &format!("{there}/items"), &[], Some(json!({ "uris": part }))).await?;
             }
-            Service::SoundCloud => {
-                let n = crate::soundcloud::number(id).ok_or_else(|| anyhow::anyhow!("not a SoundCloud playlist"))?;
-                let nums: Vec<u64> = songs.iter().filter_map(|s| crate::soundcloud::number(s)).collect();
-                self.soundcloud.set_playlist(n, name, &nums).await
-            }
-            Service::Files => Ok(()),
+            return Ok(());
         }
+        let n = soundcloud::number(id).context("not a SoundCloud playlist")?;
+        self.soundcloud.set_playlist(n, name, &songs.iter().filter_map(|s| soundcloud::number(s)).collect::<Vec<_>>()).await
     }
 
-    // ---- finding a song ------------------------------------------------------------------
+    // ---- finding a song -----------------------------------------------------------------------
 
-    /// The song's ISRC, from Spotify or SoundCloud, if either has it.
+    /// The same song where it plays, the best sounding copy: for one SoundCloud only has encrypted.
+    pub(crate) async fn elsewhere(&self, t: &Track) -> Option<Track> {
+        let isrc = match (self.lib.isrc(&t.id), soundcloud::number(&t.id)) {
+            (None, Some(n)) => self.soundcloud.track(n).await.ok().and_then(|v| soundcloud::isrc(&v)),
+            (isrc, _) => isrc,
+        };
+        let song = Song { title: t.title.clone(), artist: t.artist.clone(), duration_ms: t.duration_ms, isrc, ..Default::default() };
+        let on = self.prefs();
+        let file = if on.is_on(Service::Files) { self.find_file(&song).and_then(|h| self.lib.track_for_hash(&h)) } else { None };
+        let spotify = match on.is_on(Service::Spotify) && held(&self.web).is_some() {
+            true => self.find_on_spotify(&song).await.ok().flatten().and_then(|id| self.lib.track(&id)),
+            false => None,
+        };
+        [file, spotify].into_iter().flatten().min_by_key(matching::rank)
+    }
+
     async fn isrc_of(&self, song: &Song) -> Option<String> {
-        if let Some(i) = &song.isrc {
-            return Some(i.clone());
-        }
-        if let Some(i) = [&song.spotify, &song.soundcloud].into_iter().flatten().find_map(|id| self.db.isrc(id)) {
+        if let Some(i) = song.isrc.clone().or_else(|| [&song.spotify, &song.soundcloud].into_iter().flatten().find_map(|id| self.lib.isrc(id))) {
             return Some(i);
         }
-        let web = self.web.read().clone();
-        if let (Some(id), Some(web)) = (&song.spotify, web)
+        if let (Some(id), Some(web)) = (&song.spotify, held(&self.web))
             && let Ok(v) = web.get(&format!("/tracks/{}", api::bare_id(id)), &[]).await
             && let Some(i) = v["external_ids"]["isrc"].as_str()
         {
             return Some(i.to_uppercase());
         }
-        if let Some(n) = song.soundcloud.as_deref().and_then(crate::soundcloud::number)
-            && let Ok(v) = self.soundcloud.track(n).await
-        {
-            return crate::soundcloud::isrc(&v);
-        }
-        None
+        let n = song.soundcloud.as_deref().and_then(soundcloud::number)?;
+        soundcloud::isrc(&self.soundcloud.track(n).await.ok()?)
     }
 
     async fn find_on_spotify(&self, song: &Song) -> anyhow::Result<Option<String>> {
-        let web = self.web.read().clone().ok_or_else(|| anyhow::anyhow!("Connect Spotify in Settings"))?;
+        let web = held(&self.web).context("Connect Spotify in Settings")?;
         let isrc = self.isrc_of(song).await;
-        if let Some(t) = isrc.as_deref().and_then(|i| self.db.spotify_track_with_isrc(i)) {
+        if let Some(t) = isrc.as_deref().and_then(|i| self.lib.spotify_with_isrc(i)) {
             return Ok(Some(t.id));
         }
-        let want = Tags { isrc: isrc.clone(), ..song.tags() };
-        let mut queries = Vec::new();
-        if let Some(i) = &isrc {
-            queries.push(format!("isrc:{i}"));
-        }
-        let first_artist = song.artist.split([',', '&']).next().unwrap_or("").trim().to_string();
-        queries.push(format!("track:{} artist:{first_artist}", song.title));
-        queries.push(format!("{first_artist} {}", song.title));
-        for q in queries {
+        let first = song.artist.split([',', '&']).next().unwrap_or("").trim();
+        let mut asks: Vec<String> = isrc.iter().map(|i| format!("isrc:{i}")).collect();
+        asks.extend([format!("track:{} artist:{first}", song.title), format!("{first} {}", song.title)]);
+        let want = Tags { isrc, ..song.tags() };
+        for q in asks {
             let v = web.get("/search", &[("q", q), ("type", "track".into()), ("limit", "10".into())]).await?;
-            let items: Vec<Value> = v["tracks"]["items"].as_array().cloned().unwrap_or_default();
-            let candidates: Vec<(Tags, Value)> = items
-                .into_iter()
-                .filter_map(|t| {
-                    let row = api::track_row(&t, None)?;
-                    let tags = Tags { title: row.title, artist: row.artist, duration_ms: row.duration_ms, isrc: t["external_ids"]["isrc"].as_str().map(str::to_uppercase) };
-                    Some((tags, t))
-                })
-                .collect();
-            if let Some(t) = matching::best(&want, &candidates)
-                && let Some(row) = api::track_row(t, None)
-            {
-                self.db.upsert_spotify_tracks(std::slice::from_ref(&row))?;
-                return Ok(Some(row.id));
+            let read = |t: &Value| {
+                let row = api::track_row(t, None)?;
+                let isrc = t["external_ids"]["isrc"].as_str().map(str::to_uppercase);
+                Some((Tags { title: row.title.clone(), artist: row.artist.clone(), duration_ms: row.duration_ms, isrc }, row))
+            };
+            let all: Vec<(Tags, Streamed)> = v["tracks"]["items"].as_array().into_iter().flatten().filter_map(read).collect();
+            if let Some(row) = matching::best(&want, &all) {
+                self.lib.streamed(std::slice::from_ref(row));
+                return Ok(Some(row.id.clone()));
             }
         }
         Ok(None)
     }
 
     async fn find_on_soundcloud(&self, song: &Song) -> anyhow::Result<Option<String>> {
-        let isrc = self.isrc_of(song).await;
-        let want = Tags { isrc, ..song.tags() };
-        let first_artist = song.artist.split([',', '&']).next().unwrap_or("").trim();
-        let found = self.soundcloud.find_tracks(&format!("{first_artist} {}", song.title), 10).await?;
-        let candidates: Vec<(Tags, Value)> = found
-            .into_iter()
-            .filter_map(|t| {
-                let row = crate::soundcloud::track_row(&t)?;
-                Some((Tags { title: row.title, artist: row.artist, duration_ms: row.duration_ms, isrc: crate::soundcloud::isrc(&t) }, t))
-            })
-            .collect();
-        let Some(t) = matching::best(&want, &candidates) else { return Ok(None) };
-        let Some(row) = crate::soundcloud::track_row(t) else { return Ok(None) };
-        self.db.upsert_streamed_tracks(Source::SoundCloud, "AAC 160", std::slice::from_ref(&row))?;
-        Ok(Some(row.id))
+        let want = Tags { isrc: self.isrc_of(song).await, ..song.tags() };
+        let first = song.artist.split([',', '&']).next().unwrap_or("").trim();
+        let read = |t: Value| {
+            let row = soundcloud::track_row(&t)?;
+            Some((Tags { title: row.title.clone(), artist: row.artist.clone(), duration_ms: row.duration_ms, isrc: soundcloud::isrc(&t) }, row))
+        };
+        let all: Vec<(Tags, Streamed)> =
+            self.soundcloud.find_tracks(&format!("{first} {}", song.title), 10).await?.into_iter().filter_map(read).collect();
+        let Some(row) = matching::best(&want, &all) else { return Ok(None) };
+        self.lib.streamed(std::slice::from_ref(row));
+        Ok(Some(row.id.clone()))
     }
 
-    /// One of your music files that's the song: its hash.
+    /// Your file that's this song, by its hash.
     fn find_file(&self, song: &Song) -> Option<String> {
-        let want = song.tags();
-        let candidates: Vec<(Tags, String)> = self
-            .db
-            .search(&format!("{} {}", song.artist.split([',', '&']).next().unwrap_or(""), song.title), SearchFilter::Songs, 20)
-            .into_iter()
-            .filter(|i| i.source == Source::Local)
-            .filter_map(|i| self.db.track(&i.id))
-            .chain(self.db.tracks_titled(&song.title, 20).into_iter().filter(|t| t.source == Source::Local))
-            .filter_map(|t| {
-                let hash = self.db.track_hash(&t.id).or_else(|| self.hash_now(&t.id))?;
-                Some((Tags::of(&t, None), hash))
+        let first = crate::library::sorting(song.artist.split([',', '&']).next().unwrap_or(""));
+        let title = crate::library::sorting(&song.title);
+        // By its title, or by the words of both in any field.
+        let words: Vec<String> = format!("{first} {title}").split(' ').filter(|w| w.len() > 1).take(8).map(str::to_owned).collect();
+        let all = self.lib.read(move |db| {
+            let mut values = vec![title];
+            values.extend(words);
+            let every: Vec<String> = (2..=values.len()).map(|i| format!("instr(k_artist || ' ' || k_title, ?{i}) > 0")).collect();
+            let sql = format!("SELECT hash, title, artist, ms FROM tracks WHERE source = 0 AND hash IS NOT NULL AND (k_title = ?1 OR ({})) LIMIT 64",
+                if every.is_empty() { "0".into() } else { every.join(" AND ") });
+            db.query(&sql, params_from_iter(&values), |r| {
+                Ok((Tags { title: r.get(1)?, artist: r.get(2)?, duration_ms: r.get(3)?, isrc: None }, r.get::<_, String>(0)?))
             })
-            .collect();
-        matching::best(&want, &candidates).cloned()
+        });
+        matching::best(&song.tags(), &all).cloned()
     }
 }
-
-fn miss_key(bare: &str, key: &str, s: Service) -> String {
-    format!("playlist.miss:{bare}:{key}:{}", s.name())
-}
-
-/// Leaves out playlists that are your own playlists' copies, so each shows once in Library.
-pub(crate) fn copy_ids(core: &StreamCore) -> HashSet<String> {
-    core.db
-        .own_playlists()
-        .into_iter()
-        .filter_map(|(_, doc)| serde_json::from_str::<Playlist>(&doc).ok())
-        .flat_map(|p| [p.spotify.id, p.soundcloud.id])
-        .flatten()
-        .collect()
-}
-
-pub(crate) type CopyStates = HashMap<(String, Service), CopyState>;
-pub(crate) type CopyLocks = HashMap<String, Arc<tokio::sync::Mutex<()>>>;

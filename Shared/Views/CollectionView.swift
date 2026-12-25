@@ -155,22 +155,22 @@ struct CollectionView: View {
                 if item.kind != .artist {
                     if item.kind == .album, let lead = page?.tracks.first, lead.artistId != nil {
                         Button { model.openArtist(of: lead) } label: {
-                            Text(shown.subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                            Text(shown.subtitle).font(.callout).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                         }
                         .buttonStyle(.textLink)
                         .accessibilityIdentifier("collection.artist")
                     } else if !item.isOwnPlaylist {
                         // Your own playlist's subtitle is its song count, which the detail has.
-                        Text(shown.subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        Text(shown.subtitle).font(.callout).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                     }
                 }
                 if let page {
-                    Text(page.detail).font(.caption).foregroundStyle(.tertiary)
+                    Text(page.detail).font(.caption).foregroundStyle(.primary.opacity(0.7))
                     if item.isOwnPlaylist {
                         PlaylistCopiesRow(id: item.id).padding(.top, 4)
                     }
                     if item.kind == .artist, let d = page.description {
-                        Text(d).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        Text(d).font(.caption).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                     }
                     if item.kind != .artist, let q = commonQuality(page.tracks) {
                         HStack(spacing: 4) {
@@ -206,7 +206,7 @@ struct CollectionView: View {
             if item.kind != .show {
                 Button {
                     if let page { model.play(ordered(page), from: page.item, shuffle: true) }
-                } label: { Image(systemName: "shuffle").font(.title3) }
+                } label: { Image(systemName: "shuffle").font(.title3).target() }
                     .buttonStyle(.pressable)
                     .accessibilityLabel("Shuffle")
                     .accessibilityIdentifier("collection.shuffle")
@@ -214,7 +214,7 @@ struct CollectionView: View {
             if item.kind == .album, item.source == .spotify {
                 Button { toggleSaved() } label: {
                     Image(systemName: saved ? "checkmark.circle.fill" : "plus.circle").font(.title3)
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(.symbolEffect(.replace)).target()
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel(saved ? "Remove from Library" : "Add to Library")
@@ -225,7 +225,7 @@ struct CollectionView: View {
                 withAnimation(.snappy) { pinned.toggle() }
             } label: {
                 Image(systemName: pinned ? "pin.fill" : "pin").font(.title3)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(.symbolEffect(.replace)).target()
             }
             .buttonStyle(.pressable)
             .accessibilityLabel(pinned ? "Unpin" : "Pin")
@@ -238,6 +238,7 @@ struct CollectionView: View {
             if item.kind != .show { sortMenu }
             if item.isOwnPlaylist { OwnPlaylistMenu(item: shown) { dismiss() } }
         }
+        .fixedRow()
         .foregroundStyle(.primary)
     }
 
@@ -276,6 +277,7 @@ struct CollectionView: View {
                 }
             }
             .frame(width: 24, height: 24)
+            .target()
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(dl.active ? "Stop downloading" : all ? "Remove download" : "Download")

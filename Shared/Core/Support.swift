@@ -130,6 +130,19 @@ struct DownloadedBadge: View {
     }
 }
 
+extension View {
+    /// All 44 points round a symbol answer a tap on a phone, without moving what's next to it.
+    func target() -> some View {
+        #if os(iOS)
+        contentShape(Rectangle().inset(by: -11))
+        #else
+        contentShape(.rect)
+        #endif
+    }
+    /// Symbols in a fixed row grow with the text up to the largest standard size, so the row never runs off the screen.
+    func fixedRow() -> some View { dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
+}
+
 /// "FLAC 24/96" in a small glass capsule.
 struct QualityChip: View {
     let text: String

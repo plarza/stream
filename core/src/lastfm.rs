@@ -5,17 +5,18 @@ use std::collections::BTreeMap;
 use anyhow::{Result, anyhow, bail};
 use md5::{Digest, Md5};
 
-const API: &str = "https://ws.audioscrobbler.com/2.0/";
+pub const API: &str = "https://ws.audioscrobbler.com/2.0/";
 
 pub struct LastFm {
+    api: String,
     http: reqwest::Client,
     key: String,
     secret: String,
 }
 
 impl LastFm {
-    pub fn new(http: reqwest::Client, key: String, secret: String) -> Self {
-        Self { http, key, secret }
+    pub fn new(http: reqwest::Client, api: String, key: String, secret: String) -> Self {
+        Self { http, api, key, secret }
     }
 
     fn sign(&self, params: &BTreeMap<String, String>) -> String {
@@ -27,7 +28,7 @@ impl LastFm {
             }
         }
         s.push_str(&self.secret);
-        hex::encode(Md5::digest(s.as_bytes()))
+        crate::types::hex(&Md5::digest(s.as_bytes()))
     }
 
     async fn call(&self, method: &str, mut params: BTreeMap<String, String>, post: bool) -> Result<serde_json::Value> {
@@ -36,7 +37,7 @@ impl LastFm {
         let sig = self.sign(&params);
         params.insert("api_sig".into(), sig);
         params.insert("format".into(), "json".into());
-        let req = if post { self.http.post(API).form(&params) } else { self.http.get(API).query(&params) };
+        let req = if post { self.http.post(&self.api).form(&params) } else { self.http.get(&self.api).query(&params) };
         let v: serde_json::Value = req.send().await?.json().await?;
         if let Some(code) = v["error"].as_i64() {
             bail!("Last.fm error {code}: {}", v["message"].as_str().unwrap_or(""));
@@ -72,16 +73,16 @@ impl LastFm {
         self.call("track.updateNowPlaying", p, true).await.map(|_| ())
     }
 
-    /// Up to 50 scrobbles: (artist, track, album, timestamp, duration_s).
-    pub async fn scrobble(&self, sk: &str, items: &[(String, String, String, i64, i64)]) -> Result<()> {
+    /// Up to 50 at a time.
+    pub async fn scrobble(&self, sk: &str, items: &[crate::library::Scrobble]) -> Result<()> {
         let mut p = BTreeMap::new();
         p.insert("sk".into(), sk.into());
-        for (i, (artist, track, album, ts, dur)) in items.iter().enumerate().take(50) {
-            p.insert(format!("artist[{i}]"), artist.clone());
-            p.insert(format!("track[{i}]"), track.clone());
-            p.insert(format!("album[{i}]"), album.clone());
-            p.insert(format!("timestamp[{i}]"), ts.to_string());
-            p.insert(format!("duration[{i}]"), dur.to_string());
+        for (i, s) in items.iter().enumerate().take(50) {
+            p.insert(format!("artist[{i}]"), s.artist.clone());
+            p.insert(format!("track[{i}]"), s.track.clone());
+            p.insert(format!("album[{i}]"), s.album.clone());
+            p.insert(format!("timestamp[{i}]"), s.at.to_string());
+            p.insert(format!("duration[{i}]"), s.seconds.to_string());
         }
         self.call("track.scrobble", p, true).await.map(|_| ())
     }

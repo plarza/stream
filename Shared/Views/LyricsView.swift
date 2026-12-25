@@ -107,7 +107,7 @@ struct LyricsView: View {
     }
 
     private func source(_ l: Lyrics) -> some View {
-        Text("Lyrics from \(l.source)").font(.caption).foregroundStyle(.white.opacity(0.4)).padding(.top, 12)
+        Text("Lyrics from \(l.source)").font(.caption).foregroundStyle(.white.opacity(0.7)).padding(.top, 12)
     }
 
     private func activeIndex(_ l: Lyrics, at ms: Int) -> Int? {
@@ -121,6 +121,7 @@ struct LyricsView: View {
 }
 
 private struct LyricLineView: View {
+    @ScaledMetric(relativeTo: .title) private var size = 30.0
     enum LineState: Equatable { case active, inactive(distance: Int) }
     let line: LyricLine
     let next: UInt32?
@@ -139,7 +140,7 @@ private struct LyricLineView: View {
                     text.foregroundStyle(fill(position()))
                 }
             } else {
-                text.foregroundStyle(isActive ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(0.32)))
+                text.foregroundStyle(isActive ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(0.5)))
             }
         }
             .blur(radius: blur)
@@ -156,7 +157,7 @@ private struct LyricLineView: View {
 
     private var text: some View {
         Text(line.text.isEmpty ? "♪" : line.text)
-            .font(.system(size: 30, weight: .bold, design: .default))
+            .font(.system(size: size, weight: .bold, design: .default))
             .tracking(-0.4)
     }
 
@@ -166,8 +167,8 @@ private struct LyricLineView: View {
         return AnyShapeStyle(LinearGradient(stops: [
             .init(color: .white, location: 0),
             .init(color: .white, location: max(0, p - 0.02)),
-            .init(color: .white.opacity(0.4), location: min(1, p + 0.04)),
-            .init(color: .white.opacity(0.4), location: 1),
+            .init(color: .white.opacity(0.5), location: min(1, p + 0.04)),
+            .init(color: .white.opacity(0.5), location: 1),
         ], startPoint: .leading, endPoint: .trailing))
     }
 

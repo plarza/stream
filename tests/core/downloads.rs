@@ -1,109 +1,122 @@
-//! Downloading your Uploads to an iPhone from the Stream node: one at a time, with which
-//! song is downloading, which are waiting, how many are done and the time left.
+//! Songs kept on a device: your files from your other devices, and Spotify's.
 
-use sha2::{Digest, Sha256};
+use std::sync::atomic::Ordering::SeqCst;
+
+use aza_sync::fake::Node;
 use stream_core::*;
 
-use crate::device::{Device, library, until};
+use crate::device::{Device, Ear, library, until, wait};
 use crate::fake::Fake;
 
-/// A Mac whose files are all on the (fake) Stream node, and an iPhone that sees them there.
-fn phone_with_uploads(fake: &Fake) -> Device {
-    for entry in walkdir::WalkDir::new(library()).into_iter().flatten().filter(|e| e.file_type().is_file()) {
-        let bytes = std::fs::read(entry.path()).unwrap();
-        fake.world.lock().node_files.insert(hex::encode(Sha256::digest(&bytes)), bytes);
-    }
-    let node = format!("{}/node", fake.url);
+/// A Mac whose files are in its account, and an iPhone on the same one.
+pub fn mac_and_phone() -> (Device, Device, Node) {
+    let node = Node::new(now(), 1 << 23);
     let mac = Device::mac();
-    mac.core.clone().node_connect(node.clone(), "token".into(), "aiden".into());
-    until(10, "the Mac's files to be on the node", || mac.core.sync_outgoing().iter().filter(|i| i.name.starts_with("songs/")).count() == 8);
-    let phone = Device::empty(true);
-    phone.core.clone().node_connect(node, "token".into(), "aiden".into());
-    mac.sync_to(&phone);
-    until(5, "the Uploads on the iPhone", || phone.core.section_tracks(LibrarySection::Uploads).len() == 8);
-    phone
+    mac.join(&node, 1);
+    until(16, "the Mac's files to be in the account", || mac.status().to_send == 0 && node.files() >= 8);
+    let phone = Device::phone();
+    phone.join(&node, 2);
+    until(16, "the songs on the iPhone", || phone.songs(SongList::Uploads).len() == 8);
+    (mac, phone, node)
 }
 
-fn ids(d: &Device, titles: &[&str]) -> Vec<String> {
-    titles.iter().map(|t| d.album("Night Drive").into_iter().find(|s| s.title == *t).unwrap().id).collect()
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }
 
-#[test]
-fn an_album_downloads_one_song_at_a_time_and_says_how_far_it_got() {
-    let fake = Fake::start();
-    let phone = phone_with_uploads(&fake);
-    let album = phone.item(LibrarySection::UploadedAlbums, "Night Drive");
-    let songs = ids(&phone, &["Neon Lights", "Tunnel", "Overpass", "Last Exit"]);
-
-    fake.world.lock().node_hold = true;
-    crate::playlists::tokio_block(phone.core.clone().download(album.id.clone())).unwrap();
-    until(5, "the first song to start", || phone.core.download_status().current.as_ref() == Some(&songs[0]));
-    let s = phone.core.download_status();
-    assert_eq!(s.queued, songs[1..]);
-    assert_eq!((s.done, s.total), (0, 4));
-    assert!(phone.core.section(LibrarySection::Downloaded, 0, 100).is_empty(), "nothing's down yet");
-
-    fake.world.lock().node_hold = false;
-    until(10, "every song to download", || phone.core.section(LibrarySection::Downloaded, 0, 100).len() == 4);
-    until(5, "the queue to empty", || phone.core.download_status() == DownloadStatus::default());
-    assert!(phone.album("Night Drive").iter().all(|t| t.downloaded));
+fn night(d: &Device) -> SongList {
+    Device::of(&d.item(Shelf::UploadedAlbums, "Night Drive").id)
 }
 
 #[test]
-fn removing_a_download_takes_its_songs_out_of_the_queue() {
-    let fake = Fake::start();
-    let phone = phone_with_uploads(&fake);
-    let album = phone.item(LibrarySection::UploadedAlbums, "Night Drive");
-    let songs = ids(&phone, &["Neon Lights", "Tunnel", "Overpass", "Last Exit"]);
+fn a_song_from_another_device_shows_streams_and_downloads() {
+    let (mac, phone, _node) = mac_and_phone();
+    let song = phone.song("Tunnel");
+    assert!(song.remote && !song.downloaded);
+    // Its cover came by itself.
+    let cover = std::path::Path::new(&wait(phone.core.folders()).covers).join(song.art.as_ref().unwrap());
+    until(8, "the cover", || cover.exists());
+    let mut ear = Ear::on(&phone, 44_100);
+    phone.play(SongList::These { ids: vec![song.id.clone()] }, None);
+    ear.hear_out(&phone);
+    let mut there = Ear::on(&mac, 44_100);
+    mac.play(SongList::These { ids: vec![mac.song("Tunnel").id] }, None);
+    there.hear_out(&mac);
+    assert_eq!(ear.left, there.left, "the same sound as on the Mac, to the bit");
+    assert_eq!(wait(phone.core.file_path(song.id)), None, "only streamed");
 
-    fake.world.lock().node_hold = true;
-    crate::playlists::tokio_block(phone.core.clone().download(album.id.clone())).unwrap();
-    until(5, "the first song to start", || phone.core.download_status().current.as_ref() == Some(&songs[0]));
-    crate::playlists::tokio_block(phone.core.clone().remove_download(album.id)).unwrap();
-    let s = phone.core.download_status();
-    assert!(s.queued.is_empty(), "{:?}", s.queued);
-    assert_eq!(s.total, 1, "only the song already downloading is left");
-
-    // The song that was already on its way is dropped when it arrives.
-    fake.world.lock().node_hold = false;
-    until(5, "the queue to empty", || phone.core.download_status() == DownloadStatus::default());
-    assert!(phone.core.section(LibrarySection::Downloaded, 0, 100).is_empty());
+    wait(phone.core.clone().download(night(&phone))).unwrap();
+    until(16, "the album", || phone.songs(night(&phone)).iter().all(|t| t.downloaded));
+    until(4, "the queue to empty", || phone.core.download_status() == DownloadStatus::default());
+    assert_eq!(phone.titles(SongList::Downloaded).len(), 4);
+    let file = phone.downloads().join("Neon Coast - Night Drive/01 Neon Lights.flac");
+    assert_eq!(std::fs::read(file).unwrap(), std::fs::read(format!("{}/Neon Coast - Night Drive/01 Neon Lights.flac", library())).unwrap());
+    let page = phone.page(&phone.item(Shelf::UploadedAlbums, "Night Drive").id).unwrap();
+    assert_eq!((page.can_download, page.downloaded, page.item.downloaded), (4, 4, true));
 }
 
 #[test]
-fn downloads_keep_their_names_in_a_folder_you_can_move() {
-    let fake = Fake::start();
-    let phone = phone_with_uploads(&fake);
-    let album = phone.item(LibrarySection::UploadedAlbums, "Night Drive");
-    let song = ids(&phone, &["Neon Lights"]).remove(0);
-    assert_eq!(phone.core.file_path(song.clone()), None, "only streams until it's downloaded");
-
-    crate::playlists::tokio_block(phone.core.clone().download(album.id.clone())).unwrap();
-    until(10, "every song to download", || phone.core.section(LibrarySection::Downloaded, 0, 100).len() == 4);
-    let first = std::path::Path::new(&phone.core.downloads_folder()).join("Neon Coast - Night Drive");
-    let file = first.join("01 Neon Lights.flac");
-    assert_eq!(phone.core.file_path(song.clone()), Some(file.display().to_string()));
-    let original = std::path::Path::new(&library()).join("Neon Coast - Night Drive/01 Neon Lights.flac");
-    assert_eq!(std::fs::read(&file).unwrap(), std::fs::read(original).unwrap());
-
-    let elsewhere = tempfile::tempdir().unwrap();
+fn downloads_move_with_their_folder_and_leave_none_behind() {
+    let (_mac, phone, _node) = mac_and_phone();
+    wait(phone.core.clone().download(night(&phone))).unwrap();
+    until(16, "the album", || phone.titles(SongList::Downloaded).len() == 4);
+    let (from, elsewhere) = (phone.downloads(), tempfile::tempdir().unwrap());
     let to = elsewhere.path().join("Stream");
-    phone.core.clone().set_downloads_folder(to.display().to_string());
-    let moved = to.join("Neon Coast - Night Drive/01 Neon Lights.flac");
-    until(5, "the downloads to move", || phone.core.file_path(song.clone()) == Some(moved.display().to_string()));
-    until(5, "the old album folder to go", || !first.exists());
-    assert_eq!(phone.core.downloads_folder(), to.display().to_string());
-    assert!(phone.album("Night Drive").iter().all(|t| t.downloaded));
-
-    crate::playlists::tokio_block(phone.core.clone().remove_download(album.id)).unwrap();
-    assert!(!to.join("Neon Coast - Night Drive").exists(), "removing them leaves no empty folder");
-    assert_eq!(phone.core.file_path(song), None);
+    wait(phone.core.clone().set_downloads_folder(to.display().to_string()));
+    let song = phone.song("Neon Lights").id;
+    assert_eq!(wait(phone.core.file_path(song.clone())), Some(to.join("Neon Coast - Night Drive/01 Neon Lights.flac").display().to_string()));
+    assert!(!from.join("Neon Coast - Night Drive").exists());
+    wait(phone.core.remove_download(night(&phone)));
+    assert!(!to.join("Neon Coast - Night Drive").exists(), "no empty folder stays");
+    assert_eq!(wait(phone.core.file_path(song)), None);
+    assert!(phone.songs(SongList::Downloaded).is_empty());
 }
 
 #[test]
-fn a_mac_shows_its_own_files_where_they_are() {
-    let mac = Device::mac();
-    let song = mac.album("Night Drive").into_iter().find(|s| s.title == "Neon Lights").unwrap();
-    let path = std::path::Path::new(&library()).join("Neon Coast - Night Drive/01 Neon Lights.flac");
-    assert_eq!(mac.core.file_path(song.id), Some(path.display().to_string()));
+fn a_download_waits_out_the_network_goes_on_after_a_restart_and_can_be_stopped() {
+    let fake = Fake::start();
+    for (id, t) in [("a", "A"), ("b", "B"), ("c", "C")] {
+        fake.lock().spotify.push(crate::fake::spotify_track(id, t, "Neon Coast", 726, id));
+    }
+    let d = Device::online(&fake);
+    wait(d.core.clone().search("a b c neon".into(), SearchFilter::Songs));
+    let ids: Vec<String> = ["a", "b", "c"].iter().map(|i| format!("spotify:track:{i}")).collect();
+    d.spotify.shut.store(true, SeqCst);
+    d.spotify.live.store(false, SeqCst);
+    wait(d.core.clone().download(SongList::These { ids: ids.clone() })).unwrap();
+    until(4, "the first to be tried", || d.core.download_status().current.is_some());
+    let s = d.core.download_status();
+    assert_eq!((s.current.as_ref(), s.queued.as_slice(), s.total), (Some(&ids[0]), &ids[1..], 3));
+    // One of them after all not.
+    wait(d.core.remove_download(SongList::These { ids: vec![ids[1].clone()] }));
+    // The app is gone meanwhile.
+    d.spotify.shut.store(false, SeqCst);
+    d.spotify.refusals.store(1, SeqCst);
+    let d = d.again();
+    until(16, "the rest", || {
+        d.core.clone().wake();
+        d.titles(SongList::Downloaded).len() == 2
+    });
+    let file = wait(d.core.file_path(ids[0].clone())).unwrap();
+    assert!(file.ends_with("Spotify/Neon Coast - A [a].ogg"), "{file}");
+    assert!(d.events.said().is_empty(), "{:?}", d.events.said());
+}
+
+#[test]
+fn a_song_that_breaks_off_plays_on_once_the_account_answers_again() {
+    let (_mac, phone, node) = mac_and_phone();
+    let mut ear = Ear::on(&phone, 44_100);
+    // The account lost the file, and nobody has it here: said, not waited for.
+    node.lose_files();
+    phone.play(SongList::These { ids: vec![phone.song("Kettle").id] }, None);
+    ear.hear_out(&phone);
+    assert_eq!(phone.events.said().len(), 1);
+    assert!(phone.events.said()[0].contains("hasn't sent it"), "{:?}", phone.events.said());
+    // The Mac hears it's missing and sends it again.
+    until(16, "the Mac to send it again", || node.files() > 0);
+    until(16, "it to play", || {
+        phone.play(SongList::These { ids: vec![phone.song("Kettle").id] }, None);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        ear.pull(512) > 0
+    });
 }
