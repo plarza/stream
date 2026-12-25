@@ -155,7 +155,7 @@ fn an_album_opens_with_what_is_known_then_whole_and_not_again() {
     assert_eq!(mac.page("spotify:album:dusk"), None);
     let feed = wait(mac.core.clone().page("spotify:album:dusk".into()));
     wait(feed.refresh()).unwrap();
-    let p = wait(feed.next()).unwrap();
+    let p = wait(feed.next()).unwrap().unwrap();
     assert_eq!((p.item.title.as_str(), p.detail.as_str(), p.description.as_deref()), ("Dusk", "2019 · 2 songs · 2 min", Some("℗ Night Label")));
     assert_eq!((p.songs, p.can_download, p.downloaded, p.saved, p.pinned), (2, 2, 0, false, false));
     assert_eq!(mac.titles(Device::of("spotify:album:dusk")), ["Dusk 1", "Dusk 2"]);
@@ -163,7 +163,7 @@ fn an_album_opens_with_what_is_known_then_whole_and_not_again() {
     assert_eq!(fake.requests("/spotify/albums/dusk"), 1);
     // Pinned, the page says so by itself.
     wait(mac.core.set_pinned(p.item, true));
-    assert!(wait(feed.next()).unwrap().pinned);
+    assert!(wait(feed.next()).unwrap().unwrap().pinned);
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn a_playlist_spotify_keeps_to_itself_comes_over_the_session() {
     let mac = Device::online(&fake);
     let feed = wait(mac.core.clone().page("spotify:playlist:mix".into()));
     wait(feed.refresh()).unwrap();
-    assert_eq!(wait(feed.next()).unwrap().item.title, "Made for you");
+    assert_eq!(wait(feed.next()).unwrap().unwrap().item.title, "Made for you");
     assert_eq!(mac.titles(Device::of("spotify:playlist:mix")), ["First Mix", "Second Mix"]);
     // Looked at, not kept: it isn't in the library.
     assert!(mac.shelf(Shelf::Playlists).is_empty());
@@ -190,7 +190,7 @@ fn an_artists_page_opens_with_what_it_said_last() {
     mac.spotify.answers.lock().unwrap().insert("queryArtistOverview".into(), overview);
     let feed = wait(mac.core.clone().page("spotify:artist:lumen".into()));
     wait(feed.refresh()).unwrap();
-    let p = wait(feed.next()).unwrap();
+    let p = wait(feed.next()).unwrap().unwrap();
     assert_eq!((p.item.title.as_str(), p.detail.as_str()), ("Lumen", "1,234,567 monthly listeners"));
     assert_eq!(p.artist.unwrap().biography.as_deref(), Some("From here."));
     assert_eq!(mac.titles(Device::of("spotify:artist:lumen")), ["Top"]);
@@ -214,10 +214,10 @@ fn pins_show_on_home_in_order() {
 fn home_hears_of_what_you_played() {
     let mac = Device::mac();
     let feed = wait(mac.core.clone().home());
-    assert!(wait(feed.next()).unwrap().recents.is_empty());
+    assert!(wait(feed.next()).unwrap().unwrap().recents.is_empty());
     let album = mac.item(Shelf::UploadedAlbums, "Night Drive");
     wait(mac.core.clone().play_item(album.id.clone(), false)).unwrap();
-    let home = wait(feed.next()).unwrap();
+    let home = wait(feed.next()).unwrap().unwrap();
     assert_eq!((home.recents[0].title.as_str(), home.artists[0].title.as_str()), ("Night Drive", "Neon Coast"));
 }
 

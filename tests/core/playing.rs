@@ -249,7 +249,7 @@ fn an_episode_goes_on_where_it_was_and_counts_as_heard_at_its_end() {
     let d = Device::online(&fake);
     let feed = wait(d.core.clone().page("spotify:show:pod".into()));
     wait(feed.refresh()).unwrap();
-    let page = wait(feed.next()).unwrap();
+    let page = wait(feed.next()).unwrap().unwrap();
     assert_eq!((page.item.title.as_str(), page.detail.as_str(), page.episodes.len()), ("Night Talk", "2 episodes", 2));
     let mut ear = Ear::on(&d, 44_100);
     wait(d.core.clone().play_item("spotify:show:pod".into(), false)).unwrap();
