@@ -8,7 +8,9 @@ class StreamUITestCase: XCTestCase {
 
     /// The small generated library from tests/make-fixtures.sh.
     static var library: String {
-        URL(fileURLWithPath: #filePath)
+        // Another folder of songs, for films: TEST_RUNNER_STREAM_LIBRARY=<folder> scripts/test.sh ui …
+        if let other = ProcessInfo.processInfo.environment["STREAM_LIBRARY"] { return other }
+        return URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("library/Music")
