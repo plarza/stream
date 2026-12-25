@@ -123,6 +123,11 @@ impl StreamCore {
         if self.reconnecting.swap(true, Ordering::AcqRel) {
             return;
         }
+        // Another connected between the first look and this turn: that session is the one.
+        if held(&self.session).is_some_and(|s| s.is_live()) {
+            self.reconnecting.store(false, Ordering::Release);
+            return;
+        }
         put(&self.session, None);
         let me = self.clone();
         self.rt.spawn(async move {
