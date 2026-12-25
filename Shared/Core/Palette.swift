@@ -15,10 +15,23 @@ struct Palette: Equatable, Sendable {
         bottom: Color(red: 0.06, green: 0.05, blue: 0.08)
     )
 
+    /// Before a cover's own colours are known: none at all, rather than somebody else's.
+    static let none = Palette(accent: fallback.accent, top: .clear, bottom: .clear)
+
     private static let cache = PaletteCache()
 
     /// Already computed for this cover, so a page can open with its colors in place.
     static func cached(_ url: String?) -> Palette? { url.flatMap { cache.get($0) } }
+
+    /// The same, or worked out from a cover that's in memory at any of the sizes lists show.
+    static func now(_ url: String?) -> Palette? {
+        guard let url else { return nil }
+        if let p = cache.get(url) { return p }
+        guard let picture = Cover.ready(url) else { return nil }
+        let p = compute(picture.image)
+        cache.set(url, p)
+        return p
+    }
 
     static func extract(from url: String?) async -> Palette {
         guard let url else { return .fallback }

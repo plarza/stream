@@ -47,7 +47,14 @@ final class SearchModel {
         task = Task {
             let here = await model.core.searchLibrary(query: q, filter: filter)
             guard !Task.isCancelled else { return }
-            (library, everything) = (here, nil)
+            // What the services found stays for as long as it still fits: a letter more takes rows away, it doesn't
+            // take them all and bring most of them back.
+            let words = q.lowercased().split(separator: " "), known = Set(here.map(\.id))
+            let still = (everything ?? []).filter { item in
+                let text = "\(item.title) \(item.subtitle)".lowercased()
+                return !known.contains(item.id) && words.allSatisfy { text.contains($0) }
+            }
+            if everything == nil || still.isEmpty { (library, everything) = (here, nil) } else { everything = here + still }
             try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled else { return }
             loading = true
@@ -61,7 +68,7 @@ final class SearchModel {
 struct SearchResultsView: View {
     @Bindable var search: SearchModel
     @Environment(AppModel.self) private var model
-    @State private var recents: [Item] = []
+    @State private var recents = AppModel.shared.picked
 
     var body: some View {
         container
@@ -74,6 +81,7 @@ struct SearchResultsView: View {
             .onChange(of: search.query) { search.run(model) }
             .onChange(of: search.filter) { search.run(model) }
             .task { recents = await model.core.picked() }
+            .onChange(of: recents) { model.picked = recents }
             .onAppear {
                 // A search link can set the query before this view exists, so no change fires.
                 if !search.query.isEmpty && search.results.isEmpty { search.run(model) }
@@ -92,9 +100,7 @@ struct SearchResultsView: View {
                     ForEach(search.results) { item in
                         result(item)
                     }
-                    if search.loading {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 12)
-                    } else if let p = search.problem {
+                    if let p = search.problem {
                         failure(p).padding(.horizontal, 10).padding(.vertical, 12)
                     }
                 }
@@ -125,9 +131,7 @@ struct SearchResultsView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 }
-                if search.loading {
-                    HStack { Spacer(); ProgressView(); Spacer() }.listRowSeparator(.hidden)
-                } else if let p = search.problem {
+                if let p = search.problem {
                     failure(p).listRowSeparator(.hidden)
                 }
             }

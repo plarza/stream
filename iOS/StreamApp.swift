@@ -86,8 +86,6 @@ struct RootView: View {
                 .matchedTransitionSource(id: "nowplaying", in: zoom)
                 // Nothing on, there's nothing to open.
                 .onTapGesture { if model.player.track != nil { model.showNowPlaying = true } }
-                // Swiped aside for the next song or the one before, as the cover is.
-                .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { model.skip($0) })
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("miniPlayer")
         }
@@ -180,25 +178,23 @@ private struct Floor: ViewModifier {
 /// title and artist beside it, then play and next in 44pt cells.
 struct MiniPlayer: View {
     @Environment(AppModel.self) private var model
+    @State private var across: CGFloat = 240
 
     var body: some View {
         let t = model.player.track
         let playing = model.player.status == .playing
         HStack(spacing: 0) {
-            art(t)
-            VStack(alignment: .leading, spacing: 0) {
-                MarqueeText(text: t?.title ?? "Not Playing")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("mini.title")
-                if let a = t?.artist {
-                    Text(a).font(.footnote).foregroundStyle(.primary.opacity(0.65)).lineLimit(1)
+            // Pulled aside, the next song or the one before comes along, as the cover does in Now Playing.
+            SongPager(width: across) { song($0) }
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { across = $0 }
+                .mask {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 12)
+                    }
                 }
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .padding(.leading, 12)
-            .id(t?.id)
-            .transition(.blurReplace)
-            Spacer(minLength: 4)
             Button { if t == nil { model.playLast() } else { model.toggle() } } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 19))
@@ -224,11 +220,28 @@ struct MiniPlayer: View {
             .accessibilityIdentifier("mini.next")
         }
         // The cover stands clear of the capsule's curve, as far in as the last symbol is.
-        .padding(.leading, 16)
+        .padding(.leading, 4)
         .padding(.trailing, 8)
         .frame(minHeight: 56)
         .contentShape(Rectangle())
-        .animation(.smooth, value: t?.id)
+    }
+
+    private func song(_ t: Track?) -> some View {
+        HStack(spacing: 12) {
+            art(t)
+            VStack(alignment: .leading, spacing: 0) {
+                MarqueeText(text: t?.title ?? "Not Playing")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("mini.title")
+                if let a = t?.artist {
+                    Text(a).font(.footnote).foregroundStyle(.primary.opacity(0.65)).lineLimit(1)
+                }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            Spacer(minLength: 0)
+        }
+        // Clear of the fade at both ends.
+        .padding(.horizontal, 12)
     }
 
     @ViewBuilder

@@ -366,6 +366,23 @@ impl Player {
         self.changed();
     }
 
+    /// The songs a swipe goes to: the one before and the one after.
+    pub fn beside(&self) -> (Option<Arc<Track>>, Option<Arc<Track>>) {
+        let s = self.lock();
+        let at = |i: Option<usize>| i.and_then(|i| s.queue.entries.get(i)).map(|e| e.track.clone());
+        (at(s.queue.current.checked_sub(1)), at(s.queue.skip()))
+    }
+
+    /// The song before, wherever this one is.
+    pub fn back(self: &Arc<Self>) {
+        {
+            let mut s = self.lock();
+            let at = s.queue.current.saturating_sub(1);
+            self.start(&mut s, at, 0, true);
+        }
+        self.changed();
+    }
+
     /// The start of the song, or the one before within its first three seconds.
     pub fn previous(self: &Arc<Self>) {
         {

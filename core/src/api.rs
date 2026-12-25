@@ -208,6 +208,15 @@ impl StreamCore {
     pub fn next(&self) {
         self.player().next();
     }
+    /// The songs a swipe goes to.
+    pub fn beside(&self) -> Beside {
+        let (before, after) = self.player().beside();
+        Beside { before: before.map(|t| (*t).clone()), after: after.map(|t| (*t).clone()) }
+    }
+    /// The song before, wherever this one is.
+    pub fn back(&self) {
+        self.player().back();
+    }
     pub fn previous(&self) {
         self.player().previous();
     }

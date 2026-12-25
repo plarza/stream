@@ -8,6 +8,15 @@ import Observation
 import StreamBindings
 import SwiftUI
 
+/// A list's rows by their places, read at once: its beginning before the page's first frame, and any row a
+/// throw gets to before the part that's held does.
+struct Near<Element: Sendable> {
+    let count: () -> Int
+    let rows: (_ at: Int, _ count: Int) -> [Element?]
+    /// Makes a row at the end as quick to read as one at the start.
+    let learn: @Sendable () async -> Void
+}
+
 /// A list from the library, however long: it knows how many rows there are and holds the part
 /// that's near the screen. A row asked for says so (`appear`), and the part moves along.
 @MainActor @Observable
@@ -27,9 +36,16 @@ final class Listed<Element: Sendable> {
     /// before would be taken for this one's.
     @ObservationIgnored private var wanted: Int?
     @ObservationIgnored private var animates = false
+    @ObservationIgnored private var open: (() -> Near<Element>)?
+    @ObservationIgnored private var near: Near<Element>?
+    @ObservationIgnored private var learning: Task<Void, Never>?
+    /// Rows read by their places, 32 together, by which 32 they are.
+    @ObservationIgnored private var chunks: [Int: [Element?]] = [:]
 
     /// Rows held at once.
     private static var size: Int { 512 }
+    /// Rows read before a page's first frame: more than any screen shows.
+    private static var first: Int { 32 }
     /// The part moves once fewer than this many are left past the row on screen.
     private static var margin: Int { 96 }
 
@@ -37,17 +53,27 @@ final class Listed<Element: Sendable> {
         (self.key, self.make) = (key, make)
     }
 
-    isolated deinit { following?.cancel() }
+    isolated deinit {
+        following?.cancel()
+        learning?.cancel()
+    }
 
     /// Follows another list. What was shown stays until the new one answers, then changes over
     /// (`animated`: moving, as when it's sorted another way).
-    func follow(animated: Bool = false, _ open: @escaping () async -> LiveCore) {
+    func follow(animated: Bool = false, near: (() -> Near<Element>)? = nil, _ open: @escaping () async -> LiveCore) {
         following?.cancel()
+        self.open = near
+        renew()
+        if let now = self.near {
+            let (n, rows) = (now.count(), now.rows(0, Self.first).compactMap(\.self))
+            let show = { (self.start, self.held, self.total) = (0, rows, n) }
+            if animated, total != nil { withAnimation(.smooth, show) } else { show() }
+        }
         following = Task { [weak self] in
             let live = Live(core: await open())
             guard !Task.isCancelled, let first = self else { return }
             // Nothing is asked of it before it first answered: that answer is its beginning.
-            (first.live, first.asked, first.wanted, first.animates) = (nil, nil, nil, animated)
+            (first.live, first.asked, first.wanted, first.animates) = (nil, nil, nil, animated && first.near == nil)
             var updates = live.makeAsyncIterator(), fresh = true
             while !Task.isCancelled, let update = try? await updates.next() {
                 guard !Task.isCancelled, let self else { return }
@@ -66,7 +92,31 @@ final class Listed<Element: Sendable> {
     /// The row at this place, once it's here.
     subscript(i: Int) -> Element? {
         let at = i - start
-        return held.indices.contains(at) ? held[at] : nil
+        return held.indices.contains(at) ? held[at] : read(i)
+    }
+
+    /// The list as the library has it now, for reading by place.
+    private func renew() {
+        chunks = [:]
+        learning?.cancel()
+        near = open?()
+        guard let near else { return }
+        learning = Task {
+            // Changes come in runs: only what they leave behind is worth reading through.
+            try? await Task.sleep(for: .milliseconds(256))
+            if !Task.isCancelled { await near.learn() }
+        }
+    }
+
+    private func read(_ i: Int) -> Element? {
+        guard let near, let total, (0..<total).contains(i) else { return nil }
+        let c = i / 32
+        if chunks[c] == nil {
+            if chunks.count >= 64, let far = chunks.keys.max(by: { abs($0 - c) < abs($1 - c) }) { chunks[far] = nil }
+            chunks[c] = near.rows(c * 32, 32)
+        }
+        let rows = chunks[c]!, at = i - c * 32
+        return rows.indices.contains(at) ? rows[at] : nil
     }
 
     /// The row at `i` is on screen.
@@ -86,7 +136,9 @@ final class Listed<Element: Sendable> {
     private func take(_ change: Change, fresh: Bool) {
         var new = fresh ? [] : held
         if !change.edits.isEmpty { new.apply(change, make) }
-        let to = fresh ? 0 : place(of: new)
+        let moving = asked != nil, to = fresh ? 0 : place(of: new)
+        // Not only the part moved: something in the library did.
+        if !fresh, !change.edits.isEmpty, !(moving && asked == nil) { renew() }
         let show = {
             (self.start, self.held) = (to, new)
             if self.total != change.total { self.total = change.total }
@@ -183,4 +235,16 @@ extension Listed where Element == SongRow {
 
 extension Listed where Element == Item {
     convenience init() { self.init(key: \.id, Item.init) }
+}
+
+extension Near where Element == SongRow {
+    init(_ p: PlacedSongs) { self.init(count: { Int(p.count()) }, rows: { p.rows(at: UInt32($0), count: UInt32($1)) }, learn: { await p.learn() }) }
+}
+
+extension Near where Element == Item {
+    init(_ p: PlacedItems) { self.init(count: { Int(p.count()) }, rows: { p.rows(at: UInt32($0), count: UInt32($1)) }, learn: { await p.learn() }) }
+}
+
+extension Near where Element == Play {
+    init(_ p: PlacedPlays) { self.init(count: { Int(p.count()) }, rows: { p.rows(at: UInt32($0), count: UInt32($1)) }, learn: { await p.learn() }) }
 }

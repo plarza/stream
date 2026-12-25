@@ -11,6 +11,9 @@ struct NowPlayingView: View {
     @Namespace private var art
     @AppStorage("visualizer") private var visualizer = true
 
+    /// The screen's width: how far a cover travels to make room for the next.
+    @State private var across: CGFloat = 402
+
     private var track: Track? { model.player.track }
     private var playing: Bool { model.player.status == .playing }
     private let smallArt: CGFloat = 60
@@ -18,6 +21,7 @@ struct NowPlayingView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
+                Color.clear.onAppear { across = geo.size.width }.onChange(of: geo.size.width) { across = geo.size.width }
                 ImmersiveBackground(url: track?.art, palette: model.accent)
                 if visualizer { NowPlayingVisualizer(url: track?.art).transition(.opacity) }
                 VStack(spacing: 0) {
@@ -119,14 +123,21 @@ struct NowPlayingView: View {
     }
 
     private func cover(size: CGFloat, expanded: Bool) -> some View {
-        ZStack {
-            // Next comes in from the right, Previous from the left, as a swipe across it does.
-            FillArtwork(url: track?.art)
-                .id(track?.id)
-                .transition(calm ? .opacity : .push(from: model.wentBack ? .leading : .trailing))
-        }
+        let shape = RoundedRectangle(cornerRadius: Metrics.radius(for: size), style: .continuous)
+        return Group {
+            #if os(iOS)
+            SongPager(width: across, pulls: expanded) { FillArtwork(url: $0?.art).clipShape(shape) }
+            #else
+            // Next comes in from the right, Previous from the left.
+            ZStack {
+                FillArtwork(url: track?.art)
+                    .id(track?.id)
+                    .transition(calm ? .opacity : .push(from: model.wentBack ? .leading : .trailing))
+            }
             .animation(.smooth(duration: 0.4), value: track?.id)
-            .clipShape(RoundedRectangle(cornerRadius: Metrics.radius(for: size), style: .continuous))
+            .clipShape(shape)
+            #endif
+        }
             .matchedGeometryEffect(id: "art", in: art, isSource: false)
             .shadow(color: .black.opacity(expanded && playing ? 0.4 : 0.25), radius: expanded ? (playing ? 28 : 14) : 8, y: expanded ? (playing ? 16 : 8) : 4)
             .scaleEffect(expanded && !playing ? 0.84 : 1)
@@ -138,10 +149,9 @@ struct NowPlayingView: View {
             // pull ends in closing rather than springing back.
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10).onEnded { v in
+                    guard v.translation.height > 2 * abs(v.translation.width) else { return }
                     if v.translation.height > 90 || v.predictedEndTranslation.height > 260 {
                         model.showNowPlaying = false
-                    } else if expanded {
-                        model.skip(v)
                     }
                 }
             )

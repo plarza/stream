@@ -23,11 +23,14 @@ struct HistoryView: View {
                     ContentUnavailableView("Nothing played yet", systemImage: "clock")
                 }
             }
-            .task {
+            .onAppear {
+                // Once: coming back to it, it's as it was left.
+                guard plays.total == nil else { return }
                 let core = model.core!
-                plays.follow { await core.history() }
+                days = Self.days(core.daysNow())
+                plays.follow(near: { Near(core.placedPlays()) }) { await core.history() }
             }
-            .task(id: plays.total) { if plays.total != nil { days = Self.days(await model.core.historyDays()) } }
+            .task(id: plays.total) { if let n = plays.total, n != days.last?.rows.upperBound ?? 0 { days = Self.days(await model.core.historyDays()) } }
     }
 
     #if os(macOS)

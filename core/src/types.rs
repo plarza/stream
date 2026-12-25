@@ -314,6 +314,13 @@ pub enum SongSort {
     Length,
 }
 
+/// The songs around the one playing.
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct Beside {
+    pub before: Option<Track>,
+    pub after: Option<Track>,
+}
+
 /// A song in a list. `key` tells its row from others: a song can be there twice.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SongRow {

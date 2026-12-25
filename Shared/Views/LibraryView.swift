@@ -334,9 +334,9 @@ struct SectionView: View {
         showing = now
         let core = model.core!
         if let list = now.part.songs {
-            songs.follow(animated: sorted) { await core.songs(list: list, order: now.order) }
+            songs.follow(animated: sorted, near: { Near(core.placedSongs(list: list, order: now.order)) }) { await core.songs(list: list, order: now.order) }
         } else if let shelf = now.part.shelf {
-            covers.follow { await core.shelf(shelf: shelf, find: now.order.find) }
+            covers.follow(near: { Near(core.placedItems(shelf: shelf, find: now.order.find)) }) { await core.shelf(shelf: shelf, find: now.order.find) }
         }
     }
 

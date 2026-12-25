@@ -8,7 +8,9 @@ struct QueueView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.ink) private var ink
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var snapshot = QueueSnapshot(upNext: [], context: [], autoplay: [], contextTitle: nil)
+    /// There from the first frame.
+    @State private var snapshot = AppModel.shared.core.queue()
+    @State private var version: UInt64?
 
     var body: some View {
         List {
@@ -54,6 +56,9 @@ struct QueueView: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 58)
         .task(id: model.player.queueVersion) {
+            // Rows move when the queue changed while it's looked at, not as it opens.
+            defer { version = model.player.queueVersion }
+            guard version != nil else { return snapshot = model.core.queue() }
             withAnimation(.smooth) { snapshot = model.core.queue() }
         }
     }

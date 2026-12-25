@@ -126,6 +126,7 @@ final class AppModel {
         followHome()
         // UI tests' fixture library, on both: the iPhone has no music folders of its own otherwise.
         if Self.isTesting, let m = Self.argument("-musicFolder") { await core.setMusicFolders(folders: [m]) }
+        picked = await core.picked()
         isOpen = true
         trackDidChange(player.track)
         await core.start()
@@ -174,13 +175,22 @@ final class AppModel {
         return Config(data: support.path, cache: caches.path, downloads: downloads, oldMusic: old, phone: phone, instead: instead)
     }
 
+    /// A page as it was last shown, or as the library has it.
+    func page(_ id: String) -> Page? {
+        if let known = pages[id] { return known }
+        guard let page = core?.pageNow(id: id) else { return nil }
+        pages[id] = page
+        return page
+    }
+
     // MARK: What the core says
 
     func playerChanged(_ state: PlayerState) {
         let trackChanged = state.track?.id != player.track?.id
         // Once shown, the next change is forward again: songs end by themselves.
         defer { if trackChanged { Task { wentBack = false } } }
-        withAnimation(.smooth(duration: 0.35)) { player = state }
+        // What moves with it says so itself: an animation here would take along every row on screen.
+        player = state
         audio?.setPlaying(state.status == .playing)
         nowPlaying?.update(state: state)
         if trackChanged { trackDidChange(state.track) }
@@ -237,6 +247,8 @@ final class AppModel {
 
     /// Pages seen lately, so one opened again has its songs and colours at once.
     @ObservationIgnored var pages: [String: Page] = [:]
+    /// What was picked from search, read before anyone opens it.
+    @ObservationIgnored var picked: [Item] = []
 
     func show(_ message: String) {
         withAnimation(.snappy) { toast = message }
@@ -265,6 +277,20 @@ final class AppModel {
             withAnimation(.smooth(duration: 0.8)) { accent = palette }
         }
         updateHandoff(track)
+        // The song's lyrics and the next one's, before anyone opens them.
+        Task { for t in [track, core.beside().after] { if let t { _ = await lyrics(of: t) } } }
+    }
+
+    /// A song's lyrics once they were looked for: nil inside where it has none.
+    @ObservationIgnored private(set) var lyrics: [String: Lyrics?] = [:]
+
+    func lyrics(of track: Track) async -> Lyrics? {
+        if let known = lyrics[track.id] { return known }
+        let found = await core.lyrics(track: track)
+        if lyrics.count >= 64 { lyrics.removeAll() }
+        // None may only mean no network: it's looked for again the next time.
+        if found != nil { lyrics[track.id] = found }
+        return found
     }
 
     // MARK: Actions
@@ -302,13 +328,6 @@ final class AppModel {
     /// What's open beside the Mac's page, and whether its window is wide enough for it.
     var beside: NowPlayingMode?
     @ObservationIgnored var roomBeside = false
-    /// A swipe across the cover or the small player.
-    func skip(_ drag: DragGesture.Value) {
-        let across = drag.predictedEndTranslation.width
-        guard player.track != nil, abs(drag.translation.width) > 2 * abs(drag.translation.height), abs(across) > 96 else { return }
-        if across < 0 { next() } else { previous() }
-    }
-
     func seek(to ms: UInt32) { core.seek(ms: ms) }
 
     func setShuffle(_ on: Bool) {

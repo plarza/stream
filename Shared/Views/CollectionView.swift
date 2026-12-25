@@ -13,7 +13,7 @@ struct CollectionView: View {
     @State private var page: Page?
     /// Its songs, as they're sorted.
     @State private var songs = Listed<SongRow>()
-    @State private var palette: Palette = .fallback
+    @State private var palette: Palette = .none
     @State private var error: String?
     /// The error is that Spotify isn't connected, which trying again wouldn't change.
     @State private var needsSpotify = false
@@ -43,9 +43,9 @@ struct CollectionView: View {
         _sort = AppStorage(wrappedValue: .playlist, "\(kind)Sort")
         _reversed = AppStorage(wrappedValue: false, "\(kind)SortReversed")
         // Open with what we had last time or what's on disk (page and colors), then refresh.
-        let cached = AppModel.shared.pages[item.id]
+        let cached = AppModel.shared.page(item.id)
         _page = State(initialValue: cached)
-        _palette = State(initialValue: Palette.cached(cached?.item.art ?? item.art) ?? .fallback)
+        _palette = State(initialValue: Palette.now(cached?.item.art ?? item.art) ?? .none)
     }
 
     var body: some View {
@@ -174,7 +174,7 @@ struct CollectionView: View {
         .onChange(of: order, initial: true) { before, now in
             guard item.kind != .show else { return }
             let (core, list) = (model.core!, item.songs)
-            songs.follow(animated: before != now) { await core.songs(list: list, order: now) }
+            songs.follow(animated: before != now, near: { Near(core.placedSongs(list: list, order: now)) }) { await core.songs(list: list, order: now) }
         }
         .task(id: page?.item.art ?? item.art) {
             let p = await Palette.extract(from: page?.item.art ?? item.art)

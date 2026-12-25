@@ -7,6 +7,16 @@ extension EnvironmentValues {
     @Entry var ink = Color.white
 }
 
+/// The last value something was drawn at, for catching it on its way.
+final class Seen { var at: CGFloat = 0 }
+
+extension Animation {
+    /// Goes on at the speed the finger left it with, over what's left of the way.
+    static func letGo(at speed: CGFloat, over way: CGFloat) -> Animation {
+        .interpolatingSpring(Spring(duration: 0.35, bounce: 0), initialVelocity: abs(way) > 1 ? min(max(speed / way, -32), 32) : 0)
+    }
+}
+
 #if os(iOS)
 /// A song's row that can be pulled: to the right it plays next; to the left, in your own playlists, it's taken out.
 /// The row lifts onto a card of its own and stays under the finger. A capsule grows from the margin behind it; past
@@ -22,11 +32,14 @@ struct SwipeRow<Row: View>: View {
 
     @State private var at: CGFloat = 0
     @State private var done = false
+    /// Where the row is drawn at this moment, on its way somewhere too: caught there, it goes on from there.
+    @State private var seen = Seen()
+    @State private var from: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        Stage(at: at, done: done, row: row)
-            .gesture(Pull(leftToo: remove != nil, moved: moved, ended: ended))
+        Stage(at: at, done: done, seen: seen, row: row)
+            .gesture(Pull(leftToo: remove != nil, began: { from = seen.at }, moved: { moved(from + $0) }, ended: { ended(from + $0, $1) }))
             .sensoryFeedback(.impact(weight: .medium), trigger: abs(at) >= Swipe.mark && !done) { was, now in !was && now }
             .accessibilityAction(named: "Play Next", next)
             .accessibilityActions { if let remove { Button("Remove from Playlist", action: remove) } }
@@ -41,7 +54,7 @@ struct SwipeRow<Row: View>: View {
     private func ended(_ x: CGFloat, _ speed: CGFloat) {
         // Past the mark, or flicked so that it would be. Never against the way it was last moving to get there.
         let reach = abs(x) >= Swipe.mark || (x * speed > 0 && abs(x) > 24 && abs(x + speed * 0.125) >= Swipe.mark && abs(speed) > 512)
-        let home = calm ? Animation.easeOut(duration: 0.2) : .smooth(duration: 0.35)
+        let home = calm ? Animation.easeOut(duration: 0.2) : .letGo(at: speed, over: -x)
         guard reach, x > 0 || remove != nil else { return withAnimation(home) { at = 0 } }
         done = true
         x > 0 ? next() : remove?()
@@ -58,6 +71,7 @@ private enum Swipe {
 private struct Stage<Row: View>: View, Animatable {
     var at: CGFloat
     let done: Bool
+    let seen: Seen
     let row: Row
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accent) private var accent
@@ -68,7 +82,8 @@ private struct Stage<Row: View>: View, Animatable {
     }
 
     var body: some View {
-        row
+        seen.at = at
+        return row
             .padding(.horizontal, 8)
             .frame(minHeight: 44)
             .background {
@@ -107,8 +122,9 @@ private struct Stage<Row: View>: View, Animatable {
 }
 
 /// A pull to the side, and only that: up and down stays the page's, and the screen's left edge stays Back's.
-private struct Pull: UIGestureRecognizerRepresentable {
+struct Pull: UIGestureRecognizerRepresentable {
     let leftToo: Bool
+    var began: () -> Void = {}
     let moved: (CGFloat) -> Void
     let ended: (CGFloat, CGFloat) -> Void
 
@@ -153,7 +169,9 @@ private struct Pull: UIGestureRecognizerRepresentable {
         // Not the row's own view, which moves along.
         let x = g.translation(in: g.view?.window).x
         switch g.state {
-        case .began: g.setTranslation(.zero, in: g.view?.window)
+        case .began:
+            began()
+            g.setTranslation(.zero, in: g.view?.window)
         case .changed: moved(x)
         case .ended: ended(x, g.velocity(in: g.view?.window).x)
         case .cancelled, .failed: ended(0, 0)

@@ -24,6 +24,20 @@ enum Cover {
         item(art, pixels: pixels).flatMap { MediaPipeline.standard.cached($0, target(pixels)) }
     }
 
+    /// At whatever size it was last shown.
+    static func ready(_ art: String?) -> AzaMedia.Picture? {
+        sizes.lazy.compactMap { ready(art, pixels: $0) }.first
+    }
+
+    /// The sizes covers were shown at, the latest first.
+    private(set) static var sizes: [Int] = [144]
+    static func shown(_ pixels: Int) {
+        guard sizes.first != pixels else { return }
+        sizes.removeAll { $0 == pixels }
+        sizes.insert(pixels, at: 0)
+        if sizes.count > 16 { sizes.removeLast() }
+    }
+
     private static func target(_ pixels: Int) -> Target { Target(CGSize(width: pixels, height: pixels), scale: 1) }
 
     /// Spotify's CDN serves every cover at 640, 300 and 64 px (artists at 640, 320 and
@@ -57,12 +71,19 @@ struct ArtworkView: View {
 
     var body: some View {
         let shape = circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius ?? Metrics.radius(for: size), style: .continuous))
+        let pixels = Int(size * Display.scale)
         ZStack {
             Rectangle().fill(.quaternary)
-            Image(systemName: "music.note")
-                .font(.system(size: max(10, size * 0.28), weight: .medium))
-                .foregroundStyle(.tertiary)
-            MediaImage(Cover.item(url, pixels: Int(size * Display.scale)))
+            // Only for what has no cover: on its way, a cover isn't a note first.
+            if url?.isEmpty != false {
+                Image(systemName: "music.note")
+                    .font(.system(size: max(10, size * 0.28), weight: .medium))
+                    .foregroundStyle(.tertiary)
+            } else if Cover.ready(url, pixels: pixels) == nil, let other = Cover.ready(url) {
+                // As it was shown somewhere else, until this size is here.
+                Image(decorative: other.image, scale: 1).resizable().aspectRatio(contentMode: .fill)
+            }
+            MediaImage(Cover.item(url, pixels: pixels))
                 #if os(macOS)
                 // At a zoom that puts its edge between two pixels, a row of the picture escaped the rounded top.
                 .padding(.top, 0.5)
@@ -70,6 +91,7 @@ struct ArtworkView: View {
         }
         .frame(width: size, height: size)
         .clipShape(shape)
+        .onAppear { Cover.shown(pixels) }
         .overlay { shape.stroke(.primary.opacity(0.08), lineWidth: 0.5) }
     }
 }
@@ -84,7 +106,7 @@ struct FillArtwork: View {
         self.url = url
         self.pixels = pixels
         // A smaller copy already in memory stands in until the full size is decoded.
-        _picture = State(initialValue: [pixels, 640, 320].lazy.compactMap { Cover.ready(url, pixels: $0) }.first)
+        _picture = State(initialValue: Cover.ready(url, pixels: pixels) ?? Cover.ready(url))
     }
 
     var body: some View {
@@ -94,7 +116,7 @@ struct FillArtwork: View {
             .overlay {
                 ZStack {
                     Rectangle().fill(.quaternary)
-                    if picture == nil { Image(systemName: "music.note").font(.system(size: 64, weight: .medium)).foregroundStyle(.tertiary) }
+                    if url?.isEmpty != false { Image(systemName: "music.note").font(.system(size: 64, weight: .medium)).foregroundStyle(.tertiary) }
                     if let picture {
                         Image(decorative: picture.image, scale: 1).resizable().aspectRatio(contentMode: .fill)
                             .transition(.opacity.animation(.easeOut(duration: 0.35)))
