@@ -385,7 +385,10 @@ impl StreamCore {
     }
     /// The app is being left: sends what's waiting, and lets go of the library's files.
     pub async fn leave(&self) {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(8), self.lib.sync.flush()).await;
+        // With no account to send to, a flush would wait for one.
+        if lock(&self.syncing).is_some() {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(8), self.lib.sync.flush()).await;
+        }
         if self.player().status() != PlaybackStatus::Playing {
             let _ = self.lib.store.release().await;
         }

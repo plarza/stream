@@ -21,7 +21,7 @@ nonisolated struct Lap: Equatable {
     /// for it, however long it goes on.
     var animation: CAKeyframeAnimation {
         let a = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        a.values = [0, 0, -distance]
+        a.values = [0, 0, -distance] as [CGFloat]
         a.keyTimes = [0, NSNumber(value: Self.rest / duration), 1]
         a.duration = duration
         a.repeatCount = .infinity

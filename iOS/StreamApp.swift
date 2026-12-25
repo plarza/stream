@@ -17,7 +17,7 @@ struct StreamApp: App {
         WindowGroup {
             WhenOpen { RootView() }
                 .environment(model)
-                .azaUI(Life.app, accent: Life.accent, asksAtLaunch: !AppModel.isTesting)
+                .azaUI(Life.app, accent: Life.accent)
                 .onContinueUserActivity("network.aza.stream.playing") { model.continueActivity($0) }
                 .onOpenURL { model.handle(url: $0) }
                 .onChange(of: phase) { _, p in

@@ -23,7 +23,7 @@ struct StreamMacApp: App {
                 WhenOpen { MacRootView(showPalette: $palette) }
                     .tracksOnScreen()
                     .environment(model)
-                    .azaUI(Life.app, accent: Life.accent, asksAtLaunch: !AppModel.isTesting)
+                    .azaUI(Life.app, accent: Life.accent)
             }
             .frame(minWidth: 900 * zoom, minHeight: 560 * zoom)
                 .onContinueUserActivity("network.aza.stream.playing") { model.continueActivity($0) }

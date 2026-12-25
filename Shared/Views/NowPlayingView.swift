@@ -430,7 +430,7 @@ struct Scrubber: View {
                 // 44 points answer, above and below the line, and nothing moves.
                 .frame(height: 44).padding(.vertical, -12)
                 .accessibilityRepresentation {
-                    Slider(value: Binding { pos } set: { model.seek(to: UInt32($0 * 1000)) }, in: 0...duration, step: 15) { Text("Position") }
+                    Slider(value: Binding { pos } set: { model.seek(to: UInt32($0 * 1000)) }, in: 0...duration, step: min(15, duration / 2)) { Text("Position") }
                         .accessibilityValue("\(Int(pos)) seconds").accessibilityIdentifier("nowPlaying.scrubber")
                 }
                 HStack {
