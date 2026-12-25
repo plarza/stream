@@ -417,6 +417,7 @@ impl StreamCore {
                 loop {
                     let Some(me) = weak.upgrade() else { break };
                     me.send_files().await;
+                    me.bring_over().await;
                     me.listener.files_changed();
                     // Again after a scan, and now and then for what the account turned out to have lost.
                     let _ = tokio::time::timeout(Duration::from_secs(4096), me.sending.notified()).await;

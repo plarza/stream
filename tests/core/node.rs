@@ -102,6 +102,41 @@ fn a_song_no_updated_device_has_sent_comes_from_the_node_of_before() {
     assert_eq!(fake.requests("/node/v1/session"), 1, "signed in once");
 }
 
+#[test]
+fn songs_only_the_old_node_has_are_brought_into_the_account() {
+    let fake = Fake::start();
+    let node = aza_sync::fake::Node::new(crate::downloads::now(), 1 << 23);
+    let read = |f: &str| std::fs::read(format!("{}/Neon Coast - Night Drive/{f}", crate::device::library())).unwrap();
+    let cover = read("cover.jpg");
+    // As the app of before left them: known to the account, their files on the old node only.
+    for (f, title) in [("01 Neon Lights.flac", "Neon Lights"), ("02 Tunnel.flac", "Tunnel")] {
+        let bytes = read(f);
+        let item = serde_json::json!({ "path": f, "size": bytes.len(), "title": title, "artist": "Neon Coast", "album": "Night Drive", "durationMs": 6000, "quality": "FLAC 16/44.1", "art": sha(&cover) });
+        node.item(&format!("songs/{}", sha(&bytes)), item.to_string().as_bytes());
+        fake.lock().node_files.insert(sha(&bytes), bytes);
+    }
+    // One that nobody has any more: it's passed by.
+    node.item(&format!("songs/{}", "a".repeat(64)), serde_json::json!({ "path": "gone.flac", "size": 9, "title": "Gone", "artist": "Neon Coast", "album": "" }).to_string().as_bytes());
+    fake.lock().node_files.insert(sha(&cover), cover.clone());
+    let mac = Device::new(crate::device::Setup { fake: Some(&fake), ..Default::default() });
+    mac.core.use_old_node(Arc::new(Me));
+    mac.join(&node, 1);
+    until(16, "two songs and their cover", || node.files() == 3 && mac.status().to_send == 0);
+    // The old node is gone, and so is the Mac.
+    drop(mac);
+    fake.lock().node_files.clear();
+    let phone = Device::new(crate::device::Setup { phone: true, ..Default::default() });
+    phone.join(&node, 2);
+    until(16, "the songs", || phone.songs(SongList::Uploads).len() == 3);
+    let mut ear = Ear::on(&phone, 44_100);
+    phone.play(SongList::These { ids: vec![phone.song("Neon Lights").id, phone.song("Tunnel").id] }, None);
+    ear.hear_out(&phone);
+    assert!(phone.events.said().is_empty(), "{:?}", phone.events.said());
+    assert_eq!(ear.left.len(), 12 * 44_100);
+    let at = std::path::Path::new(&wait(phone.core.folders()).covers).join(phone.song("Tunnel").art.unwrap());
+    until(8, "the cover", || std::fs::read(&at).is_ok_and(|b| b == cover));
+}
+
 struct Me;
 impl Proves for Me {
     fn prove(&self, challenge: Vec<u8>) -> spotify::Doing<'_, anyhow::Result<(Vec<u8>, Vec<u8>)>> {

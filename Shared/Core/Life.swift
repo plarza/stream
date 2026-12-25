@@ -24,7 +24,11 @@ final class Life {
         self.model = model
         network.pathUpdateHandler = { path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor in self.awake() }
+            let metered = path.isExpensive || path.isConstrained
+            Task { @MainActor in
+                self.model.core.setMetered(on: metered)
+                self.awake()
+            }
         }
         network.start(queue: .global(qos: .utility))
         watchAccount()

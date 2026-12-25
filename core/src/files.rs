@@ -370,7 +370,8 @@ impl Files {
                 // No updated device has given it to the account yet.
                 let old = self.old.read().unwrap_or_else(|e| e.into_inner()).clone();
                 let Some(old) = old else { return Err(Ended::Absent) };
-                old.read(hash, at, len).await.map_err(|e| if e.is::<reqwest::Error>() { Ended::Broken("no connection".into()) } else { Ended::Absent })
+                // An answer that isn't one says the node is gone, not that there's no way to it.
+                old.read(hash, at, len).await.map_err(|e| if e.downcast_ref::<reqwest::Error>().is_some_and(|e| !e.is_status()) { Ended::Broken("no connection".into()) } else { Ended::Absent })
             }
             Ok(Err(e)) => Err(Ended::Broken(e.to_string())),
         }

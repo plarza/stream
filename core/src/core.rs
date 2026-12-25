@@ -100,6 +100,8 @@ pub struct StreamCore {
     pub(crate) to_give: Mutex<(u32, u64)>,
     /// How many files were still to be sent when the account said it's full; one fewer, and it has room again.
     pub(crate) full_at: Mutex<Option<u64>>,
+    /// The network costs money or is meant to be spared.
+    pub(crate) metered: std::sync::atomic::AtomicBool,
     pub(crate) syncing: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub(crate) files_problem: Mutex<Option<String>>,
     /// The song autoplay last looked for others after.
@@ -217,6 +219,7 @@ impl StreamCore {
             sending: Notify::new(),
             to_give: Mutex::default(),
             full_at: Mutex::default(),
+            metered: Default::default(),
             syncing: Mutex::default(),
             files_problem: Mutex::default(),
             autoplay_after: AtomicU64::new(0),

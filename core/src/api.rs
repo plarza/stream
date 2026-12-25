@@ -388,6 +388,10 @@ impl StreamCore {
         let me = self.clone();
         self.rt.spawn(async move { drop(me.fetch_library(false).await) });
     }
+    /// Whether the network costs money or is meant to be spared.
+    pub fn set_metered(&self, on: bool) {
+        self.metered.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
     /// The app is being left: sends what's waiting, and lets go of the library's files.
     pub async fn leave(&self) {
         // With no account to send to, a flush would wait for one.
