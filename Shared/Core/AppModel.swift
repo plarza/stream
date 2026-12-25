@@ -246,6 +246,13 @@ final class AppModel {
         }
     }
 
+    /// Spotify's own page in Settings, where it's connected.
+    func connectSpotify() {
+        settingsPage = SettingsPage.all.first { $0.title == "Spotify" }
+        showNowPlaying = false
+        showSettings = true
+    }
+
     /// Asks the core for something, and says so when it can't.
     func ask(_ what: @escaping (StreamCore) async throws -> Void) {
         Task { do { try await what(core) } catch { show(Self.message(error)) } }

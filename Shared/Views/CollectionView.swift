@@ -15,6 +15,8 @@ struct CollectionView: View {
     @State private var songs = Listed<SongRow>()
     @State private var palette: Palette = .fallback
     @State private var error: String?
+    /// The error is that Spotify isn't connected, which trying again wouldn't change.
+    @State private var needsSpotify = false
     @State private var showCover = false
     #if os(iOS)
     @State private var titleGone = false
@@ -97,7 +99,8 @@ struct CollectionView: View {
                     } description: {
                         Text(error)
                     } actions: {
-                        Button("Try Again") {
+                        Button(needsSpotify ? "Connect" : "Try Again") {
+                            if needsSpotify { return model.connectSpotify() }
                             self.error = nil
                             Task { if let feed = await model.core?.page(id: item.id) { await refresh(feed) } }
                         }
@@ -543,7 +546,9 @@ struct CollectionView: View {
 
     private func refresh(_ feed: PageFeed) async {
         do { try await feed.refresh() } catch {
-            if page == nil, !Task.isCancelled { self.error = AppModel.message(error) }
+            guard page == nil, !Task.isCancelled else { return }
+            if case CoreError.NotSignedIn = error { needsSpotify = true } else { needsSpotify = false }
+            self.error = AppModel.message(error)
         }
     }
 

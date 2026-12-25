@@ -33,6 +33,8 @@ final class SearchModel {
     private var task: Task<Void, Never>?
 
     var results: [Item] { everything ?? library }
+    /// Every service answered, or said why it couldn't, and none has it.
+    var foundNothing: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty && !loading && everything?.isEmpty == true }
 
     func run(_ model: AppModel) {
         task?.cancel()
@@ -64,6 +66,11 @@ struct SearchResultsView: View {
     var body: some View {
         container
             .animation(.smooth, value: search.results.map(\.id))
+            .overlay {
+                if search.foundNothing {
+                    ContentUnavailableView("Nothing found", systemImage: "magnifyingglass").allowsHitTesting(false)
+                }
+            }
             .onChange(of: search.query) { search.run(model) }
             .onChange(of: search.filter) { search.run(model) }
             .task { recents = await model.core.picked() }
@@ -248,14 +255,13 @@ struct SearchResultsView: View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.circle")
             Text(problem.message)
-            #if os(iOS)
             if problem.service == .spotify, !model.account.spotifyWeb {
                 Spacer(minLength: 0)
-                Button("Connect") { model.showSettings = true }
+                Button("Connect") { model.connectSpotify() }
+                    .buttonStyle(.plain)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.tint)
             }
-            #endif
         }
         .font(.subheadline)
         .foregroundStyle(.primary.opacity(0.6))

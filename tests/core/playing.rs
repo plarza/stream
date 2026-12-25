@@ -182,7 +182,7 @@ fn a_song_that_cant_play_says_why_and_the_next_one_does() {
     ear.hear_out(&d);
     assert_eq!(ear.left.len(), CUTS[0] + CUTS[2] - CUTS[1]);
     assert_eq!(d.events.said().len(), 1);
-    assert!(d.events.said()[0].contains("“2”"), "{:?}", d.events.said());
+    assert_eq!(d.events.said()[0], "Couldn’t play: the file of “2” isn't there");
 }
 
 #[test]
@@ -316,4 +316,14 @@ fn a_song_is_in_history_and_scrobbled_once_it_was_heard() {
     assert_eq!((h.albums[0].title.as_str(), h.artists[0].title.as_str()), ("Night Drive", "Neon Coast"));
     // Too short to scrobble by Last.fm's rule, and nobody was signed in anyway.
     assert!(fake.lock().lastfm.is_empty());
+}
+
+#[test]
+fn without_a_network_a_page_says_so_in_words() {
+    let fake = Fake::start();
+    let d = Device::online(&fake);
+    fake.lock().offline = true;
+    let feed = wait(d.core.clone().page("spotify:album:never".into()));
+    let why = wait(feed.refresh()).unwrap_err().to_string();
+    assert_eq!(why, "No connection");
 }

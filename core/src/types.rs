@@ -574,6 +574,10 @@ impl From<anyhow::Error> for CoreError {
     fn from(e: anyhow::Error) -> Self {
         match e.downcast::<CoreError>() {
             Ok(e) => e,
+            // What the network library says of it is for the log, with its addresses.
+            Err(e) if e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_connect() || r.is_timeout() || r.is_request())) => {
+                CoreError::Failed { message: "No connection".into() }
+            }
             Err(e) => CoreError::Failed { message: format!("{e:#}") },
         }
     }

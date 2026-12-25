@@ -538,12 +538,12 @@ impl Player {
                     (s.status, s.rest, s.feeding, s.waiting) = (PlaybackStatus::Paused, at, None, false);
                     self.out.set_playing(false);
                     drop(s);
-                    self.say(Event::Failed(why));
+                    self.say(Event::Failed(cant_play(&e.track, &why)));
                     return self.changed();
                 }
                 Err(_) if self.out.generation() != generation => return,
-                Err(e) => {
-                    self.say(Event::Failed(format!("{e:#}")));
+                Err(why) => {
+                    self.say(Event::Failed(cant_play(&e.track, &format!("{why:#}"))));
                     failures += 1;
                 }
             }
@@ -783,6 +783,12 @@ impl Player {
         stuck.0 = played;
         Some(wait)
     }
+}
+
+/// Said to people: which song, then why.
+fn cant_play(t: &Track, why: &str) -> String {
+    let name = format!("“{}”", t.title);
+    if why.contains(&name) { format!("Couldn’t play: {why}") } else { format!("Couldn’t play {name}: {why}") }
 }
 
 /// Whether an error is of the way to a file rather than of the file.
