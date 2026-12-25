@@ -51,10 +51,12 @@ final class Life {
         connecting = Task {
             await before?.value
             guard let client = Account.shared.client, let identity = await client.identity() else {
-                // Not read from the Keychain yet isn't signed out.
-                if connected != nil, Account.shared.state != .unknown {
+                // Also when that happened while the app was away. Not read from the Keychain yet isn't signed out.
+                switch Account.shared.state {
+                case .signedOut, .revoked:
                     connected = nil
                     await model.core.disconnect()
+                default: break
                 }
                 return
             }

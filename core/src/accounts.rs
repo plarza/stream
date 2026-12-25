@@ -78,6 +78,10 @@ impl StreamCore {
     /// Signed out: songs that are only in the account aren't shown any more, and their downloads go. They're back
     /// with the next sign-in. What this device has of its own stays, and so do pins, playlists and settings.
     pub(crate) fn put_away(&self) {
+        // Never signed in, or put away already.
+        if self.lib.get("account").is_none() || self.lib.get("put_away").as_deref() == Some("1") {
+            return;
+        }
         let kept = self.lib.write(|tx| {
             let kept = tx.query("SELECT kept FROM tracks WHERE source = 0 AND path IS NULL AND kept > ''", (), |r| r.get::<_, String>(0))?;
             tx.run("DELETE FROM tracks WHERE source = 0 AND path IS NULL", ())?;
