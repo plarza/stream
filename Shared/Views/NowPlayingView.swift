@@ -271,7 +271,7 @@ struct Scrubber: View {
     @State private var dragging: Double?
 
     var body: some View {
-        let duration = max(1, Double(model.player.durationMs) / 1000)
+        let duration = max(1, Double(model.player.track?.durationMs ?? 0) / 1000)
         // Again when the line has a pixel more to show: a few times a second for a song.
         TimelineView(.animation(minimumInterval: min(0.25, max(1 / 15, duration / 1024)), paused: model.player.status != .playing || dragging != nil || !onScreen)) { _ in
             let pos = dragging ?? min(duration, model.position())

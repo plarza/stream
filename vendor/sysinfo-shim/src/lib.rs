@@ -4,6 +4,7 @@ use std::ffi::CStr;
 
 pub struct System;
 
+#[cfg(target_vendor = "apple")]
 fn sysctl_string(name: &CStr) -> Option<String> {
     let mut len: libc::size_t = 0;
     // SAFETY: a null buffer asks sysctlbyname for the value's length.
@@ -19,6 +20,12 @@ fn sysctl_string(name: &CStr) -> Option<String> {
     }
     let s = CStr::from_bytes_until_nul(&buf).ok()?.to_str().ok()?.to_owned();
     Some(s)
+}
+
+/// Elsewhere, where only the tests run, there's nobody to tell.
+#[cfg(not(target_vendor = "apple"))]
+fn sysctl_string(_: &CStr) -> Option<String> {
+    None
 }
 
 impl System {

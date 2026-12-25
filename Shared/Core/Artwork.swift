@@ -14,13 +14,13 @@ enum Cover {
     }
 
     /// Decoded to a square of so many pixels.
-    static func picture(_ art: String?, pixels: Int) async -> Picture? {
+    static func picture(_ art: String?, pixels: Int) async -> AzaMedia.Picture? {
         guard let item = item(art, pixels: pixels) else { return nil }
         return try? await MediaPipeline.standard.picture(item, target(pixels))
     }
 
     /// The same, if it's there already.
-    static func ready(_ art: String?, pixels: Int) -> Picture? {
+    static func ready(_ art: String?, pixels: Int) -> AzaMedia.Picture? {
         item(art, pixels: pixels).flatMap { MediaPipeline.standard.cached($0, target(pixels)) }
     }
 
@@ -74,7 +74,7 @@ struct ArtworkView: View {
 struct FillArtwork: View {
     let url: String?
     var pixels: Int = 1400
-    @State private var picture: Picture?
+    @State private var picture: AzaMedia.Picture?
 
     init(url: String?, pixels: Int = 1400) {
         self.url = url

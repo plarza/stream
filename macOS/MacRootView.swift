@@ -584,7 +584,7 @@ private struct BarScrubber: View {
     @State private var dragging: Double?
 
     var body: some View {
-        let dur = max(1, Double(model.player.durationMs) / 1000)
+        let dur = max(1, Double(model.player.track?.durationMs ?? 0) / 1000)
         // Twice a second while playing and seen: the bar moves a pixel or so, the times a second at a time.
         TimelineView(.animation(minimumInterval: 0.5, paused: model.player.status != .playing || !onScreen)) { _ in
             let pos = dragging ?? min(dur, model.position())

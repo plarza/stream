@@ -1,4 +1,3 @@
-import protocol AzaStoreCore.LiveCoreProtocol
 import class AzaStoreCore.LiveCore
 import struct AzaStore.Live
 import enum AzaStore.Window
@@ -18,8 +17,8 @@ final class Listed<Element: Sendable> {
     private var start = 0
     private var held: [Element] = []
 
-    @ObservationIgnored private let make: (Row) -> Element
-    @ObservationIgnored private let key: (Element) -> String
+    @ObservationIgnored private let make: @MainActor (Row) -> Element
+    @ObservationIgnored private let key: @MainActor (Element) -> String
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private var following: Task<Void, Never>?
     /// Where the part was asked to move to, until it's there.
@@ -31,7 +30,7 @@ final class Listed<Element: Sendable> {
     /// The part moves once fewer than this many are left past the row on screen.
     private static var margin: Int { 96 }
 
-    init(key: @escaping (Element) -> String, _ make: @escaping (Row) -> Element) {
+    init(key: @escaping @MainActor (Element) -> String, _ make: @escaping @MainActor (Row) -> Element) {
         (self.key, self.make) = (key, make)
     }
 
@@ -102,11 +101,11 @@ final class Listed<Element: Sendable> {
 
     /// One place in the list. A list that's here whole goes by its rows, so they move when they
     /// move; a longer one by number, which costs nothing however long it is.
-    enum Place: Hashable {
+    nonisolated enum Place: Hashable {
         case row(String), number(Int)
     }
 
-    struct Places: RandomAccessCollection {
+    nonisolated struct Places: RandomAccessCollection {
         let count: Int
         let keys: [String]?
         var startIndex: Int { 0 }
@@ -114,7 +113,7 @@ final class Listed<Element: Sendable> {
         subscript(i: Int) -> Spot { Spot(at: i, id: keys.map { .row($0[i]) } ?? .number(i)) }
     }
 
-    struct Spot: Identifiable {
+    nonisolated struct Spot: Identifiable {
         let at: Int
         let id: Place
     }
