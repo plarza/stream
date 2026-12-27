@@ -15,16 +15,9 @@ unpack() { # repo, commit, folder
     git -C "$from" fetch -q origin "$2"
   fi
   rm -rf "$3"; mkdir -p "$3"
-  git -C "$from" archive "$2" | tar -xm -C "$3"  # stamped now: cargo goes by time
+  git -C "$from" archive "$2" | tar -xm -C "$3"
   echo "$2" > "$3/.rev"
 }
 while read -r name rev; do unpack "$name" "$rev" ".deps/$name"; done < deps.lock
 # AzaUI takes a package called `protocol` for its AzaKit: here that is the one in C.
 mkdir -p .deps/kit && ln -sfn ../protocol/c/swift .deps/kit/protocol
-
-# Today's core, for the bench to hold this one against.
-before=2667189
-if [ ! -e .deps/before/core/Cargo.toml ]; then
-  rm -rf .deps/before; mkdir -p .deps/before
-  git archive $before core | tar -xm -C .deps/before
-fi

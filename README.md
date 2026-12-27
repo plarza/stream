@@ -4,10 +4,10 @@
 
 <p align="center">A music player for iPhone and Mac: your Spotify library and your own files.</p>
 
-<p align="center"><img src="docs/showcase.webp" alt="An album on the Mac, and Home and Now Playing on iPhone"></p>
+<p align="center"><img src="docs/showcase.webp" alt="An album on the Mac, and the library and the player on iPhone"></p>
 
 Spotify, SoundCloud and your own FLAC, ALAC, MP3 and other files play through one pipeline, so a
-playlist, an album or a search can mix them. Pin albums to Home, read synced lyrics, download for
+playlist, an album or a search can mix them. Pin albums, read synced lyrics, download for
 offline and pick up on another device where you left off. Signed in with aza, your settings,
 pins, history, playlists and your own files follow you.
 Spotify needs Premium and your own Spotify developer app.
@@ -19,7 +19,6 @@ Spotify needs Premium and your own Spotify developer app.
 xcodegen generate && open Stream.xcodeproj
 scripts/deploy.sh                          # this Mac
 scripts/testflight.sh                      # iPhone build to TestFlight
-python3 -I scripts/demo.py --screenshots   # the screenshots above
 ```
 
 For Spotify, make an app at developer.spotify.com with the redirect URI
@@ -27,7 +26,7 @@ For Spotify, make an app at developer.spotify.com with the redirect URI
 
 ## How a song gets to the speaker
 
-1. **Find.** The [core](c/), in C, keeps one library in SQLite: Spotify, SoundCloud and your
+1. **Find.** The [core](core/), in C, keeps one library in SQLite: Spotify, SoundCloud and your
    music folders, read in place. A song on several services plays from its best copy.
 2. **Decode.** One decoder for every source fills an eleven-second ring that the audio device
    empties: gapless on the frame, at the quality the file has, with ReplayGain or Spotify's
@@ -41,11 +40,11 @@ What Stream leaves out, and why, is in [SPEC.md](SPEC.md).
 
 ## Build and test
 
-Needs Xcode 27 and XcodeGen; Rust only to hold the core against the one before it (`c/oracle`).
+Needs Xcode 27 and XcodeGen. The whole app builds in seconds, and a changed line in the core in half of one.
 
 ```sh
-scripts/test.sh core    # the core: put most tests here
-scripts/test.sh         # the core, then UI smoke tests against a fake Spotify
-scripts/bench.sh        # the core's costs, against the one before it
+scripts/test.sh core       # the core, plain and under the sanitizers: put most tests here
+scripts/test.sh            # the core, then the app in the simulator
+tests/ui/run.sh shots OUT  # every screen on a made-up library, as pictures; also bench, films, window, play N, web
 scripts/release-mac.sh  # signed, notarized Mac release
 ```

@@ -55,7 +55,7 @@ if [[ $MODE != ui ]]; then
   names=() pids=()
   for san in "" address,undefined thread; do
     name=${san:-plain}
-    budget 256 "core, $name" $T/core-$name.log make -C c -s -j3 test SAN=$san &
+    budget 256 "core, $name" $T/core-$name.log make -C core -s -j3 test SAN=$san &
     pids+=("$!") names+=("$name")
   done
   for i in {1..$#pids}; do wait $pids[$i] || failed+=($names[$i]); done

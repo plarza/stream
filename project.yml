@@ -24,7 +24,7 @@ settings:
     SWIFT_COMPILATION_MODE: wholemodule
     # The interface: C, on aza's engine.
     SWIFT_OBJC_BRIDGING_HEADER: ui/Bridging.h
-    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/ui", "$(SRCROOT)/.deps/ui/engine/src", "$(SRCROOT)/.deps/ui/engine/hosts", "$(SRCROOT)/c", "$(SRCROOT)/.deps/protocol/c"]
+    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/ui", "$(SRCROOT)/.deps/ui/engine/src", "$(SRCROOT)/.deps/ui/engine/hosts", "$(SRCROOT)/core", "$(SRCROOT)/.deps/protocol/c"]
     GCC_C_LANGUAGE_STANDARD: gnu23
     CLANG_ENABLE_OBJC_ARC: YES
 targets:
@@ -50,9 +50,9 @@ targets:
       - path: Shared
       - path: iOS
       # The core: C, on protocol's.
-      - path: c
+      - path: core
         includes: ["*.c", "sound/*.c", "sound/*.m", "services/*.c", "services/*.m", "app/*.c", "app/*.m"]
-        excludes: ["bench/**", "oracle/**", "tests/**", "build/**"]
+        excludes: ["bench/**", "tests/**", "build/**"]
       - path: ui
         includes: ["*.c"]
       - path: .deps/ui/engine/src
@@ -132,9 +132,9 @@ targets:
       - path: Shared
       - path: macOS
       # The core: C, on protocol's.
-      - path: c
+      - path: core
         includes: ["*.c", "sound/*.c", "sound/*.m", "services/*.c", "services/*.m", "app/*.c", "app/*.m"]
-        excludes: ["bench/**", "oracle/**", "tests/**", "build/**"]
+        excludes: ["bench/**", "tests/**", "build/**"]
       - path: ui
         includes: ["*.c"]
       - path: .deps/ui/engine/src

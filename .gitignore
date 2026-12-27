@@ -6,10 +6,7 @@ macOS/Info.plist
 .DS_Store
 macOS/Stream.entitlements
 iOS/Stream.entitlements
-/target/
-/bench/before/target/
 /.deps/
-/Apple/
 /server/target/
 /server/.deps/
 __pycache__/

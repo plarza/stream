@@ -2,7 +2,7 @@
 
 A personal music player for iPhone and Mac. It plays your Spotify account and your
 own audio files as one library. Built for one user and sideloaded, never shipped to the App Store
-(embedding librespot is against Spotify's terms).
+(speaking to Spotify's own servers is against its terms).
 
 - Name: **Stream** (App Store: azaStream)
 - Bundle ID: `network.aza.stream`
@@ -12,26 +12,22 @@ own audio files as one library. Built for one user and sideloaded, never shipped
 ## Architecture
 
 ```
-The interface, in C (`ui/stream.c`) on aza's engine (aza/ui, `engine/`): iPhone and Mac
-  │  what the library says, what is asked for: `ui/stream.h`
-Shared/Stage.swift, and the app model
-  │  UniFFI (async, live lists)            │  C function, on the device's own thread
-  ▼                                        ▼
-Rust core (`core/`)  ── one library with aza-store, aza-sync and AzaKit in it (`swift/`)
-  ├─ player     decoder, ring, queue: the only path from any source to the speaker
-  ├─ library    aza-store: one SQLite of everything known here, its word index, live lists
-  ├─ files      songs that aren't here: arriving while they play, the cache, downloads
-  ├─ shared     aza-sync: settings, pins, History, playlists, what's playing, and the files
-  ├─ spotify, soundcloud, lastfm, lyrics    services, each behind its own module
-  ├─ search, matching, playlists, pages     one answer out of all of them
-  └─ import     what the app before 2.0 kept. Goes once every device has moved
+The interface, in C (`ui/`) on aza's engine (aza/ui, `engine/`), on a thread of its own
+  │  looks at the core every frame: snapshots that never change, and generations that say when there is another
+  ▼
+The core, in C (`core/`, all of it seen through `stream_core.h`), on aza's base, store, sync and account in C (aza/protocol, `c/`)
+  ├─ sound      its own decoders, ring, queue: the only path from any source to the speaker
+  ├─ services   Spotify (its access points, keys and catalogue), SoundCloud, Last.fm, lyrics
+  └─ app        one SQLite of everything known here, lists, pages, search, playlists, downloads, your files, sync,
+                and what the apps before kept
+  ▲  C function, on the audio device's own thread
+Shared/, iOS/, macOS/   Swift: what only the system has
 ```
 
-- **C** owns everything on screen: drawing, type, gestures, springs and the settings menu. One Metal layer.
+- **C** owns everything on screen and everything known: one Metal layer, and nothing the main thread is busy with can hold up a frame.
 - **Swift** owns what only the system has: the window, the keyboard, the AVAudioSession/AVAudioEngine output, MPNowPlayingInfoCenter and
   remote commands, App Intents (Siri/Shortcuts), Handoff (NSUserActivity), the Mac menu bar
   item, and sign-in browser sheets.
-- **Rust** owns everything else.
 - **Sound.** Every song is decoded by the same decoder into a lock-free ring of 2^19 stereo `f32`
   frames at the device's rate (11 s at 48 kHz). The device's thread takes them out: no lock, no
   allocation, no system call. The decoder sleeps until the ring is half empty, and what watches the
@@ -40,10 +36,8 @@ Rust core (`core/`)  ── one library with aza-store, aza-sync and AzaKit in i
   padding is cut by what the file says about it (iTunSMPB, edit lists, LAME, Opus pre-skip).
 - **Spotify is one source among others:** something that gives bytes and a gain
   (`spotify::Session`). Your own files need nothing of it, and playing goes on without it.
-- **Lists are live windows.** A screen names a list, an order and what to find; the library finds,
-  sorts and counts it, and hands over at most 1,024 rows around what's on screen, then only what
-  changed. Nothing is read whole, and nothing polls.
-- **Pictures** are AzaMedia's: decoded once, to the size they're shown at, in fixed budgets.
+- **Lists are whole snapshots.** Counted references to memory that never changes: a screen that looks at one costs an atomic load, at any length.
+- **Pictures** are the engine's: 1024 and 512 pixels, on the GPU, fetched once and kept on disk.
 
 ## Spotify
 
@@ -53,9 +47,9 @@ Works the way spotifast does:
    register it once). Used for library, playlists, search, playback control, and
    artist info.
 2. **Playback grant**: OAuth PKCE with Spotify's desktop client identity, only the
-   `streaming` scope, exchanged for librespot's reusable credentials. These are stored in the
+   `streaming` scope, exchanged for reusable credentials. These are stored in the
    Keychain. Premium is required.
-3. **Session reads**: catalogue reads over the librespot session (no per-app quota) for things
+3. **Session reads**: catalogue reads over the same connection as playback (no per-app quota) for things
    the Web API restricts: Made For You, other people's playlists, related artists, synced lyrics,
    artist pages.
 
@@ -63,12 +57,12 @@ Sign-in is one button, the same on iPhone and Mac (core `signin.rs`): it does on
 still missing (approval 1, approval 2, connecting) and Settings draws each step from the core.
 Saved playback credentials are tried before asking again; refused ones are dropped. Every
 failure ends as a sentence and a "Try again". On iPhone the playback session presents itself
-as macOS (vendored librespot-core, one line): with a desktop client's token, a session that
+as macOS: with a desktop client's token, a session that
 says "iPhone" is turned away by every access point ("Try another access point").
 
 Rules:
 
-- librespot only. Spotify tops out at OGG Vorbis 320 kbps; no Soloist.
+- Spotify tops out at OGG Vorbis 320 kbps; no Soloist.
 - The app is **not** a Spotify Connect receiver.
 - Mixed playlists live **on Spotify**, using `spotify:local:` entries that resolve to your files.
 - Made For You, Discover Weekly and Daily Mixes are tucked inside Library → Playlists.
@@ -233,7 +227,7 @@ said and tried again. This, `old_node.rs` and `aza-sync-import` are the only old
 ## Scrobbling
 
 - Last.fm, **Spotify and local files alike**. Spotify's own Last.fm link only scrobbles plays
-  Spotify hears about, and librespot never reports any.
+  Spotify hears about, and Stream never reports any.
 - Standard rules: a track scrobbles once it's past 50% or 4 minutes, and only if it's longer
   than 30 s. "Now playing" updates are sent. Scrobbles queue offline and go out in batches of
   50.
@@ -305,11 +299,8 @@ project.yml           XcodeGen project: Stream-iOS, Stream-macOS and the tests
 ui/                   the interface, in C, and its tests
 Shared/               the app model, and what joins it to the interface
 iOS/, macOS/          each app's entry point and platform extras
-core/                 the Rust core (stream-core, UniFFI)
-swift/, xtask/        the one library the apps link, and `cargo xtask apple`, which makes Apple/
-bench/                the core's costs; bench/before runs the core of the app before under them
-vendor/               librespot-core, with an iPhone that says it's a Mac and one TLS
-tests/                the core's tests, the app's and fixture music
+core/                 the core, in C, with its tests and bench
+tests/                the interface's tests, the app's and fixture music
 scripts/, deps.sh     build, test, demo and release; our own libraries at the commits in deps.lock
 docs/                 screenshots for the README, design mockups
 ```
