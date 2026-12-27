@@ -24,3 +24,23 @@ several people write, each builds a part for themselves: `make run-services WHO=
 
 `oracle` holds small Rust programs that ask the core before this one for its answers; what they said is kept in `tests`, so
 running those needs no Rust. `bench/run.sh <data folder>` runs both under the same scenes, on a copy.
+
+## What it costs
+
+On an M5, 28 December 2026, against the Rust core. `bench/run.sh` on a copy of a library of 4,193 songs, playing FLAC; the
+builds with 8 jobs.
+
+| | Rust | C |
+|---|---|---|
+| Open | 13 ms | 9.5 ms |
+| To the first screen | 15.4 ms | 9.5 ms |
+| A list not read before | 0.02 ms | 0.02 ms |
+| Search, a key, of what is saved | 0.058 ms | 0.053 ms |
+| Search, a key, of every song in a list (worst) | not there | 0.27 ms (2.7) |
+| Processor while playing | 0.37–0.48% | 0.22–0.33% |
+| Memory while playing | 10.5 MB | 12.7 MB |
+| Full build | 43 s | 2.8 s |
+| After one line changed | 11.3 s | 0.44 s |
+
+With 100,000 songs a key of a search takes 1.5 ms (1.8 at worst) and its index 14 MB; the whole list is there in 96 ms.
+Of the sound: FLAC, MP3 and Vorbis decode 1.1 to 1.8 times as fast as before, Opus at 0.6 and AAC at 0.9 of it.

@@ -201,11 +201,8 @@ static void it_opens_on_the_song_the_old_app_closed_on(void) {
   CHECK(player->track && strcmp(player->track->title, "Neon Lights") == 0);
   CHECK(player->position_ms == 2500 && player->repeat && player->status == STREAM_PAUSED);
   aza_snap_drop(player);
-  char queue[256];
-  queue_titles(d, 'u', queue, sizeof queue);
-  CHECK_STR(aza_str(queue), "Kept");
-  queue_titles(d, 'c', queue, sizeof queue);
-  CHECK_STR(aza_str(queue), "Tunnel");
+  QUEUE(d, 'u', "Kept");
+  QUEUE(d, 'c', "Tunnel");
   device_free(d);
 }
 

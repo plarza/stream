@@ -107,20 +107,17 @@ static StreamId context_of(Device *d) {
 static void an_album_plays_in_order_and_the_queue_works(void) {
   Device *d = device_mac();
   Ear ear = ear_on(d, 44100);
-  char queue[256];
   StreamItem album = item_named(d, STREAM_UPLOADED_ALBUMS, "Night Drive");
   FINE(d, stream_play(d->core, stream_songs_of(album.id), (StreamOrder){0}, 0, &album, false, got_it, &got));
   PLAYING(d, "Neon Lights");
   CHECK_INT(status(d), STREAM_PLAYING);
   CHECK_INT(context_of(d), album.id);
   ear_hear(&ear, 22050);
-  queue_titles(d, 'c', queue, sizeof queue);
-  CHECK_STR(aza_str(queue), "Tunnel|Overpass|Last Exit");
+  QUEUE(d, 'c', "Tunnel|Overpass|Last Exit");
   // Play Next goes before the rest of the album, Play Later after anything added.
   FINE(d, stream_play_later(d->core, these(d, "Sunrise"), got_it, &got));
   FINE(d, stream_play_next(d->core, these(d, "Loose Song"), got_it, &got));
-  queue_titles(d, 'u', queue, sizeof queue);
-  CHECK_STR(aza_str(queue), "Loose Song|Sunrise");
+  QUEUE(d, 'u', "Loose Song|Sunrise");
   stream_next(d->core);
   PLAYING(d, "Loose Song");
   stream_pause(d->core);
@@ -292,14 +289,11 @@ static void it_opens_where_it_was_left(void) {
   uint32_t place = stream_position_ms(d->core);
   ear_free(&ear);
   device_again(d);
-  char queue[256];
   PLAYING(d, "flac2");
   CHECK_INT(status(d), STREAM_PAUSED);
   CHECK_INT(stream_position_ms(d->core), place);
-  queue_titles(d, 'u', queue, sizeof queue);
-  CHECK_STR(aza_str(queue), "flac1");
-  queue_titles(d, 'c', queue, sizeof queue);
-  CHECK_STR(aza_str(queue), "flac3");
+  QUEUE(d, 'u', "flac1");
+  QUEUE(d, 'c', "flac3");
   ear = ear_on(d, 44100);
   stream_resume(d->core);
   ear_hear(&ear, 2000);

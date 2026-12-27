@@ -153,9 +153,7 @@ static void songs_sort_and_filter_as_asked(void) {
   PLAYING(mac, rows->rows[1].track->title);
   aza_clear(&titles);
   for (uint32_t i = 2; i < rows->count; i++) add_title(&titles, rows->rows[i].track->title);
-  char queued[512];
-  queue_titles(mac, 'c', queued, sizeof queued);
-  CHECK_STR(aza_all(&titles), queued);
+  QUEUE(mac, 'c', titles.at);
   aza_free(&titles);
   aza_snap_drop(rows);
   stream_songs_close(songs);

@@ -101,6 +101,12 @@ static void bench_search(void) {
   static double all[1024];
   size_t count = 0;
   uint64_t found = 0;
+  // As in the app, which goes on once it has shown itself: every song in a list can be found from then on.
+  stream_start(core);
+  for (int i = 0; i < 64; i++) {
+    stream_deliver(core);
+    usleep(16000);
+  }
   StreamSearch *search = stream_search_open(core);
   for (int round = 0; round < 4; round++) {
     for (size_t w = 0; w < 4; w++) {

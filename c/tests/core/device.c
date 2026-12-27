@@ -527,6 +527,21 @@ void pins_are(Device *d, const char *want, const char *file, int line) {
   compare(d, read_pins, NULL, want, file, line);
 }
 
+static bool read_queue(Device *d, void *part, AzaBuf *titles) {
+  const StreamQueue *queue = stream_queue(d->core);
+  if (!queue) return false;
+  char which = *(const char *)part;
+  uint32_t count = which == 'u' ? queue->up_next_count : which == 'c' ? queue->context_count : queue->autoplay_count;
+  const StreamQueued *songs = which == 'u' ? queue->up_next : which == 'c' ? queue->context : queue->autoplay;
+  for (uint32_t i = 0; i < count; i++) add_title(titles, songs[i].track->title);
+  aza_snap_drop(queue);
+  return true;
+}
+
+void queue_is(Device *d, char part, const char *want, const char *file, int line) {
+  compare(d, read_queue, &part, want, file, line);
+}
+
 static bool read_plays(Device *d, void *context, AzaBuf *titles) {
   (void)d;
   const StreamHistory *history = stream_history(context);

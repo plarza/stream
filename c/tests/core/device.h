@@ -103,10 +103,12 @@ void wait_for(Device *d, Got *got, const char *what);
 #define SHELF(d, kind, want) shelf_is(d, kind, "", want, __FILE__, __LINE__)
 #define PINS(d, want) pins_are(d, want, __FILE__, __LINE__)
 #define PLAYS(d, want) plays_are(d, want, __FILE__, __LINE__)
+#define QUEUE(d, part, want) queue_is(d, part, want, __FILE__, __LINE__)  // 'u'p next, 'c'ontext or 'a'utoplay
 #define PLAYING(d, want) CHECK_STR(aza_str(playing(d)), want)
 void songs_are(Device *d, StreamList list, StreamOrder order, const char *want, const char *file, int line);
 void shelf_is(Device *d, StreamShelfKind kind, const char *find, const char *want, const char *file, int line);
 void pins_are(Device *d, const char *want, const char *file, int line);
+void queue_is(Device *d, char part, const char *want, const char *file, int line);
 void plays_are(Device *d, const char *want, const char *file, int line);
 size_t count_songs(Device *d, StreamList list);
 StreamItem item_named(Device *d, StreamShelfKind kind, const char *title);  // texts for good
