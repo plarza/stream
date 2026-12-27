@@ -60,6 +60,8 @@ mod tone;
 #[path = "../../../../core/src/types.rs"]
 mod types;
 
+mod rows;
+
 use serde_json::{Value, json};
 use types::*;
 
@@ -168,4 +170,5 @@ fn main() {
     write("names.json", names(&mut Dice(1)));
     write("matching.json", matches(&mut Dice(2)));
     write("ranking.json", ranks(&mut Dice(3)));
+    rows::write(&to);
 }
