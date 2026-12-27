@@ -472,6 +472,7 @@ StreamCore *stream_open_with(const StreamConfig *config, const StreamListener *l
   core->copying = stream_copying_new();
   core->singing = stream_singing_new();
   core->searching = stream_searching_new();
+  core->held = stream_held_new();
   core->scan = stream_scan_new(core);
   stream_again_init(&core->scrobbles_again, core, 0, stream_scrobble_all);
   aza_run(core->pool, open_all, stream_ask_new(core, done, context, 0));
@@ -493,6 +494,7 @@ static bool start(StreamAsk *ask, AzaError *error) {
   stream_rescan(core);
   stream_resume_downloads(core);
   stream_feeds_warm(core->feeds);
+  stream_begin_held(core);
   return true;
 }
 
@@ -518,6 +520,7 @@ static void close_library(StreamCore *core) {
   stream_unfollow(core);
   stream_shared_unwatch(core);
   aza_watch_free(core->picked_watch);
+  aza_watch_free(core->held_watch);
   stream_feeds_stop(core->feeds);
   if (core->cloud) stream_cloud_free(core->cloud);
 }
@@ -538,6 +541,7 @@ static void *close_all(void *context) {
   stream_copying_free(core->copying);
   stream_singing_free(core->singing);
   stream_searching_free(core->searching);
+  stream_held_free(core->held);
   stream_scan_free(core->scan);
   stream_shared_free(core->shared);
   stream_feeds_free(core->feeds);

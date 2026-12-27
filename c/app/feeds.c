@@ -707,14 +707,19 @@ static bool is_known(AzaDb *db, void *context) {
   return aza_db_good(db);
 }
 
+static bool page_is_known(StreamCore *core, StreamId id) {
+  Known its = {.core = core, .id = id};
+  stream_library_read(core->lib, is_known, &its);
+  return its.known;
+}
+
 static bool refresh_page(StreamAsk *ask, AzaError *error) {
   StreamId id = *STREAM_WITH(StreamId, ask);
-  if (!stream_fetch_page(ask->core, id, ask->cancel, error)) return false;
+  AzaError why = {0};
+  // Not being signed in to Spotify only matters while there's nothing to show.
+  if (!stream_fetch_page(ask->core, id, ask->cancel, &why)) return (stream_is_signed_out(&why) && page_is_known(ask->core, id)) || aza_failed_with(error, why);
   // Nobody to ask for your own music: what isn't here isn't coming.
-  if (!aza_starts(stream_str(id), AZA_STR("local:"))) return true;
-  Known its = {.core = ask->core, .id = id};
-  stream_library_read(ask->core->lib, is_known, &its);
-  return its.known || stream_fail_not_found(error);
+  return !aza_starts(stream_str(id), AZA_STR("local:")) || page_is_known(ask->core, id) || stream_fail_not_found(error);
 }
 
 StreamTicket stream_page_refresh(StreamPageFeed *page, StreamDone done, void *context) {

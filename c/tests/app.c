@@ -1,8 +1,10 @@
 // What the core works out by itself, against the Rust's own answers (tests/core/vectors, written by oracle/app).
 #include "tests/test.h"
 
+#include <time.h>
 #include <unistd.h>
 
+#include "app/held.h"
 #include "app/lists.h"
 #include "crypto/blake3.h"
 
@@ -418,6 +420,285 @@ static void the_same_schema(void) {
   aza_arena_free(&arena);
 }
 
+// ---- what your lists hold -----------------------------------------------------------------------------
+
+static uint64_t held_dice = 11;
+static uint64_t roll(uint64_t below) {
+  held_dice = held_dice * 6364136223846793005u + 1442695040888963407u;
+  return (held_dice >> 33) % below;
+}
+
+static const char *const SOME_WORDS[] = {"Neon",   "Coast", "Tunnel", "Kanye", "West",  "Night", "Drive", "Beyoncé", "Édith", "Straße", "東京",  "K.ONE", "don't", "Runaway", "Mercy",
+                                         "Bound",  "2",     "Lights", "Late",  "Live",  "Remix", "The",   "Dusk",    "Lumen", "Ada",    "Field", "Juno",  "Œuvre", "сердце",  "Glow"};
+
+static const char *some_text(AzaArena *arena, uint64_t most) {
+  AzaBuf buf = {0};
+  for (uint64_t i = 0, count = 1 + roll(most); i < count; i++) aza_add_format(&buf, "%s%s", i ? " " : "", SOME_WORDS[roll(sizeof SOME_WORDS / sizeof *SOME_WORDS)]);
+  const char *text = aza_put_text(arena, aza_all(&buf));
+  aza_free(&buf);
+  return text;
+}
+
+static StreamStreamed some_song(AzaArena *arena, uint64_t n) {
+  uint64_t album = roll(60);
+  uint64_t by = album % 40;
+  uint64_t also = roll(40);
+  StreamCredit *artists = AZA_PUTS(arena, StreamCredit, 2);
+  artists[0] = (StreamCredit){stream_id_format("spotify:artist:a%llu", by), aza_put_format(arena, "%s %llu", SOME_WORDS[by % 30], by).at};
+  artists[1] = (StreamCredit){stream_id_format("spotify:artist:a%llu", also), aza_put_format(arena, "%s %llu", SOME_WORDS[also % 30], also).at};
+  return (StreamStreamed){
+      .id = stream_id_format("spotify:track:t%llu", n),
+      .title = some_text(arena, 4),
+      .artist = artists[0].name,
+      .artist_id = artists[0].id,
+      .artists = artists,
+      .artist_count = 1 + (uint32_t)roll(2),
+      .album = aza_put_format(arena, "%s %llu", SOME_WORDS[album % 30], album).at,
+      .album_id = stream_id_format("spotify:album:b%llu", album),
+      .duration_ms = 1000,
+  };
+}
+
+typedef struct {
+  StreamHeld *held;
+  const char *query;
+  StreamFilter filter;
+  AzaArena arena;
+  StreamItemList found;
+} Finding;
+
+static bool find_held(AzaDb *db, void *context) {
+  Finding *its = context;
+  stream_held_search(its->held, db, &its->arena, its->query, its->filter, 0, 1 << 20, &its->found);
+  return aza_db_good(db);
+}
+
+static int by_id(const void *a, const void *b) {
+  StreamId x = ((const StreamItem *)a)->id;
+  StreamId y = ((const StreamItem *)b)->id;
+  return x < y ? -1 : x > y;
+}
+
+static void same_held(StreamLibrary *lib, StreamHeld *kept, StreamHeld *fresh) {
+  static const char *const queries[] = {"kanye", "west 3", "\"night drive\"", "neon -coast", "beyonce", "k.one", "dus", "a", "lumen 23", "東京"};
+  for (size_t i = 0; i < sizeof queries / sizeof *queries; i++) {
+    for (int filter = STREAM_FIND_SONGS; filter <= STREAM_FIND_ARTISTS; filter++) {
+      Finding a = {.held = kept, .query = queries[i], .filter = (StreamFilter)filter};
+      Finding b = {.held = fresh, .query = queries[i], .filter = (StreamFilter)filter};
+      CHECK(stream_library_read(lib, find_held, &a) && stream_library_read(lib, find_held, &b));
+      CHECK_INT(a.found.count, b.found.count);
+      // The same things: of those equally good, which come first is chance.
+      if (a.found.count == b.found.count && a.found.count && a.found.count < 128) {
+        qsort(a.found.items, a.found.count, sizeof(StreamItem), by_id);
+        qsort(b.found.items, b.found.count, sizeof(StreamItem), by_id);
+        for (size_t k = 0; k < a.found.count; k++) CHECK(a.found.items[k].id == b.found.items[k].id && strcmp(a.found.items[k].title, b.found.items[k].title) == 0);
+      }
+      free(a.found.items);
+      free(b.found.items);
+      aza_arena_free(&a.arena);
+      aza_arena_free(&b.arena);
+    }
+  }
+}
+
+static void nothing_told(void *context) {
+  (void)context;
+}
+
+static bool write_entry(AzaTx *tx, void *context) {
+  uint64_t *n = context;
+  char id[32];
+  char song[256];
+  snprintf(id, sizeof id, "mine/k%llu", n[0]);
+  snprintf(song, sizeof song, "{\"key\":\"k%llu\",\"title\":\"x\",\"artist\":\"y\",\"spotify\":\"spotify:track:t%llu\"}", n[0], n[1]);
+  if (n[2]) aza_erase(tx, "entries", aza_str(id));
+  else aza_insert(tx, "entries", aza_str(id), (AzaSet[]){{"position", v_text("V")}, {"song", v_text(song)}}, 2);
+  return aza_db_good(aza_tx_db(tx));
+}
+
+// One change of the kinds there are.
+static void change_library(StreamLibrary *lib) {
+  AzaArena arena = {0};
+  StreamListRow list = {.item = {.id = stream_id_format("spotify:playlist:l%llu", roll(6)), .kind = STREAM_PLAYLIST, .source = STREAM_SPOTIFY, .title = "L", .subtitle = "x"}, .snapshot = "s"};
+  switch (roll(7)) {
+    case 0:
+    case 1: {
+      StreamStreamed rows[20];
+      for (int i = 0; i < 20; i++) rows[i] = some_song(&arena, roll(400));
+      stream_library_streamed(lib, rows, 20);
+      break;
+    }
+    case 2:
+    case 3: {
+      // Its songs are written first, as they always are.
+      StreamId songs[50];
+      StreamStreamed rows[50];
+      size_t count = roll(50);
+      for (size_t i = 0; i < count; i++) {
+        rows[i] = some_song(&arena, roll(400));
+        songs[i] = rows[i].id;
+      }
+      stream_library_streamed(lib, rows, count);
+      stream_library_set_list_songs(lib, &list, songs, count);
+      break;
+    }
+    case 4: {
+      StreamListRows lists = {0};
+      for (uint64_t i = 0, count = roll(6); i < count; i++) {
+        list.item.id = stream_id_format("spotify:playlist:l%llu", i);
+        AZA_PUSH(&lists, list);
+      }
+      stream_library_save_lists(lib, "spotify:", &lists);
+      free(lists.items);
+      break;
+    }
+    case 5: {
+      StreamAlbumRow album = {.item = {.id = stream_id_format("spotify:album:b%llu", roll(60)), .kind = STREAM_ALBUM, .source = STREAM_SPOTIFY, .title = "Saved", .subtitle = "x"}};
+      stream_library_put_album(lib, &album, roll(2) ? STREAM_SAVED : STREAM_NOT_SAVED);
+      break;
+    }
+    default: {
+      uint64_t n[] = {roll(30), roll(400), roll(3) == 0};
+      stream_library_share(lib, write_entry, n);
+      break;
+    }
+  }
+  aza_arena_free(&arena);
+}
+
+static StreamLibrary *new_library(char path[static 32], AzaError *error) {
+  snprintf(path, 32, "/tmp/stream-held-XXXXXX");
+  if (!mkdtemp(path)) abort();
+  AzaBuf file = {0};
+  aza_add_format(&file, "%s/stream.db", path);
+  StreamLibrary *lib = stream_library_open(file.at, path);
+  CHECK(aza_sync_ready(lib->sync, error));
+  aza_free(&file);
+  return lib;
+}
+
+// Kept up from the rows that changed, it's what it would be if it were made anew.
+static void what_your_lists_hold_is_kept_up(void) {
+  char path[32];
+  AzaError error = {0};
+  StreamLibrary *lib = new_library(path, &error);
+  StreamHeld *kept = stream_held_new();
+  AzaWatch *watch = aza_watch_new(lib->store, nothing_told, NULL);
+  for (int i = 0; i < 4; i++) aza_watch_rows(watch, stream_held_tables[i]);
+  CHECK(stream_held_build(kept, lib, NULL));
+  for (int round = 0; round < 48; round++) {
+    for (uint64_t i = 0, count = 1 + roll(12); i < count; i++) change_library(lib);
+    AzaRow *rows;
+    size_t count;
+    CHECK(aza_watch_take(watch, &rows, &count));
+    CHECK(stream_held_take(kept, lib, rows, count, NULL));
+    free(rows);
+    StreamHeld *fresh = stream_held_new();
+    CHECK(stream_held_build(fresh, lib, NULL));
+    CHECK_INT(stream_held_size(kept).songs, stream_held_size(fresh).songs);
+    CHECK_INT(stream_held_size(kept).others, stream_held_size(fresh).others);
+    same_held(lib, kept, fresh);
+    stream_held_free(fresh);
+  }
+  CHECK(stream_held_size(kept).songs > 20);
+  aza_watch_free(watch);
+  stream_held_free(kept);
+  stream_library_close(lib);
+  aza_remove_tree(path);
+}
+
+typedef struct {
+  int songs;
+} Filling;
+
+static bool fill_library(AzaDb *db, void *context) {
+  const Filling *its = context;
+  AzaArena arena = {0};
+  for (int l = 0; l * 200 < its->songs; l++) {
+    aza_sql(db, "INSERT INTO lists (id, name, saved) VALUES (?1, 'L', 1)", "s", stream_str(stream_id_format("spotify:playlist:l%d", l)));
+  }
+  for (int n = 0; n < its->songs; n++) {
+    uint64_t by = roll((uint64_t)its->songs / 10);
+    AzaStr artist = aza_put_format(&arena, "%s %s %llu", SOME_WORDS[by % 30], SOME_WORDS[by / 30 % 30], by);
+    AzaStr title = aza_put_format(&arena, "%s %d", some_text(&arena, 4), n);
+    AzaStr album = aza_put_format(&arena, "%s %llu", SOME_WORDS[by % 7], by);
+    AzaStr id = aza_put_format(&arena, "spotify:track:%022d", n);
+    SQL_RUN(db,
+            "INSERT INTO tracks (id, source, title, artist, artist_id, album, album_id, added, k_title, k_artist, k_album) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, 1, lower(?2), lower(?3), lower(?5))",
+            v_str(id), v_str(title), v_str(artist), v_str(aza_put_format(&arena, "spotify:artist:%022llu", by)), v_str(album), v_str(aza_put_format(&arena, "spotify:album:%022llu", by)));
+    SQL_RUN(db, "INSERT INTO list_songs VALUES (?1, ?2, ?3)", v_str(aza_put_format(&arena, "spotify:playlist:l%d", n / 200)), v_int(n % 200), v_str(id));
+    if (n % 1024 == 0) aza_arena_free(&arena);
+  }
+  aza_arena_free(&arena);
+  return aza_db_good(db);
+}
+
+static uint64_t nanoseconds(void) {
+  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+static int by_time(const void *a, const void *b) {
+  return *(const uint64_t *)a < *(const uint64_t *)b ? -1 : 1;
+}
+
+typedef struct {
+  Finding finding;
+  uint64_t took;
+} Keystroke;
+
+// As a search does it: what's saved, then what the lists hold.
+static bool type_key(AzaDb *db, void *context) {
+  Keystroke *its = context;
+  Finding *f = &its->finding;
+  uint64_t since = nanoseconds();
+  stream_db_search(db, &f->arena, f->query, STREAM_FIND_ALL, 40, &f->found);
+  stream_held_search(f->held, db, &f->arena, f->query, STREAM_FIND_ALL, 0, 40, &f->found);
+  its->took = nanoseconds() - since;
+  return aza_db_good(db);
+}
+
+static void time_keystrokes(int songs) {
+  static const char *const typed[] = {"kanye west runaway", "neon coast tunnel", "beyoncé", "the night 7", "dusk lumen 3", "a", "東京 k.one"};
+  char path[32];
+  AzaError error = {0};
+  StreamLibrary *lib = new_library(path, &error);
+  Filling filling = {.songs = songs};
+  CHECK(stream_library_write(lib, fill_library, &filling));
+  StreamHeld *held = stream_held_new();
+  uint64_t since = nanoseconds();
+  CHECK(stream_held_build(held, lib, NULL));
+  double built = (double)(nanoseconds() - since) / 1e6;
+  uint64_t times[512];
+  size_t count = 0;
+  for (int round = 0; round < 3; round++) {
+    for (size_t i = 0; i < sizeof typed / sizeof *typed; i++) {
+      for (size_t length = 1; length <= strlen(typed[i]) && count < 512; length++) {
+        char query[64];
+        snprintf(query, sizeof query, "%.*s", (int)length, typed[i]);
+        if (!aza_is_utf8(aza_str(query))) continue;
+        Keystroke key = {.finding = {.held = held, .query = query}};
+        CHECK(stream_library_read(lib, type_key, &key));
+        free(key.finding.found.items);
+        aza_arena_free(&key.finding.arena);
+        times[count++] = key.took;
+      }
+    }
+  }
+  qsort(times, count, sizeof *times, by_time);
+  StreamHeldSize size = stream_held_size(held);
+  CHECK_INT(size.songs, songs);
+  printf("%d songs, %zu albums and artists: a keystroke %.2f ms, at worst %.2f ms (of %zu); made in %.0f ms; %.1f MB\n", songs, size.others, (double)times[count / 2] / 1e6,
+         (double)times[count - 1] / 1e6, count, built, (double)size.bytes / 1e6);
+  stream_held_free(held);
+  stream_library_close(lib);
+  aza_remove_tree(path);
+}
+
+static void every_keystroke(void) {
+  time_keystrokes(4000);
+  time_keystrokes(100000);
+}
+
 int main(void) {
   RUN(names);
   RUN(matching);
@@ -427,5 +708,7 @@ int main(void) {
   RUN(nonsense);
   RUN(the_same_schema);
   RUN(a_library_of_the_rust);
+  RUN(what_your_lists_hold_is_kept_up);
+  RUN(every_keystroke);
   return DONE();
 }

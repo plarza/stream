@@ -16,6 +16,7 @@
 #include "../services/services.h"
 #include "../sound/sound.h"
 #include "account/aza.h"
+#include "held.h"
 #include "lists.h"
 
 // ---- asking (deliver.c) ----------------------------------------------------------------------------------
@@ -68,6 +69,7 @@ void stream_delivery_close(StreamCore *core);  // nothing comes after this
 
 // The errors that mean something to the app beside their words.
 bool stream_fail_signed_out(AzaError *error);  // to Spotify; false
+bool stream_is_signed_out(const AzaError *error);
 bool stream_fail_not_found(AzaError *error);
 bool stream_fail_other_account(AzaError *error);
 StreamError stream_answer_of(AzaError *error);  // and puts its message into words for people
@@ -274,6 +276,7 @@ typedef struct StreamSearching StreamSearching;
 StreamSearching *stream_searching_new(void);
 void stream_searching_free(StreamSearching *searching);
 void stream_watch_picked(StreamCore *core);
+void stream_begin_held(StreamCore *core);  // behind the first screens
 
 // ---- lyrics (lyrics.c) and what the app before left (before.c) ---------------------------------------------------------
 
@@ -332,6 +335,10 @@ struct StreamCore {
   _Atomic uint64_t autoplay_after;  // the entry autoplay last looked for others after
   _Atomic uint64_t refreshed;  // when the services were last asked for the library, in ticks
   AzaWatch *picked_watch;
+  StreamHeld *held;       // what's in your lists, to be searched
+  AzaWatch *held_watch;
+  bool held_built;        // for `held_again` alone
+  StreamAgain held_again;
   StreamAgain picked_again;
   StreamAgain scrobbles_again;
 };

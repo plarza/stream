@@ -47,6 +47,10 @@ bool stream_fail_signed_out(AzaError *error) {
   return aza_failed_with(error, (AzaError){.problem = AZA_FAILED, .status = NOT_SIGNED_IN, .message = "Not signed in to Spotify"});
 }
 
+bool stream_is_signed_out(const AzaError *error) {
+  return error->problem == AZA_FAILED && error->status == NOT_SIGNED_IN;
+}
+
 bool stream_fail_other_account(AzaError *error) {
   return aza_failed_with(error, (AzaError){.problem = AZA_FAILED, .status = OTHER_ACCOUNT, .message = "Another account"});
 }
@@ -56,7 +60,7 @@ bool stream_fail_not_found(AzaError *error) {
 }
 
 StreamError stream_answer_of(AzaError *error) {
-  if (error->problem == AZA_FAILED && error->status == NOT_SIGNED_IN) return STREAM_NOT_SIGNED_IN;
+  if (stream_is_signed_out(error)) return STREAM_NOT_SIGNED_IN;
   if (error->problem == AZA_FAILED && error->status == OTHER_ACCOUNT) return STREAM_OTHER_ACCOUNT;
   // What the network says of it is for the log, with its addresses.
   if (error->problem == AZA_NO_NETWORK) snprintf(error->message, sizeof error->message, "No connection");

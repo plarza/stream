@@ -362,7 +362,10 @@ bool stream_fetch_library(StreamCore *core, bool force, AzaCancel *cancel, AzaEr
   if (stream_cloud_signed_in(core->cloud) && stream_is_on(core, STREAM_SOUNDCLOUD) && !stream_fetch_cloud_library(core, cancel, NULL)) {
     aza_log("SoundCloud's library couldn't be read");
   }
-  bool good = !stream_is_on(core, STREAM_SPOTIFY) || fetch_spotify(core, cancel, error);
+  AzaError why = {0};
+  bool good = !stream_is_on(core, STREAM_SPOTIFY) || fetch_spotify(core, cancel, &why);
+  // Without a sign-in there's nothing to ask: only who asked for it hears of that.
+  good = good || (!force && stream_is_signed_out(&why)) || aza_failed_with(error, why);
   stream_sync_playlists(core, cancel);
   start_ahead(core);
   return good;

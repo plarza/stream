@@ -6,6 +6,7 @@
 // Spotify's own results left out: a release with an ISRC is looked for there by it.
 #include "core.h"
 
+#include <pthread/qos.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -92,6 +93,8 @@ static bool read_here(AzaDb *db, void *context) {
   }
   stream_db_copy_ids(db, &its->copies);
   stream_db_search(db, its->arena, its->query, its->filter, HERE, &all);
+  // Below what you saved or made: the rest of what your lists hold.
+  stream_held_search(its->core->held, db, its->arena, its->query, its->filter, off, HERE, &all);
   for (size_t i = 0; i < all.count; i++) {
     if (!(off >> all.items[i].source & 1) && !has_id(&its->copies, all.items[i].id)) AZA_PUSH(&its->found, all.items[i]);
   }
@@ -768,6 +771,28 @@ void stream_search_close(StreamSearch *its) {
   ask->with = its;
   ask->quiet = true;
   stream_ask_go(ask, stop_search);
+}
+
+// ---- what your lists hold ----------------------------------------------------------------------------
+
+static void keep_held(StreamCore *core) {
+  AzaRow *rows;
+  size_t count;
+  pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+  bool known = aza_watch_take(core->held_watch, &rows, &count) && core->held_built;
+  if (known && count) known = stream_held_take(core->held, core->lib, rows, count, core->life);
+  if (!known) known = stream_held_build(core->held, core->lib, core->life);
+  core->held_built = known;
+  free(rows);
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+}
+
+void stream_begin_held(StreamCore *core) {
+  if (core->held_watch) return;
+  stream_again_init(&core->held_again, core, 256, keep_held);
+  core->held_watch = aza_watch_new(core->lib->store, stream_again_raise, &core->held_again);
+  for (int i = 0; i < 4; i++) aza_watch_rows(core->held_watch, stream_held_tables[i]);
+  stream_again_raise(&core->held_again);
 }
 
 // ---- what was picked from the results ---------------------------------------------------------------
