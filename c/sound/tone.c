@@ -48,6 +48,7 @@ static Limiter limiter_for(uint32_t rate) {
 }
 
 static float too_loud(float sample) {
+#pragma STDC FP_CONTRACT OFF
   float over = 20.0f * log10f(fmaxf(fabsf(sample), FLT_MIN)) - THRESHOLD;
   if (2.0f * over < -KNEE) return 0;
   if (fabsf(2.0f * over) > KNEE) return over;
@@ -56,6 +57,7 @@ static float too_loud(float sample) {
 }
 
 static void limit(Limiter *limiter, float *stereo, size_t frames) {
+#pragma STDC FP_CONTRACT OFF
   for (size_t i = 0; i < frames * 2; i++) {
     int c = i & 1;
     // Quiet, and nothing held down: most of a song.

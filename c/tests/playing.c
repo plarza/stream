@@ -1,0 +1,834 @@
+// What is heard: gapless, on the frame, and through whatever happens to the queue, the network or the device.
+// The songs are the recording in tests/library/Gapless, cut in three; the ear is this program's own.
+#include "tests/test.h"
+
+#include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
+
+#include "sound/inside.h"
+
+enum { CUT1 = 32003, CUT2 = 60001, CUT3 = 88200 };
+
+// The left channel's frame `i`.
+static float wave(double i, double rate) {
+  double t = i / rate * 2 * M_PI;
+  return (float)(0.3 * sin(443 * t) + 0.2 * sin(997 * t + 0.5));
+}
+
+// ---- songs, and where they come from ---------------------------------------------------------------
+
+typedef struct {
+  StreamPlaying *playing;
+  _Atomic uint32_t breaks_after;  // the next song opened loses its connection after so many bytes
+  _Atomic uint32_t opened;
+  _Atomic uint32_t left_at;       // where an episode was left
+  _Atomic uint32_t prepared;
+  pthread_mutex_t lock;
+  AzaBuf said;       // the events, a letter each
+  AzaBuf failed;     // the last message
+  AzaBuf saved;
+  uint32_t index;
+  uint32_t ms;
+  char finished[32];
+} Fake;
+
+typedef struct {
+  StreamBytes bytes;
+  StreamBytes *file;
+  uint32_t left;
+  bool breaks;
+} Breaking;
+
+static ptrdiff_t breaking_read(StreamBytes *bytes, void *out, size_t length, AzaError *error) {
+  Breaking *breaking = (Breaking *)bytes;
+  if (breaking->breaks && breaking->left == 0) {
+    aza_fail(error, AZA_NO_NETWORK, "lost the connection to Spotify");
+    return -1;
+  }
+  if (breaking->breaks && length > breaking->left) length = breaking->left;
+  ptrdiff_t got = breaking->file->read(breaking->file, out, length > 4096 ? 4096 : length, error);
+  if (breaking->breaks && got > 0) breaking->left -= (uint32_t)got;
+  return got;
+}
+
+static bool breaking_seek(StreamBytes *bytes, uint64_t to) {
+  Breaking *breaking = (Breaking *)bytes;
+  return breaking->file->seek(breaking->file, to);
+}
+
+static uint64_t breaking_length(StreamBytes *bytes) {
+  Breaking *breaking = (Breaking *)bytes;
+  return breaking->file->length(breaking->file);
+}
+
+static void breaking_close(StreamBytes *bytes) {
+  Breaking *breaking = (Breaking *)bytes;
+  breaking->file->close(breaking->file);
+  free(breaking);
+}
+
+static bool fake_open(void *context, const StreamTrack *track, StreamOpened *opened, AzaCancel *cancel, AzaError *error) {
+  Fake *fake = context;
+  atomic_fetch_add(&fake->opened, 1);
+  // A song that never comes.
+  if (strcmp(track->title, "never") == 0) {
+    while (aza_sleep(cancel, 1 << 10)) {
+    }
+    return aza_fail(error, AZA_CANCELLED, "nobody waits");
+  }
+  if (strcmp(track->title, "gone") == 0) return aza_fail(error, AZA_MISSING, "the file of “gone” isn't there");
+  char path[256];
+  const char *dot = strchr(track->title, '.');
+  snprintf(path, sizeof path, "../tests/library/%s/%s", dot[1] == ' ' ? "Music" : "Gapless", track->title);
+  Breaking *breaking = AZA_NEW(Breaking);
+  breaking->bytes = (StreamBytes){breaking_read, breaking_seek, breaking_length, breaking_close};
+  breaking->file = stream_open_file(path, error);
+  if (!breaking->file) {
+    free(breaking);
+    return false;
+  }
+  breaking->left = atomic_exchange(&fake->breaks_after, 0);
+  breaking->breaks = breaking->left > 0;
+  strlcpy(opened->extension, strrchr(track->title, '.') + 1, sizeof opened->extension);
+  opened->bytes = &breaking->bytes;
+  opened->gain = stream_gain_none;
+  return true;
+}
+
+static void fake_prepare(void *context, const StreamTrack *track) {
+  (void)track;
+  atomic_fetch_add(&((Fake *)context)->prepared, 1);
+}
+
+static uint32_t fake_starts_at(void *context, const StreamTrack *track) {
+  return stream_is_episode(track) ? atomic_load(&((Fake *)context)->left_at) : 0;
+}
+
+static void fake_tell(void *context, const StreamEvent *event) {
+  static const char LETTERS[] = {'.', 'b', 'c', 'h', 'q', 'p', 'f', '!'};
+  Fake *fake = context;
+  pthread_mutex_lock(&fake->lock);
+  if (event->kind != STREAM_EVENT_CHANGED && event->kind != STREAM_EVENT_PLACE) aza_add_byte(&fake->said, (uint8_t)LETTERS[event->kind]);
+  if (event->kind == STREAM_EVENT_FAILED) {
+    aza_clear(&fake->failed);
+    aza_add_text(&fake->failed, event->message);
+  }
+  if (event->kind == STREAM_EVENT_QUEUE) {
+    aza_clear(&fake->saved);
+    aza_add(&fake->saved, event->saved);
+  }
+  if (event->kind == STREAM_EVENT_PLACE) {
+    fake->index = event->index;
+    fake->ms = event->ms;
+  }
+  if (event->kind == STREAM_EVENT_FINISHED) strlcpy(fake->finished, event->track->title, sizeof fake->finished);
+  pthread_mutex_unlock(&fake->lock);
+}
+
+static Fake *fake_new(void) {
+  Fake *fake = AZA_NEW(Fake);
+  pthread_mutex_init(&fake->lock, NULL);
+  StreamSupply supply = {fake, fake_open, fake_prepare, fake_starts_at};
+  fake->playing = stream_playing_new(&supply, fake_tell, fake);
+  return fake;
+}
+
+static void fake_free(Fake *fake) {
+  stream_playing_free(fake->playing);
+  aza_free(&fake->said);
+  aza_free(&fake->failed);
+  aza_free(&fake->saved);
+  pthread_mutex_destroy(&fake->lock);
+  free(fake);
+}
+
+static bool said(Fake *fake, const char *what) {
+  pthread_mutex_lock(&fake->lock);
+  bool there = aza_find(aza_all(&fake->said), aza_str(what)) >= 0;
+  pthread_mutex_unlock(&fake->lock);
+  return there;
+}
+
+static const StreamTrack *song_with_id(const char *id, const char *title, uint32_t ms) {
+  return stream_track_copy(&(StreamTrack){.id = stream_id(id), .source = stream_source_of(stream_id(id)), .title = title, .artist = "", .album = "", .quality = "", .duration_ms = ms});
+}
+
+static const StreamTrack *song(const char *title, uint32_t ms) {
+  char id[128];
+  snprintf(id, sizeof id, "local:track:%s", title);
+  return song_with_id(id, title, ms);
+}
+
+// "flac1.flac", and the two after it.
+static void three(const char *format, const char *ending, const StreamTrack *out[3]) {
+  static const uint32_t LENGTHS[3] = {726, 635, 640};
+  for (int i = 0; i < 3; i++) {
+    char title[32];
+    snprintf(title, sizeof title, "%s%d.%s", format, i + 1, ending);
+    out[i] = song(title, LENGTHS[i]);
+  }
+}
+
+static void let_go(const StreamTrack *const *tracks, size_t count) {
+  for (size_t i = 0; i < count; i++) aza_snap_drop(tracks[i]);
+}
+
+static void play(Fake *fake, const StreamTrack *const *tracks, size_t count) {
+  stream_playing_play(fake->playing, tracks, count, 0, NULL, 0, false);
+}
+
+// ---- the ear --------------------------------------------------------------------------------------
+
+typedef AZA_LIST(float) Ear;
+
+static uint32_t pull(Fake *fake, Ear *ear, uint32_t frames) {
+  float left[4096];
+  float right[4096];
+  uint32_t got = stream_playing_render(fake->playing, left, right, frames);
+  for (uint32_t i = 0; i < got; i++) AZA_PUSH(ear, left[i]);
+  return got;
+}
+
+static bool in_time(uint64_t until) {
+  aza_sleep(NULL, 1);
+  return aza_ticks_ms() < until;
+}
+
+// Hears so many frames, waiting for them.
+static void hear(Fake *fake, Ear *ear, size_t frames) {
+  uint64_t until = aza_ticks_ms() + (16 << 10);
+  while (frames) {
+    uint32_t got = pull(fake, ear, frames < 512 ? (uint32_t)frames : 512);
+    frames -= got;
+    if (got || in_time(until)) continue;
+    CHECK_STR(AZA_STR("the sound stopped"), "it went on");
+    return;
+  }
+}
+
+static StreamPlayer state(Fake *fake) {
+  const StreamPlayer *player = aza_look(stream_playing_state(fake->playing));
+  StreamPlayer copy = *player;
+  aza_snap_drop(player);
+  return copy;
+}
+
+// All there is until the player stops.
+static void hear_out(Fake *fake, Ear *ear) {
+  uint64_t until = aza_ticks_ms() + (32 << 10);
+  while (state(fake).status != STREAM_STOPPED) {
+    while (pull(fake, ear, 512)) {
+    }
+    if (in_time(until)) continue;
+    CHECK_STR(AZA_STR("the queue goes on"), "it ended");
+    return;
+  }
+}
+
+#define UNTIL(what)                                                    \
+  do {                                                                 \
+    uint64_t until_ = aza_ticks_ms() + (8 << 10);                      \
+    while (!(what) && in_time(until_)) {                               \
+    }                                                                  \
+    CHECK(what);                                                       \
+  } while (0)
+
+static bool plays(Fake *fake, const char *title) {
+  const StreamPlayer *player = aza_look(stream_playing_state(fake->playing));
+  bool same = player->track && strcmp(player->track->title, title) == 0;
+  aza_snap_drop(player);
+  return same;
+}
+
+static float worst(const Ear *ear, size_t at, size_t from, size_t count) {
+  float most = 0;
+  for (size_t i = 0; i < count; i++) most = fmaxf(most, fabsf(ear->items[at + i] - wave((double)(from + i), 44100)));
+  return most;
+}
+
+// ---- what is heard --------------------------------------------------------------------------------
+
+static void an_album_cut_from_one_recording_is_heard_as_the_recording(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  three("flac", "flac", songs);
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, songs, 3);
+  hear_out(fake, &ear);
+  CHECK_INT(ear.count, CUT3);
+  if (ear.count == CUT3) CHECK(worst(&ear, 512, 512, CUT3 - 512) < 1.0f / 32000);
+  UNTIL(said(fake, "bcf"));
+  CHECK_STR(aza_str(fake->finished), "flac3.flac");
+  // On a device with another rate the seams are as smooth as the rest, and every frame is at its place.
+  ear.count = 0;
+  stream_playing_set_device(fake->playing, 48000, 0);
+  play(fake, songs, 3);
+  hear_out(fake, &ear);
+  CHECK_INT(ear.count, 96000);
+  float most = 0;
+  for (size_t i = 1024; i + 1024 < ear.count; i++) most = fmaxf(most, fabsf(ear.items[i] - wave((double)i, 48000)));
+  CHECK(most < 1.0f / 32000);
+  free(ear.items);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void songs_change_on_the_frame_and_the_place_is_what_is_heard(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  three("mp3", "mp3", songs);
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, songs, 3);
+  hear(fake, &ear, 22050);
+  uint32_t ms = stream_playing_position(fake->playing);
+  CHECK(ms >= 498 && ms <= 502);
+  hear(fake, &ear, CUT1 - 22050 - 64);
+  CHECK(plays(fake, "mp31.mp3"));
+  hear(fake, &ear, 2048);
+  UNTIL(plays(fake, "mp32.mp3"));
+  CHECK(stream_playing_position(fake->playing) < 60);
+  // Over AirPlay it's heard later than it's taken.
+  stream_playing_set_device(fake->playing, 44100, 40);
+  CHECK(stream_playing_position(fake->playing) < 20);
+  free(ear.items);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static uint32_t shown(Fake *fake, char *titles, size_t size, bool added) {
+  const StreamQueue *queue = aza_look(stream_playing_queue(fake->playing));
+  uint32_t count = added ? queue->up_next_count : queue->context_count;
+  const StreamQueued *all = added ? queue->up_next : queue->context;
+  titles[0] = 0;
+  for (uint32_t i = 0; i < count; i++) {
+    strlcat(titles, all[i].track->title, size);
+    strlcat(titles, " ", size);
+  }
+  aza_snap_drop(queue);
+  return count;
+}
+
+static bool shows(Fake *fake, const char *added, const char *rest) {
+  char titles[256];
+  shown(fake, titles, sizeof titles, true);
+  if (strcmp(titles, added) != 0) return false;
+  shown(fake, titles, sizeof titles, false);
+  return strcmp(titles, rest) == 0;
+}
+
+static void an_album_plays_in_order_and_the_queue_works(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  const StreamTrack *others[3];
+  three("flac", "flac", songs);
+  three("wav", "wav", others);
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_play(fake->playing, songs, 3, 0, "The Recording", stream_id("local:album:1"), false);
+  CHECK(plays(fake, "flac1.flac"));
+  StreamPlayer now = state(fake);
+  CHECK_INT(now.status, STREAM_PLAYING);
+  CHECK_INT(now.context_id, stream_id("local:album:1"));
+  CHECK(now.before == NULL && now.after == songs[1]);
+  hear(fake, &ear, 1000);
+  UNTIL(shows(fake, "", "flac2.flac flac3.flac "));
+  // Play Next goes before the rest of the album, Play Later after anything added.
+  stream_playing_play_later(fake->playing, &others[0], 1);
+  stream_playing_play_next(fake->playing, &others[1], 1);
+  UNTIL(shows(fake, "wav2.wav wav1.wav ", "flac2.flac flac3.flac "));
+  stream_playing_next(fake->playing);
+  CHECK(plays(fake, "wav2.wav"));
+  stream_playing_pause(fake->playing);
+  CHECK_INT(state(fake).status, STREAM_PAUSED);
+  stream_playing_resume(fake->playing);
+  CHECK_INT(state(fake).status, STREAM_PLAYING);
+  stream_playing_previous(fake->playing);
+  CHECK(plays(fake, "flac1.flac"));
+  stream_playing_toggle(fake->playing);
+  CHECK_INT(state(fake).status, STREAM_PAUSED);
+  UNTIL(shows(fake, "wav2.wav wav1.wav ", "flac2.flac flac3.flac "));
+  // A jump to a row, and out again.
+  const StreamQueue *queue = aza_look(stream_playing_queue(fake->playing));
+  uint64_t last = queue->context[1].key;
+  aza_snap_drop(queue);
+  stream_playing_jump(fake->playing, last);
+  CHECK(plays(fake, "flac3.flac"));
+  stream_playing_back(fake->playing);
+  CHECK(plays(fake, "flac2.flac"));
+  stream_playing_next(fake->playing);
+  stream_playing_next(fake->playing);
+  CHECK_INT(state(fake).status, STREAM_STOPPED);
+  free(ear.items);
+  let_go(songs, 3);
+  let_go(others, 3);
+  fake_free(fake);
+}
+
+static void a_song_added_at_the_last_moment_is_still_next(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  three("flac", "flac", songs);
+  const StreamTrack *late = song("wav3.wav", 640);
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, songs, 3);
+  // All three are decoded long before the first ends: the ring holds ten seconds.
+  hear(fake, &ear, CUT1 - 1000);
+  UNTIL(atomic_load(&fake->opened) == 3);
+  stream_playing_play_next(fake->playing, &late, 1);
+  hear(fake, &ear, 1000 + CUT3 - CUT2);
+  // The third part of the recording, from its first frame, right after the first.
+  CHECK(worst(&ear, CUT1, CUT2, CUT3 - CUT2) < 1.0f / 32000);
+  hear_out(fake, &ear);
+  CHECK_INT(ear.count, CUT3 + CUT3 - CUT2);
+  // Repeat, asked for in a song's last moment, plays it again.
+  ear.count = 0;
+  play(fake, songs, 3);
+  hear(fake, &ear, CUT1 - 1000);
+  stream_playing_set_repeat(fake->playing, true);
+  hear(fake, &ear, 1000 + 20000);
+  CHECK(plays(fake, "flac1.flac"));
+  CHECK(worst(&ear, CUT1, 0, 20000) < 1.0f / 32000);
+  free(ear.items);
+  aza_snap_drop(late);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void a_seek_is_heard_from_that_frame_and_pausing_loses_nothing(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  three("alac", "m4a", songs);
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, songs, 3);
+  hear(fake, &ear, 1000);
+  stream_playing_seek(fake->playing, 500);
+  ear.count = 0;
+  hear(fake, &ear, 6000);
+  // What was playing fades out in 512 frames; then it's the song from half a second in.
+  size_t at = 0;
+  while (at < 700 && worst(&ear, at + 3000, 22050 + 3000, 2000) > 1e-4f) at++;
+  CHECK(at <= 512);
+  stream_playing_pause(fake->playing);
+  while (pull(fake, &ear, 512)) {
+  }
+  uint32_t place = stream_playing_position(fake->playing);
+  aza_sleep(NULL, 32);
+  CHECK_INT(pull(fake, &ear, 512), 0);
+  CHECK_INT(stream_playing_position(fake->playing), place);
+  stream_playing_seek(fake->playing, 200);
+  CHECK_INT(state(fake).status, STREAM_PAUSED);
+  CHECK_INT(state(fake).position_ms, 200);
+  CHECK_INT(stream_playing_position(fake->playing), 200);
+  stream_playing_resume(fake->playing);
+  ear.count = 0;
+  hear(fake, &ear, 3000);
+  CHECK(worst(&ear, 1000, 8820 + 1000, 2000) < 1e-4f);
+  free(ear.items);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void a_device_with_another_rate_goes_on_from_the_same_place(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  three("flac", "flac", songs);
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, songs, 3);
+  hear(fake, &ear, 22050);
+  // Headphones came out, and AirPlay went on: 48 kHz now.
+  stream_playing_pause(fake->playing);
+  while (pull(fake, &ear, 512)) {
+  }
+  uint32_t place = stream_playing_position(fake->playing);
+  stream_playing_set_device(fake->playing, 48000, 0);
+  CHECK(abs((int)stream_playing_position(fake->playing) - (int)place) <= 1);
+  CHECK_INT(state(fake).status, STREAM_PAUSED);
+  stream_playing_resume(fake->playing);
+  hear(fake, &ear, 4800);
+  CHECK(abs((int)stream_playing_position(fake->playing) - (int)place - 100) <= 2);
+  free(ear.items);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void a_song_that_cant_play_says_why_and_the_next_one_does(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  three("flac", "flac", songs);
+  const StreamTrack *all[3] = {songs[0], song("gone", 1000), songs[2]};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, all, 3);
+  hear_out(fake, &ear);
+  CHECK_INT(ear.count, CUT1 + CUT3 - CUT2);
+  UNTIL(said(fake, "!"));
+  CHECK_STR(aza_all(&fake->failed), "Couldn’t play: the file of “gone” isn't there");
+  // A queue of nothing else ends after five.
+  const StreamTrack *none[8];
+  for (int i = 0; i < 8; i++) none[i] = all[1];
+  atomic_store(&fake->opened, 0);
+  play(fake, none, 8);
+  hear_out(fake, &ear);
+  CHECK_INT(atomic_load(&fake->opened), 5);
+  aza_snap_drop(all[1]);
+  free(ear.items);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void a_connection_that_breaks_mid_song_isnt_heard(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  Ear ear = {0};
+  three("ogg", "ogg", songs);
+  stream_playing_set_device(fake->playing, 44100, 0);
+  atomic_store(&fake->breaks_after, 6000);
+  play(fake, songs, 1);
+  hear_out(fake, &ear);
+  CHECK_INT(ear.count, CUT1);
+  if (ear.count == CUT1) CHECK(worst(&ear, 4096, 4096, CUT1 - 4096 - 2048) < 0.06f);
+  CHECK_INT(atomic_load(&fake->opened), 2);
+  CHECK(!said(fake, "!"));
+  free(ear.items);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void a_song_that_never_comes_is_waited_for_and_left_at_once(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *all[2] = {song("never", 1000), song("flac1.flac", 726)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, all, 2);
+  CHECK(!state(fake).waiting);
+  UNTIL(state(fake).waiting);
+  uint64_t since = aza_ticks_ms();
+  stream_playing_next(fake->playing);
+  CHECK(plays(fake, "flac1.flac"));
+  CHECK(!state(fake).waiting);
+  hear(fake, &ear, 1000);
+  CHECK(aza_ticks_ms() - since < 1000);
+  // And the player goes while one is on its way.
+  play(fake, all, 1);
+  free(ear.items);
+  let_go(all, 2);
+  fake_free(fake);
+}
+
+typedef struct {
+  const StreamTrack *const *tracks;
+  size_t count;
+} Library;
+
+static const StreamTrack *find(void *context, StreamId id) {
+  Library *library = context;
+  for (size_t i = 0; i < library->count; i++) {
+    if (library->tracks[i]->id == id) return aza_snap_hold(library->tracks[i]);
+  }
+  return NULL;
+}
+
+static void it_opens_where_it_was_left(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3];
+  three("flac", "flac", songs);
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_play(fake->playing, songs, 3, 1, "An \"Album\"", stream_id("local:album:1"), false);
+  hear(fake, &ear, 8820);
+  stream_playing_play_next(fake->playing, &songs[0], 1);
+  stream_playing_pause(fake->playing);
+  while (pull(fake, &ear, 512)) {
+  }
+  uint32_t place = stream_playing_position(fake->playing);
+  UNTIL(shows(fake, "flac1.flac ", "flac3.flac "));
+  stream_playing_pause(fake->playing);
+  // It ends with its last word told.
+  StreamPlaying *before = fake->playing;
+  Fake *again = fake_new();
+  stream_playing_free(before);
+  CHECK_STR(aza_all(&fake->saved),
+            "{\"ids\":[\"local:track:flac1.flac\",\"local:track:flac2.flac\",\"local:track:flac1.flac\",\"local:track:flac3.flac\"],"
+            "\"order\":[0,1,4294967295,2],\"user\":[2],\"autoplay\":[],\"shuffle\":false,\"repeat\":false,\"context_title\":\"An \\\"Album\\\"\","
+            "\"context_id\":\"local:album:1\"}");
+  CHECK_INT(fake->index, 1);
+  Library library = {songs, 3};
+  stream_playing_set_device(again->playing, 44100, 0);
+  stream_playing_restore(again->playing, aza_all(&fake->saved), fake->index, place, find, &library);
+  StreamPlayer now = state(again);
+  CHECK(now.track == songs[1]);
+  CHECK_INT(now.status, STREAM_PAUSED);
+  CHECK_INT(now.position_ms, place);
+  UNTIL(shows(again, "flac1.flac ", "flac3.flac "));
+  stream_playing_resume(again->playing);
+  ear.count = 0;
+  hear(again, &ear, 2000);
+  CHECK(worst(&ear, 1000, CUT1 + (size_t)place * 44100 / 1000 + 1000, 1000) < 0.02f);
+  free(ear.items);
+  fake_free(again);
+  fake->playing = NULL;
+  fake_free(fake);
+  let_go(songs, 3);
+}
+
+static void an_episode_goes_on_where_it_was_and_another_devices_song_waits(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *episode = song_with_id("spotify:episode:e", "flac1.flac", 726);
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  atomic_store(&fake->left_at, 500);
+  play(fake, &episode, 1);
+  CHECK_INT(state(fake).position_ms, 500);
+  hear_out(fake, &ear);
+  CHECK_INT(ear.count, CUT1 - 22050);
+  UNTIL(said(fake, "f"));
+  CHECK_STR(aza_str(fake->finished), "flac1.flac");
+  const StreamTrack *other = song("wav1.wav", 726);
+  stream_playing_cue(fake->playing, other, 250);
+  CHECK(plays(fake, "wav1.wav"));
+  CHECK_INT(state(fake).status, STREAM_PAUSED);
+  CHECK_INT(state(fake).position_ms, 250);
+  stream_playing_resume(fake->playing);
+  ear.count = 0;
+  hear(fake, &ear, 3000);
+  CHECK(worst(&ear, 1000, 11025 + 1000, 2000) < 1e-4f);
+  stream_playing_cue(fake->playing, episode, 0);
+  CHECK(plays(fake, "wav1.wav"));
+  aza_snap_drop(other);
+  aza_snap_drop(episode);
+  free(ear.items);
+  fake_free(fake);
+}
+
+static void autoplay_follows_on_from_the_last_song_without_a_gap(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *first = song_with_id("spotify:track:a", "flac1.flac", 726);
+  const StreamTrack *more[2] = {song_with_id("spotify:track:b", "flac2.flac", 635), song_with_id("spotify:track:c", "flac3.flac", 640)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, &first, 1);
+  hear(fake, &ear, 8192);
+  StreamLast last;
+  CHECK(stream_playing_last(fake->playing, &last));
+  CHECK_INT(last.context, first->id);
+  CHECK_INT(last.recent_count, 1);
+  UNTIL(atomic_load(&fake->opened) == 1);
+  stream_playing_add_autoplay(fake->playing, more, 2);
+  CHECK(!stream_playing_last(fake->playing, &last));
+  hear_out(fake, &ear);
+  CHECK_INT(ear.count, CUT3);
+  if (ear.count == CUT3) CHECK(worst(&ear, 512, 512, CUT3 - 512) < 1.0f / 32000);
+  CHECK(plays(fake, "flac3.flac"));
+  free(ear.items);
+  aza_snap_drop(first);
+  let_go(more, 2);
+  fake_free(fake);
+}
+
+static void a_song_counts_once_enough_of_it_was_heard(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *all[2] = {song("Singles/Loose Song.opus", 6000), song("flac1.flac", 726)};
+  snprintf((char *)all[0]->title, strlen(all[0]->title) + 1, "opus1.opus");
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 48000, 0);
+  // As long as its tags say: 6 seconds, of which half have to be heard.
+  play(fake, all, 2);
+  hear(fake, &ear, 32000);
+  UNTIL(said(fake, "b"));
+  CHECK(!said(fake, "c"));
+  for (int i = 0; i < 5; i++) {
+    stream_playing_seek(fake->playing, 1 + (uint32_t)i);
+    hear(fake, &ear, 30000);
+  }
+  UNTIL(said(fake, "c"));
+  CHECK_INT(atomic_load(&fake->prepared), 1);
+  free(ear.items);
+  let_go(all, 2);
+  fake_free(fake);
+}
+
+// ---- a hundred thousand songs ----------------------------------------------------------------------
+
+enum { MANY = 100000 };
+
+typedef struct {
+  double worst;
+  const char *what;
+} Slowest;
+
+static double microseconds(void) {
+  return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
+}
+
+#define TIMED(slowest, call)                                 \
+  do {                                                       \
+    double since_ = microseconds();                          \
+    call;                                                    \
+    double took_ = microseconds() - since_;                  \
+    if (took_ > (slowest)->worst) *(slowest) = (Slowest){took_, #call}; \
+  } while (0)
+
+static void a_queue_of_a_hundred_thousand_songs_never_keeps_anyone_waiting(void) {
+  Fake *fake = fake_new();
+  const StreamTrack **songs = AZA_ARRAY(const StreamTrack *, MANY);
+  for (uint32_t i = 0; i < MANY; i++) {
+    char id[32];
+    snprintf(id, sizeof id, "local:track:%u", i);
+    songs[i] = song_with_id(id, i % 2 ? "flac1.flac" : "wav2.wav", 726);
+  }
+  stream_playing_play(fake->playing, songs, MANY, 50000, "All", 0, false);
+  UNTIL(said(fake, "q"));
+  StreamPlaying *playing = fake->playing;
+  Slowest slowest = {0};
+  for (int i = 0; i < 16; i++) {
+    TIMED(&slowest, stream_playing_next(playing));
+    TIMED(&slowest, stream_playing_jump(playing, MANY - (uint64_t)i));
+    TIMED(&slowest, stream_playing_jump(playing, 1000 + (uint64_t)i));
+    TIMED(&slowest, stream_playing_move(playing, MANY - (uint64_t)i, 2000));
+    TIMED(&slowest, stream_playing_remove(playing, &(uint64_t){3000 + (uint64_t)i}, 1));
+    TIMED(&slowest, stream_playing_seek(playing, 300));
+    TIMED(&slowest, stream_playing_pause(playing));
+    TIMED(&slowest, stream_playing_resume(playing));
+    TIMED(&slowest, stream_playing_set_repeat(playing, i & 1));
+    TIMED(&slowest, stream_playing_set_shuffle(playing, !(i & 1)));
+    CHECK_INT(state(fake).shuffle, !(i & 1));
+    TIMED(&slowest, stream_playing_clear_added(playing));
+    TIMED(&slowest, stream_playing_position(playing));
+    aza_sleep(NULL, 4);
+  }
+  printf("     the longest of 192 calls: %.0f µs, %s\n", slowest.worst, slowest.what);
+  // Shuffled and back: those still to come are in their own order again, each once.
+  stream_playing_set_repeat(playing, false);
+  stream_playing_play(playing, songs, MANY, 0, "All", 0, true);
+  stream_playing_set_shuffle(playing, false);
+  const StreamQueue *queue = NULL;
+  uint64_t until = aza_ticks_ms() + (8 << 10);
+  bool sorted = false;
+  while (!sorted && in_time(until)) {
+    aza_snap_drop(queue);
+    queue = aza_look(stream_playing_queue(playing));
+    sorted = queue->context_count == 512;
+    for (uint32_t i = 1; sorted && i < queue->context_count; i++) sorted = queue->context[i].track->id == queue->context[i - 1].track->id + 1;
+  }
+  CHECK(sorted);
+  aza_snap_drop(queue);
+  let_go(songs, MANY);
+  free(songs);
+  fake_free(fake);
+}
+
+// ---- everything at once ---------------------------------------------------------------------------
+
+typedef struct {
+  Fake *fake;
+  const StreamTrack **songs;
+  _Atomic bool over;
+} Crowd;
+
+static void device_thread(void *context) {
+  Crowd *crowd = context;
+  float left[1024];
+  float right[1024];
+  float heard[STREAM_HEARD];
+  while (!atomic_load(&crowd->over)) {
+    if (stream_playing_render(crowd->fake->playing, left, right, 1024) == 0) aza_sleep(NULL, 1);
+    stream_playing_heard(crowd->fake->playing, heard);
+  }
+}
+
+static void worker_thread(void *context) {
+  Crowd *crowd = context;
+  StreamPlaying *playing = crowd->fake->playing;
+  while (!atomic_load(&crowd->over)) {
+    switch (aza_random_below(4)) {
+      case 0: stream_playing_play(playing, crowd->songs, 12, aza_random_below(12), "x", 0, aza_random_below(2)); break;
+      case 1: stream_playing_play_next(playing, crowd->songs + aza_random_below(8), 4); break;
+      case 2: stream_playing_play_later(playing, crowd->songs + aza_random_below(8), 4); break;
+      default: stream_playing_add_autoplay(playing, crowd->songs + aza_random_below(8), 2); break;
+    }
+    aza_sleep(NULL, (uint32_t)aza_random_below(32));
+  }
+}
+
+static void app_does_something(StreamPlaying *playing) {
+  uint64_t keys[4];
+  for (int i = 0; i < 4; i++) keys[i] = aza_random_below(200);
+  switch (aza_random_below(16)) {
+    case 0: stream_playing_toggle(playing); break;
+    case 1: stream_playing_next(playing); break;
+    case 2: stream_playing_previous(playing); break;
+    case 3: stream_playing_back(playing); break;
+    case 4: stream_playing_seek(playing, (uint32_t)aza_random_below(900)); break;
+    case 5: stream_playing_jump(playing, keys[0]); break;
+    case 6: stream_playing_set_shuffle(playing, keys[0] & 1); break;
+    case 7: stream_playing_set_repeat(playing, keys[0] & 1); break;
+    case 8: stream_playing_remove(playing, keys, 4); break;
+    case 9: stream_playing_move(playing, keys[0], keys[1]); break;
+    case 10: stream_playing_clear_added(playing); break;
+    case 11: stream_playing_set_device(playing, keys[0] & 1 ? 44100 : 48000, 10); break;
+    case 12: stream_playing_set_volume(playing, (float)keys[0] / 200); break;
+    case 13: stream_playing_watch(playing, keys[0] & 1); break;
+    case 14: stream_playing_position(playing); break;
+    default: stream_playing_resume(playing); break;
+  }
+}
+
+static void whatever_is_asked_at_once_it_plays_on(void) {
+  Fake *fake = fake_new();
+  static const char *const KINDS[][2] = {{"flac", "flac"}, {"ogg", "ogg"}, {"mp3", "mp3"}, {"opus", "opus"}};
+  const StreamTrack *songs[12];
+  for (int i = 0; i < 4; i++) three(KINDS[i][0], KINDS[i][1], songs + i * 3);
+  Crowd crowd = {.fake = fake, .songs = songs};
+  AzaThread *device = aza_thread_new("device", AZA_PLAYING, device_thread, &crowd);
+  AzaThread *worker = aza_thread_new("worker", AZA_QUICK, worker_thread, &crowd);
+  uint64_t until = aza_ticks_ms() + 1024;
+  while (aza_ticks_ms() < until) {
+    app_does_something(fake->playing);
+    aza_snap_drop(aza_look(stream_playing_state(fake->playing)));
+    if (aza_random_below(4) == 0) aza_sleep(NULL, (uint32_t)aza_random_below(8));
+  }
+  atomic_store(&crowd.over, true);
+  aza_thread_join(worker);
+  aza_thread_join(device);
+  // After all that it's a player like any other.
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_set_volume(fake->playing, 1);
+  stream_playing_set_repeat(fake->playing, false);
+  play(fake, songs, 3);
+  stream_playing_set_repeat(fake->playing, false);
+  hear_out(fake, &ear);
+  CHECK(ear.count >= CUT3 && ear.count <= CUT3 + 1024);
+  free(ear.items);
+  let_go(songs, 12);
+  fake_free(fake);
+}
+
+#include "sound/aside.h"
+
+int main(int count, char **arguments) {
+  static const Aside ALL[] = {
+      ASIDE(an_album_cut_from_one_recording_is_heard_as_the_recording),
+      ASIDE(songs_change_on_the_frame_and_the_place_is_what_is_heard),
+      ASIDE(an_album_plays_in_order_and_the_queue_works),
+      ASIDE(a_song_added_at_the_last_moment_is_still_next),
+      ASIDE(a_seek_is_heard_from_that_frame_and_pausing_loses_nothing),
+      ASIDE(a_device_with_another_rate_goes_on_from_the_same_place),
+      ASIDE(a_song_that_cant_play_says_why_and_the_next_one_does),
+      ASIDE(a_connection_that_breaks_mid_song_isnt_heard),
+      ASIDE(a_song_that_never_comes_is_waited_for_and_left_at_once),
+      ASIDE(it_opens_where_it_was_left),
+      ASIDE(an_episode_goes_on_where_it_was_and_another_devices_song_waits),
+      ASIDE(autoplay_follows_on_from_the_last_song_without_a_gap),
+      ASIDE(a_song_counts_once_enough_of_it_was_heard),
+      ASIDE(a_queue_of_a_hundred_thousand_songs_never_keeps_anyone_waiting),
+      ASIDE(whatever_is_asked_at_once_it_plays_on),
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, arguments);
+}
