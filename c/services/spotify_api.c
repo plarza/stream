@@ -170,7 +170,7 @@ static bool add_places(StreamPlaces *places, const AzaJson *list) {
 static bool resolve(StreamSpotify *spotify, AzaCancel *cancel, AzaError *error) {
   AzaArena arena = {0};
   AzaStr url = aza_put_format(&arena, "%s/?type=accesspoint&type=dealer&type=spclient", spotify->servers.resolver);
-  AzaAsk ask = {.url = url.at, .cancel = cancel};
+  AzaAsk ask = {.url = url.at, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   AzaAnswer answer;
   AzaError why = {0};
   spotify->access_points.count = 0;
@@ -246,7 +246,7 @@ static void keep_token(StreamToken *token, AzaStr text, int32_t seconds, int32_t
 
 static AzaStr post(StreamSpotify *spotify, AzaArena *arena, const char *url, AzaStr body, const char *client_token, AzaCancel *cancel, AzaError *error) {
   AzaHeader headers[] = {{"Accept", PROTOBUF}, {"Content-Type", PROTOBUF}, {"client-token", client_token}};
-  AzaAsk ask = {.url = url, .headers = headers, .header_count = client_token ? 3 : 2, .body = body, .cancel = cancel};
+  AzaAsk ask = {.url = url, .headers = headers, .header_count = client_token ? 3 : 2, .body = body, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   AzaAnswer answer;
   bool good = stream_spotify_http(spotify, &ask, &answer, error);
   AzaStr came = good ? aza_put_str(arena, aza_all(&answer.body)) : AZA_NONE;
@@ -579,7 +579,7 @@ static bool ask_api(StreamSpotify *spotify, AzaArena *arena, StreamAskKind kind,
   if (stream_spotify_client_token(spotify, arena, &client, cancel, NULL)) headers[count++] = (AzaHeader){"client-token", client};
   if (kind == STREAM_AS_JSON) headers[count++] = (AzaHeader){"Accept", "application/json"};
   if (body.at) headers[count++] = (AzaHeader){"Content-Type", PROTOBUF};
-  AzaAsk ask = {.url = url, .headers = headers, .header_count = count, .body = body, .cancel = cancel};
+  AzaAsk ask = {.url = url, .headers = headers, .header_count = count, .body = body, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   AzaAnswer answer;
   bool good = stream_spotify_http(spotify, &ask, &answer, error);
   if (good) *came = aza_put_str(arena, aza_all(&answer.body));

@@ -43,7 +43,7 @@ void stream_old_node_drop(StreamOldNode *node) {
 
 static const AzaJson *ask(StreamOldNode *node, AzaArena *arena, const char *path, AzaStr body, AzaCancel *cancel, AzaError *error) {
   AzaHeader headers[] = {{"Content-Type", "application/json"}};
-  AzaAsk asking = {.url = aza_put_format(arena, "%s%s", node->address, path).at, .headers = headers, .header_count = body.at ? 1 : 0, .body = body, .cancel = cancel};
+  AzaAsk asking = {.url = aza_put_format(arena, "%s%s", node->address, path).at, .headers = headers, .header_count = body.at ? 1 : 0, .body = body, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   AzaAnswer answer;
   const AzaJson *v = NULL;
   if (aza_http_good(node->http, &asking, &answer, error)) v = aza_json_read(arena, aza_all(&answer.body), error);
@@ -137,7 +137,7 @@ bool stream_old_node_read(StreamOldNode *node, const char *hash, uint64_t at, si
         {"Authorization", aza_put_format(&arena, "Bearer %s", token).at},
         {"Range", aza_put_format(&arena, "bytes=%llu-%llu", at, at + length - 1).at},
     };
-    AzaAsk asking = {.url = aza_put_format(&arena, "%s/v1/files/%s", node->address, hash).at, .headers = headers, .header_count = 2, .cancel = cancel};
+    AzaAsk asking = {.url = aza_put_format(&arena, "%s/v1/files/%s", node->address, hash).at, .headers = headers, .header_count = 2, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
     AzaAnswer answer;
     if (!aza_http(node->http, &asking, &answer, error)) answered = true;
     else if (answer.status == 401) refused = token;

@@ -8,6 +8,8 @@
 #include "../model.h"
 #include "../sound/sound.h"
 
+enum { STREAM_CONNECT_MS = 8000 };  // the longest any of them may take to be reached at all
+
 // ---- Spotify's Web API, through his own app ----------------------------------------------------------
 
 typedef struct {

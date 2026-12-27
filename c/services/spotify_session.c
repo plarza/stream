@@ -353,7 +353,7 @@ static const AzaJson *ask(StreamSession *session, AzaArena *arena, const StreamG
       {"Content-Type", "application/json"},
       {"User-Agent", ""},
   };
-  AzaAsk asking = {.url = spotify->servers.partner, .headers = headers, .header_count = sizeof headers / sizeof *headers, .body = aza_all(&body), .cancel = cancel};
+  AzaAsk asking = {.url = spotify->servers.partner, .headers = headers, .header_count = sizeof headers / sizeof *headers, .body = aza_all(&body), .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   AzaAnswer answer;
   const AzaJson *v = NULL;
   if (aza_http_good(spotify->http, &asking, &answer, error)) v = aza_json_read(arena, aza_all(&answer.body), error);

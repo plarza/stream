@@ -176,7 +176,7 @@ static Fetched fetch(StreamDownload *d, const char *url, Span span, AzaError *wh
   AzaAnswer answer;
   Request request = {.d = d, .answer = &answer, .at = span.from, .to = span.to};
   AzaAsk ask = {
-      .url = url, .headers = headers, .header_count = 2, .quiet_ms = d->size ? WAIT_MS : FIRST_WAIT_MS, .cancel = call, .begin = begin, .piece = take_piece, .context = &request,
+      .url = url, .headers = headers, .header_count = 2, .quiet_ms = d->size ? WAIT_MS : FIRST_WAIT_MS, .connect_ms = STREAM_CONNECT_MS, .cancel = call, .begin = begin, .piece = take_piece, .context = &request,
   };
   uint64_t since = aza_ticks_ms();
   bool good = stream_spotify_http(d->spotify, &ask, &answer, why);

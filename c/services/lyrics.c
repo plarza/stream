@@ -214,7 +214,7 @@ bool stream_lyrics_of_spotify(AzaArena *arena, const AzaJson *v, StreamLyrics *l
 
 static bool ask(AzaHttp *http, AzaArena *arena, const char *address, const char *path, const AzaBuf *query, AzaAnswer *answer, AzaCancel *cancel, AzaError *error) {
   AzaStr url = aza_put_format(arena, "%s/%s?%s", address ? address : "https://lrclib.net/api", path, query->at);
-  AzaAsk asking = {.url = url.at, .quiet_ms = 8000, .cancel = cancel};
+  AzaAsk asking = {.url = url.at, .quiet_ms = 8000, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   return aza_http(http, &asking, answer, error);
 }
 

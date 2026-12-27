@@ -94,7 +94,7 @@ bool stream_cloud_signed_in(StreamCloud *cloud) {
 // As a browser: a page, a script, a piece of a song.
 static bool browse(StreamCloud *cloud, const char *url, bool any_status, AzaAnswer *answer, AzaCancel *cancel, AzaError *error) {
   AzaHeader headers[] = {{"User-Agent", BROWSER}};
-  AzaAsk ask = {.url = url, .headers = headers, .header_count = 1, .cancel = cancel};
+  AzaAsk ask = {.url = url, .headers = headers, .header_count = 1, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   return any_status ? aza_http(cloud->http, &ask, answer, error) : aza_http_good(cloud->http, &ask, answer, error);
 }
 
@@ -195,7 +195,7 @@ static bool ask_as(StreamCloud *cloud, AzaArena *arena, const char *client, cons
   size_t count = 4;
   if (token) headers[count++] = (AzaHeader){"Authorization", aza_put_format(arena, "OAuth %s", token).at};
   if (body.at) headers[count++] = (AzaHeader){"Content-Type", "application/json"};
-  AzaAsk ask = {.method = method, .url = url, .headers = headers, .header_count = count, .body = body, .quiet_ms = ANSWER_MS, .cancel = cancel};
+  AzaAsk ask = {.method = method, .url = url, .headers = headers, .header_count = count, .body = body, .quiet_ms = ANSWER_MS, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   return aza_http(cloud->http, &ask, answer, error);
 }
 

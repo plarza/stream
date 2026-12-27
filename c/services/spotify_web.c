@@ -89,7 +89,7 @@ const AzaJson *stream_web_send(StreamWeb *web, AzaArena *arena, const char *meth
     const char *token = token_of(web, arena, turned_away, cancel, error);
     if (!token) return NULL;
     AzaHeader headers[] = {{"Authorization", aza_put_format(arena, "Bearer %s", token).at}, {"Content-Type", "application/json"}};
-    AzaAsk ask = {.method = method, .url = url, .headers = headers, .header_count = body.at ? 2 : 1, .body = body.at || reads ? body : AZA_STR(""), .cancel = cancel};
+    AzaAsk ask = {.method = method, .url = url, .headers = headers, .header_count = body.at ? 2 : 1, .body = body.at || reads ? body : AZA_STR(""), .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
     AzaAnswer answer;
     if (!aza_http(web->http, &ask, &answer, error)) {
       aza_answer_free(&answer);

@@ -56,7 +56,7 @@ static const AzaJson *call(AzaHttp *http, const StreamLastFm *lastfm, AzaArena *
   aza_arena_free(&pairs->arena);
   const char *address = lastfm->address ? lastfm->address : "https://ws.audioscrobbler.com/2.0/";
   AzaHeader headers[] = {{"Content-Type", "application/x-www-form-urlencoded"}};
-  AzaAsk ask = {.url = address, .cancel = cancel};
+  AzaAsk ask = {.url = address, .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   if (post) {
     ask.headers = headers;
     ask.header_count = 1;

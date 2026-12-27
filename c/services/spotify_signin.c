@@ -93,7 +93,7 @@ static bool refused_tokens(int status, AzaStr why, AzaError *error) {
 static bool ask_tokens(AzaHttp *http, const StreamSpotifyPlaces *places, const AzaBuf *form, StreamTokens *tokens, AzaCancel *cancel, AzaError *error) {
   AzaArena arena = {0};
   AzaHeader headers[] = {{"Content-Type", "application/x-www-form-urlencoded"}};
-  AzaAsk ask = {.url = aza_put_format(&arena, "%s/api/token", places->accounts).at, .headers = headers, .header_count = 1, .body = aza_all(form), .cancel = cancel};
+  AzaAsk ask = {.url = aza_put_format(&arena, "%s/api/token", places->accounts).at, .headers = headers, .header_count = 1, .body = aza_all(form), .connect_ms = STREAM_CONNECT_MS, .cancel = cancel};
   AzaAnswer answer;
   bool good = aza_http(http, &ask, &answer, error);
   const AzaJson *v = good ? aza_json_read(&arena, aza_all(&answer.body), NULL) : NULL;
