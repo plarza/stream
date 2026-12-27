@@ -82,9 +82,10 @@ static void bench_lists(void) {
   uint32_t songs = 0;
   for (int i = 0; i < 32; i++) {
     double began = now_ms();
-    // Another order each time, so that none is there already.
-    char find[2] = {0};
-    StreamOrder order = {.sort = (StreamSort)(i % 5), .reversed = i % 2, .find = find};
+    // Other words each time, which find the same, so that none is there already.
+    char find[33] = {0};
+    memset(find, ' ', (size_t)i + 1);
+    StreamOrder order = {.find = find};
     StreamSongs *list = stream_songs_open(core, (StreamList){.kind = STREAM_UPLOADS}, order);
     UNTIL(stream_songs_generation(list) > 0);
     all[i] = now_ms() - began;

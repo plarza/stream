@@ -1,4 +1,4 @@
-import StreamBindings
+import ImageIO
 import MediaPlayer
 
 #if os(iOS)
@@ -10,27 +10,34 @@ import AppKit
 /// Lock screen, Control Center, media keys, AirPlay and headphone buttons.
 @MainActor
 final class NowPlayingCenter {
-    private weak var model: AppModel?
-    private var artworkFor: String?
+    private var artworkFor: StreamId = 0
 
     func attach(model: AppModel) {
-        self.model = model
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { _ in model.core.resume(); return .success }
-        c.pauseCommand.addTarget { _ in model.core.pause(); return .success }
-        c.togglePlayPauseCommand.addTarget { _ in model.core.toggle(); return .success }
-        c.nextTrackCommand.addTarget { _ in model.core.next(); return .success }
-        c.previousTrackCommand.addTarget { _ in model.core.previous(); return .success }
-        c.changePlaybackPositionCommand.addTarget { event in
-            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            model.core.seek(ms: UInt32(max(0, e.positionTime) * 1000))
-            return .success
+        let on = { (command: MPRemoteCommand, does: @escaping @MainActor (Core, MPRemoteCommandEvent) -> Void) in
+            _ = command.addTarget { event in
+                nonisolated(unsafe) let event = event
+                return MainActor.assumeIsolated {
+                    guard let core = model.core else { return .noActionableNowPlayingItem }
+                    does(core, event)
+                    return .success
+                }
+            }
+        }
+        on(c.playCommand) { core, _ in stream_resume(core) }
+        on(c.pauseCommand) { core, _ in stream_pause(core) }
+        on(c.togglePlayPauseCommand) { core, _ in stream_toggle(core) }
+        on(c.nextTrackCommand) { core, _ in stream_next(core) }
+        on(c.previousTrackCommand) { core, _ in stream_previous(core) }
+        on(c.changePlaybackPositionCommand) { core, event in
+            if let e = event as? MPChangePlaybackPositionCommandEvent { stream_seek(core, UInt32(max(0, e.positionTime) * 1000)) }
         }
     }
 
-    func update(state: PlayerState) {
+    func update(_ now: Playing) {
         let center = MPNowPlayingInfoCenter.default()
-        guard let t = state.track else {
+        guard now.id != 0 else {
+            artworkFor = 0
             center.nowPlayingInfo = nil
             #if os(macOS)
             center.playbackState = .stopped
@@ -38,31 +45,42 @@ final class NowPlayingCenter {
             return
         }
         var info = center.nowPlayingInfo ?? [:]
-        info[MPMediaItemPropertyTitle] = t.title
-        info[MPMediaItemPropertyArtist] = t.artist
-        info[MPMediaItemPropertyAlbumTitle] = t.album
-        info[MPMediaItemPropertyPlaybackDuration] = Double(t.durationMs) / 1000
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(state.positionMs) / 1000
-        info[MPNowPlayingInfoPropertyPlaybackRate] = state.status == .playing ? 1.0 : 0.0
-        if artworkFor != t.id {
+        info[MPMediaItemPropertyTitle] = now.title
+        info[MPMediaItemPropertyArtist] = now.artist
+        info[MPMediaItemPropertyAlbumTitle] = now.album
+        info[MPMediaItemPropertyPlaybackDuration] = now.seconds
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = now.at
+        info[MPNowPlayingInfoPropertyPlaybackRate] = now.isPlaying ? 1.0 : 0.0
+        if artworkFor != now.id {
+            artworkFor = now.id
             info[MPMediaItemPropertyArtwork] = nil
-            artworkFor = t.id
-            let id = t.id
-            Task {
-                guard let cover = await Cover.picture(t.art, pixels: 600) else { return }
-                guard self.artworkFor == id else { return }
-                let art = Self.artwork(cover.image)
-                var i = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-                i[MPMediaItemPropertyArtwork] = art
-                MPNowPlayingInfoCenter.default().nowPlayingInfo = i
-            }
+            show(now)
         }
         center.nowPlayingInfo = info
-        // The Mac's only: iOS takes play/pause from the audio session and the playback
-        // rate, and logs an entitlement error when an app sets this.
+        // The Mac's only: iOS takes play/pause from the audio session and the playback rate, and logs an entitlement
+        // error when an app sets this.
         #if os(macOS)
-        center.playbackState = state.status == .playing ? .playing : .paused
+        center.playbackState = now.isPlaying ? .playing : .paused
         #endif
+    }
+
+    private func show(_ now: Playing) {
+        guard let art = now.art, let core = AppModel.shared.core else { return }
+        let folder = look(stream_folders(core)) { String(cString: $0.covers) } ?? ""
+        let place = art.hasPrefix("http") ? URL(string: art) : URL(filePath: folder).appending(path: art)
+        guard let place else { return }
+        Task {
+            guard let cover = await Self.cover(place), artworkFor == now.id else { return }
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = Self.artwork(cover)
+        }
+    }
+
+    /// Decoded at the size the lock screen shows it.
+    @concurrent nonisolated private static func cover(_ place: URL) async -> CGImage? {
+        let data = place.isFileURL ? try? Data(contentsOf: place) : try? await URLSession.shared.data(from: place).0
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1024, kCGImageSourceShouldCacheImmediately: true] as [CFString: Any]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, how as CFDictionary)
     }
 
     /// MediaPlayer calls the image closure on its own queue, so it can't be made on the main actor.

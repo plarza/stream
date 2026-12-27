@@ -8,8 +8,8 @@ options:
 packages:
   # Unpacked by deps.sh until they're published.
   AzaUI: { path: .deps/ui }
-  # `cargo xtask apple`: the core, with aza-store, aza-sync and AzaKit in one library. The folder's name makes it AzaUI's AzaKit too.
-  Core: { path: Apple/protocol }
+  # The aza client in C, with the store and sync that the core stands on. AzaUI finds its AzaKit in it by the folder's name.
+  Protocol: { path: .deps/kit/protocol }
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
@@ -24,7 +24,7 @@ settings:
     SWIFT_COMPILATION_MODE: wholemodule
     # The interface: C, on aza's engine.
     SWIFT_OBJC_BRIDGING_HEADER: ui/Bridging.h
-    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/ui", "$(SRCROOT)/.deps/ui/engine/src", "$(SRCROOT)/.deps/ui/engine/hosts"]
+    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/ui", "$(SRCROOT)/.deps/ui/engine/src", "$(SRCROOT)/.deps/ui/engine/hosts", "$(SRCROOT)/c", "$(SRCROOT)/.deps/protocol/c"]
     GCC_C_LANGUAGE_STANDARD: gnu23
     CLANG_ENABLE_OBJC_ARC: YES
 targets:
@@ -49,6 +49,10 @@ targets:
     sources:
       - path: Shared
       - path: iOS
+      # The core: C, on protocol's.
+      - path: c
+        includes: ["*.c", "sound/*.c", "sound/*.m", "services/*.c", "services/*.m", "app/*.c", "app/*.m"]
+        excludes: ["bench/**", "oracle/**", "tests/**", "build/**"]
       - path: ui
         includes: ["*.c"]
       - path: .deps/ui/engine/src
@@ -59,10 +63,16 @@ targets:
         buildPhase: resources
     dependencies:
       - package: AzaUI
-      - package: Core
-        products: [AzaKit, AzaStore, AzaStoreCore, AzaStoreRows, StreamBindings]
+      - package: Protocol
+        products: [AzaKit]
       - sdk: AVFoundation.framework
       - sdk: MediaPlayer.framework
+      - sdk: AudioToolbox.framework
+      - sdk: Security.framework
+      - sdk: Network.framework
+      - sdk: libsqlite3.tbd
+      - sdk: libicucore.tbd
+      - sdk: libz.tbd
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.stream
@@ -120,6 +130,10 @@ targets:
     sources:
       - path: Shared
       - path: macOS
+      # The core: C, on protocol's.
+      - path: c
+        includes: ["*.c", "sound/*.c", "sound/*.m", "services/*.c", "services/*.m", "app/*.c", "app/*.m"]
+        excludes: ["bench/**", "oracle/**", "tests/**", "build/**"]
       - path: ui
         includes: ["*.c"]
       - path: .deps/ui/engine/src
@@ -130,10 +144,16 @@ targets:
         buildPhase: resources
     dependencies:
       - package: AzaUI
-      - package: Core
-        products: [AzaKit, AzaStore, AzaStoreCore, AzaStoreRows, StreamBindings]
+      - package: Protocol
+        products: [AzaKit]
       - sdk: AVFoundation.framework
       - sdk: MediaPlayer.framework
+      - sdk: AudioToolbox.framework
+      - sdk: Security.framework
+      - sdk: Network.framework
+      - sdk: libsqlite3.tbd
+      - sdk: libicucore.tbd
+      - sdk: libz.tbd
       - sdk: CoreAudio.framework
     settings:
       base:

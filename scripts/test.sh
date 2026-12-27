@@ -1,14 +1,14 @@
 #!/bin/zsh
 # Stream's tests. Neither part touches this Mac's mouse or keyboard.
 #
-#   scripts/test.sh          core tests, then the app's
-#   scripts/test.sh core     core tests only: the library, sync between devices, playback,
-#                            the queue and History, through the API the apps call. Run
-#                            these while working.
+#   scripts/test.sh          the core's and the app's
+#   scripts/test.sh core     the core's only: the library, sync between devices, playback, the queue and History,
+#                            through the API the app calls, plain and under the address, undefined-behaviour and
+#                            thread sanitizers, all at the same time. Run these while working.
 #   scripts/test.sh ui ...   the app's tests only, in the Simulator; extra args go to xcodebuild
 #
 # Builds run at utility priority, so the Mac stays responsive. The app's tests build into
-# build/tests, with a quick core for the Simulator alone, rebuild only what changed, run on their
+# build/tests, rebuild only what changed, run on their
 # own "Stream Tests" simulator, and take one run at a time: a second run waits for the
 # first instead of fighting it for the Simulator. Every stage has a hard budget, and a
 # stage that runs over is killed and named.
@@ -50,9 +50,18 @@ changed() {
 }
 
 if [[ $MODE != ui ]]; then
-  budget 300 "core tests" $T/core-tests.log cargo test --locked -p stream-core \
-    || { grep -E '^test .*FAILED|panicked|^  left|^ right|error(\[|:)' -A3 $T/core-tests.log | head -60; exit 1; }
-  grep -E '^test result' $T/core-tests.log
+  ./deps.sh
+  failed=()
+  typeset -A runs
+  for san in "" address,undefined thread; do
+    name=${san:-plain}
+    budget 256 "core, $name" $T/core-$name.log make -C c -s -j3 test SAN=$san &
+    runs[$name]=$!
+  done
+  for name pid in ${(kv)runs}; do wait $pid || failed+=($name); done
+  for name in $failed; do grep -vE '^ok ' $T/core-$name.log | head -40; done
+  grep -hE 'checks, ' $T/core-plain.log || true
+  (( $#failed == 0 )) || exit 1
 fi
 [[ $MODE == core ]] && exit 0
 
@@ -83,12 +92,6 @@ print(best[2], best[3])')
 fi
 
 ./deps.sh
-# Apple/ holds what was asked for last: `cargo xtask apple` makes it whole again.
-if changed $T/.core core/src core/Cargo.toml Cargo.lock deps.lock || [[ ! -d Apple/protocol/Library.xcframework/ios-arm64-simulator ]]; then
-  budget 1024 "core for the Simulator" $T/core.log cargo xtask apple --dev --only sim || { tail -20 $T/core.log; exit 1; }
-  touch $T/.core
-fi
-
 budget 60 "boot simulator" $T/boot.log xcrun simctl bootstatus "$SIM" -b
 # Left booted for the next run: starting one costs minutes of processor time, leaving it a tenth of a core.
 
@@ -96,7 +99,7 @@ run() {
   xcodebuild -project Stream.xcodeproj -scheme Stream-iOS -destination "platform=iOS Simulator,id=$SIM" \
     -derivedDataPath $T/dd "$@"
 }
-if changed $T/.app project.yml Shared iOS ui tests/AppTests $T/.core; then
+if changed $T/.app project.yml deps.lock Shared iOS ui c tests/AppTests; then
   xcodegen generate >/dev/null
   budget 512 "build" $T/build.log run build-for-testing -quiet \
     || { grep -E 'error:' $T/build.log || tail -20 $T/build.log; exit 1; }

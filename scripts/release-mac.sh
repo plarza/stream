@@ -15,7 +15,7 @@ TAG="v$VERSION-$BUILD"
 OUT=build/mac-release
 rm -rf "$OUT" && mkdir -p "$OUT"
 
-./deps.sh && cargo xtask apple
+./deps.sh
 xcodegen generate >/dev/null
 xcodebuild -project Stream.xcodeproj -scheme Stream-macOS -configuration Release -destination 'generic/platform=macOS' \
   -archivePath "$OUT/Stream.xcarchive" CURRENT_PROJECT_VERSION="$BUILD" $AUTH archive | grep -E 'error:|ARCHIVE'

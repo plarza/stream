@@ -19,6 +19,8 @@ unpack() { # repo, commit, folder
   echo "$2" > "$3/.rev"
 }
 while read -r name rev; do unpack "$name" "$rev" ".deps/$name"; done < deps.lock
+# AzaUI takes a package called `protocol` for its AzaKit: here that is the one in C.
+mkdir -p .deps/kit && ln -sfn ../protocol/c/swift .deps/kit/protocol
 
 # Today's core, for the bench to hold this one against.
 before=2667189

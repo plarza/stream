@@ -15,7 +15,7 @@ Spotify needs Premium and your own Spotify developer app.
 ## Run
 
 ```sh
-./deps.sh && cargo xtask apple
+./deps.sh
 xcodegen generate && open Stream.xcodeproj
 scripts/deploy.sh                          # this Mac
 scripts/testflight.sh                      # iPhone build to TestFlight

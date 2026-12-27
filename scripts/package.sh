@@ -11,7 +11,7 @@ ASC_ISSUER_ID="${ASC_ISSUER_ID:-570b1823-77bf-407c-b0a6-8b4c726f5741}"
 AUTH="-allowProvisioningUpdates -authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
 BUILD="${1:-$(date +%Y%m%d%H%M)}"
 OUT=build/ship; mkdir -p "$OUT"
-./deps.sh && cargo xtask apple
+./deps.sh
 xcodegen generate >/dev/null
 xcodebuild -project Stream.xcodeproj -scheme Stream-macOS -configuration Release -destination 'platform=macOS,arch=arm64' \
   -skipPackagePluginValidation -derivedDataPath build/rel CURRENT_PROJECT_VERSION="$BUILD" $AUTH build | grep -E 'error:|BUILD'

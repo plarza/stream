@@ -1,4 +1,3 @@
-import StreamBindings
 import AppKit
 import AzaUI
 import SwiftUI
@@ -30,7 +29,7 @@ struct StreamMacApp: App {
             CommandGroup(replacing: .newItem) { Button("New Playlist") { Stage.shared.tell { ui_new_playlist(false) } }.keyboardShortcut("n", modifiers: .command) }
             CommandGroup(after: .textEditing) { Button("Search") { Stage.shared.search() }.keyboardShortcut("f", modifiers: .command) }
             CommandMenu("Playback") {
-                Button(model.player.status == .playing ? "Pause" : "Play") { model.toggle() }
+                Button(model.player.isPlaying ? "Pause" : "Play") { model.toggle() }
                 Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command)
                 Divider()
@@ -41,8 +40,8 @@ struct StreamMacApp: App {
         }
 
         MenuBarExtra("Stream", systemImage: "music.note", isInserted: .constant(!AppModel.isTesting)) {
-            if let t = model.player.track { Text(t.title); Text(t.artist); Divider() }
-            Button(model.player.status == .playing ? "Pause" : "Play") { model.toggle() }
+            if model.player.id != 0 { Text(model.player.title); Text(model.player.artist); Divider() }
+            Button(model.player.isPlaying ? "Pause" : "Play") { model.toggle() }
             Button("Next") { model.next() }
             Button("Previous") { model.previous() }
             Divider()
@@ -104,7 +103,7 @@ final class FolderWatcher: @unchecked Sendable {
 
     private func changed() {
         pending?.cancel()
-        let work = DispatchWorkItem { MainActor.assumeIsolated { AppModel.shared.ask { await $0.scan() } } }
+        let work = DispatchWorkItem { MainActor.assumeIsolated { AppModel.shared.scan() } }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
     }
