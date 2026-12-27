@@ -15,7 +15,7 @@ TARGET ?= arm64-apple-macos27.0
 CC := xcrun --sdk $(SDK) clang
 WARN := -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Wno-nullability-extension -Wno-nullability-completeness -Werror
 FLAGS := -target $(TARGET) -std=gnu23 -O$(if $(SAN),1,2) -g -fno-omit-frame-pointer -I. -I$(AZA) $(WARN) $(if $(SAN),-fsanitize=$(SAN) -fno-sanitize-recover=all)
-LIBS := -lsqlite3 -lz -licucore -framework Foundation -framework Security -framework CoreFoundation -framework AudioToolbox -framework CoreAudio -framework Accelerate
+LIBS := -lsqlite3 -lz -licucore -framework Foundation -framework Security -framework CoreFoundation -framework AudioToolbox -framework CoreAudio -framework Accelerate -framework Network
 
 SOURCES := $(wildcard *.c $(PARTS:%=%/*.c) $(PARTS:%=%/*.m))
 OBJECTS := $(SOURCES:%=$(OUT)/%.o)
@@ -23,9 +23,14 @@ TESTS := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/*.c))
 
 all: $(OUT)/libstream.a
 
-$(OUT)/libstream.a: $(OBJECTS)
+# Which files are in it: with other parts it's another library.
+$(OUT)/sources: FORCE
+	@mkdir -p $(@D)
+	@echo '$(SOURCES)' | cmp -s - $@ || echo '$(SOURCES)' > $@
+
+$(OUT)/libstream.a: $(OBJECTS) $(OUT)/sources
 	@rm -f $@
-	ar rcs $@ $^
+	ar rcs $@ $(OBJECTS)
 
 $(AZA_OUT)/libaza.a: FORCE
 	@$(MAKE) -s -C $(AZA) SAN=$(SAN) WHO=$(WHO) PARTS='$(AZA_PARTS)' SDK=$(SDK) TARGET=$(TARGET) $(OUT)/libaza.a
