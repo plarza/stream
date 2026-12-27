@@ -34,7 +34,7 @@ static void put_file(Device *d, const char *from, const char *to) {
   AzaBuf target = {0};
   aza_add_format(&target, "%s/%s", d->dir, to);
   AzaStr folder = aza_upto(aza_all(&target), (size_t)(strrchr(target.at, '/') - target.at));
-  CHECK(aza_make_folders(keep_text(aza_text(folder)), NULL));
+  CHECK(aza_make_folders(keep_str(folder), NULL));
   CHECK_INT(copyfile(from, target.at, NULL, COPYFILE_DATA), 0);
   aza_free(&target);
 }

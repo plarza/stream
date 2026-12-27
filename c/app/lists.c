@@ -379,7 +379,7 @@ static void note_day(Days *days, int64_t at, uint32_t place) {
     struct tm day;
     StreamDay new = {.first = place};
     if (!localtime_r(&when, &day)) return;
-    strftime(new.day, sizeof new.day, "%Y-%m-%d", &day);
+    if (!strftime(new.day, sizeof new.day, "%Y-%m-%d", &day)) return;
     day.tm_hour = day.tm_min = day.tm_sec = 0;
     day.tm_isdst = -1;
     days->from = mktime(&day);
@@ -559,6 +559,12 @@ static StreamItems read_recents(Homing *h) {
   return settle(h->arena, &recents);
 }
 
+// Another device wrote it: it may be any number.
+static int64_t in_milliseconds(int64_t seconds) {
+  int64_t ms;
+  return __builtin_mul_overflow(seconds, 1000, &ms) ? 0 : ms;
+}
+
 static void read_heard(Homing *h, const char *device, AzaWatch *watch) {
   StreamListing l;
   AzaBuf sql = {0};
@@ -570,7 +576,7 @@ static void read_heard(Homing *h, const char *device, AzaWatch *watch) {
     StreamTrack track = stream_row_track(h->arena, query);
     if (!is_shown(h, track.source)) continue;
     // A song brings its album and its artists along.
-    int64_t at = aza_col_int(query, STREAM_SONG_COLUMNS + 1) * 1000;
+    int64_t at = in_milliseconds(aza_col_int(query, STREAM_SONG_COLUMNS + 1));
     hear(h, at, stream_item_of(&track));
     if (track.album_id) hear_id(h, at, track.album_id);
     for (uint32_t i = 0; i < track.artist_count; i++) hear_id(h, at, track.artists[i].id);

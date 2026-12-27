@@ -4,8 +4,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "app/held.h"
-#include "app/lists.h"
+#include "app/core.h"
 #include "crypto/blake3.h"
 
 static const AzaJson *vectors(AzaArena *arena, const char *name) {
@@ -420,6 +419,90 @@ static void the_same_schema(void) {
   aza_arena_free(&arena);
 }
 
+// ---- small things ---------------------------------------------------------------------------------------
+
+static void numbers_and_descriptions_read_well(void) {
+  static const struct { uint64_t n; const char *want; } CASES[] = {{1234567, "1,234,567"}, {12, "12"}, {0, "0"}, {1000, "1,000"}, {999999, "999,999"}, {UINT64_MAX, "18,446,744,073,709,551,615"}};
+  AzaArena arena = {0};
+  for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+    AzaBuf buf = {0};
+    stream_add_thousands(&buf, CASES[i].n);
+    CHECK_STR(aza_all(&buf), CASES[i].want);
+    aza_free(&buf);
+  }
+  CHECK_STR(aza_str(stream_plain(&arena, "<a href=x>Rock</a> &amp; roll, it&#x27;s")), "Rock & roll, it's");
+  CHECK_STR(aza_str(stream_plain(&arena, "a > b < c")), "a > b ");
+  aza_arena_free(&arena);
+}
+
+static void a_disk_thats_unplugged_loses_nothing(void) {
+  char here[] = "/tmp/stream-look-XXXXXX";
+  AzaArena arena = {0};
+  CHECK(mkdtemp(here) != NULL);
+  AzaStr song = aza_put_format(&arena, "%s/a.mp3", here);
+  AzaStr gone_song = aza_put_format(&arena, "%s/c.mp3", here);
+  aza_make_folders(aza_put_format(&arena, "%s/Take.logicx/Audio", here).at, NULL);
+  aza_make_folders(aza_put_format(&arena, "%s/kept", here).at, NULL);
+  CHECK(aza_write_file(song.at, AZA_STR("x"), NULL));
+  CHECK(aza_write_file(aza_put_format(&arena, "%s/Take.logicx/Audio/stem.wav", here).at, AZA_STR("x"), NULL));
+  CHECK(aza_write_file(aza_put_format(&arena, "%s/kept/b.flac", here).at, AZA_STR("x"), NULL));
+  // A link back up isn't followed round and round.
+  CHECK_INT(symlink(here, aza_put_format(&arena, "%s/again", here).at), 0);
+  StreamKnownFile known[] = {{"/Volumes/Gone/b.mp3", 1, 1}, {gone_song.at, 1, 1}};
+  AzaStr both[] = {aza_str(here), AZA_STR("/Volumes/Gone")};
+  AzaStr skip = aza_put_format(&arena, "%s/kept", here);
+  for (int roots = 2; roots >= 1; roots--) {
+    StreamNewFiles new = {0};
+    StreamTexts gone = {0};
+    stream_look(&arena, &(StreamTexts){.items = both, .count = (size_t)roots}, skip.at, known, 2, &new, &gone, NULL);
+    CHECK_INT(new.count, 1);
+    if (new.count) CHECK_STR(aza_str(new.items[0].rel), "a.mp3");
+    // A folder that's taken off the list does.
+    CHECK_INT(gone.count, roots == 2 ? 1 : 2);
+    if (gone.count) CHECK_STR(gone.items[gone.count - 1], gone_song.at);
+    free(new.items);
+    free(gone.items);
+  }
+  aza_remove_tree(here);
+  aza_arena_free(&arena);
+}
+
+// What a page said last, with bytes of it changed.
+static void pages_that_are_damaged(void) {
+  static const char page[] =
+      "{\"songs\":[\"spotify:track:a\",\"spotify:track:b\"],\"detail\":\"2 songs\",\"releases\":[{\"item\":{\"id\":\"spotify:album:x\",\"kind\":\"Album\",\"source\":\"Spotify\",\"title\":\"X\","
+      "\"subtitle\":\"2019\",\"art\":null,\"downloaded\":false},\"kind\":\"Ep\",\"date\":\"2019\"}],\"artist\":{\"biography\":\"B\",\"header\":null,\"monthly_listeners\":5,\"followers\":6,"
+      "\"world_rank\":null,\"top_cities\":[{\"city\":\"Sydney\",\"country\":\"AU\",\"listeners\":1}]},\"episodes\":[[\"2026\",\"about\"]]}";
+  AzaArena arena = {0};
+  AzaBuf back = {0};
+  StreamKeptPage kept;
+  CHECK(stream_read_kept(&arena, aza_str(page), &kept));
+  stream_write_kept(&back, &kept);
+  CHECK_STR(aza_all(&back), page);
+  stream_free_kept(&kept);
+  aza_free(&back);
+  static const char some[] = "{}[]\",:0x\\-e.\xff\x80 null";
+  uint64_t dice = 5;
+  for (int round = 0; round < 1 << 14; round++) {
+    char damaged[sizeof page];
+    memcpy(damaged, page, sizeof page);
+    for (int i = 0; i <= round % 3; i++) {
+      dice = dice * 6364136223846793005u + 1442695040888963407u;
+      damaged[(dice >> 40) % (sizeof page - 1)] = some[(dice >> 33) % (sizeof some - 1)];
+    }
+    AzaArena scratch = {0};
+    if (stream_read_kept(&scratch, aza_bytes(damaged, sizeof page - 1 - (dice >> 50) % 9), &kept)) {
+      AzaBuf buf = {0};
+      stream_write_kept(&buf, &kept);
+      CHECK(aza_json_read(&scratch, aza_all(&buf), NULL));
+      aza_free(&buf);
+    }
+    stream_free_kept(&kept);
+    aza_arena_free(&scratch);
+  }
+  aza_arena_free(&arena);
+}
+
 // ---- what your lists hold -----------------------------------------------------------------------------
 
 static uint64_t held_dice = 11;
@@ -708,6 +791,9 @@ int main(void) {
   RUN(nonsense);
   RUN(the_same_schema);
   RUN(a_library_of_the_rust);
+  RUN(numbers_and_descriptions_read_well);
+  RUN(a_disk_thats_unplugged_loses_nothing);
+  RUN(pages_that_are_damaged);
   RUN(what_your_lists_hold_is_kept_up);
   RUN(every_keystroke);
   return DONE();

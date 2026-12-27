@@ -545,6 +545,8 @@ static bool read_now_playing(AzaArena *arena, AzaStr json, NowPlaying *now) {
   now->hash = aza_put_text(arena, aza_json_str(aza_json_get(all, "hash")));
   now->position_ms = (uint32_t)aza_json_int(aza_json_get(all, "position_ms"), 0);
   now->at_ms = aza_json_int(aza_json_get(all, "at_ms"), 0);
+  // Another device wrote it: a time that can't be is none.
+  if (now->at_ms < 0 || now->at_ms > (int64_t)1 << 53) now->at_ms = 0;
   now->playing = aza_json_true(aza_json_get(all, "playing"));
   now->device = aza_put_text(arena, aza_json_str(aza_json_get(all, "device")));
   return now->device != NULL;

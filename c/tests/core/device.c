@@ -17,6 +17,13 @@ static const char *keep_text(const char *text) {
   return copy;
 }
 
+static const char *keep_str(AzaStr text) {
+  pthread_mutex_lock(&kept_lock);
+  const char *copy = aza_put_text(&kept, text);
+  pthread_mutex_unlock(&kept_lock);
+  return copy;
+}
+
 // ---- Spotify's streaming --------------------------------------------------------------------------
 
 typedef struct {
@@ -695,7 +702,7 @@ bool is_sent(Device *d) {
 StreamList these(Device *d, const char *titles) {
   StreamIds ids = {0};
   AzaStr rest = aza_str(titles);
-  while (rest.at) AZA_PUSH(&ids, song_named(d, keep_text(aza_text(aza_split(&rest, AZA_STR("|"))))).id);
+  while (rest.at) AZA_PUSH(&ids, song_named(d, keep_str(aza_split(&rest, AZA_STR("|")))).id);
   pthread_mutex_lock(&kept_lock);
   StreamList list = stream_put_list(&kept, stream_these(ids.items, (uint32_t)ids.count));
   pthread_mutex_unlock(&kept_lock);
