@@ -15,6 +15,7 @@ OUT=build/ship; mkdir -p "$OUT"
 xcodegen generate >/dev/null
 xcodebuild -project Stream.xcodeproj -scheme Stream-macOS -configuration Release -destination 'platform=macOS,arch=arm64' \
   -skipPackagePluginValidation -derivedDataPath build/rel CURRENT_PROJECT_VERSION="$BUILD" $AUTH build | grep -E 'error:|BUILD'
+rm -rf "$OUT/Stream.app"  # a file that is gone from the app would stay
 ditto build/rel/Build/Products/Release/Stream.app "$OUT/Stream.app"
 xcodebuild -project Stream.xcodeproj -scheme Stream-iOS -configuration Release -destination 'generic/platform=iOS' \
   -skipPackagePluginValidation -archivePath "$OUT/Stream.xcarchive" CURRENT_PROJECT_VERSION="$BUILD" $AUTH archive | grep -E 'error:|ARCHIVE'
