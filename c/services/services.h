@@ -2,7 +2,7 @@
 // Stream node of before. As core/src/spotify/*, soundcloud.rs, lastfm.rs, lyrics.rs, old_node.rs.
 //
 // Every call blocks, takes a token, and answers false with `error`: AZA_NO_NETWORK when it couldn't be
-// reached. What it finds is in the arena given.
+// reached. What it finds is in the arena given, the items of a list too: nothing to free, nor to add to.
 #pragma once
 
 #include "../model.h"
@@ -37,6 +37,9 @@ const AzaJson *stream_web_send(StreamWeb *web, AzaArena *arena, const char *meth
 // Every page's items, one after the other.
 typedef AZA_LIST(const AzaJson *) StreamJsonList;
 bool stream_web_all(StreamWeb *web, AzaArena *arena, const char *path, StreamJsonList *items, AzaCancel *cancel, AzaError *error);
+// No more pages once there are `most`; `stream_web_all` has `STREAM_ALL`.
+enum { STREAM_ALL = 1 << 14 };
+bool stream_web_upto(StreamWeb *web, AzaArena *arena, const char *path, size_t most, StreamJsonList *items, AzaCancel *cancel, AzaError *error);
 
 // What its answers say. False for what isn't one.
 bool stream_web_track(AzaArena *arena, const AzaJson *v, const AzaJson *album, StreamStreamed *row);
@@ -103,6 +106,7 @@ typedef struct {
   void *context;
   // `saved`: the credentials to keep. Why not, in words for people, in `error`.
   StreamRefusal (*connect)(void *context, const StreamLogin *login, const char *device, StreamSession **session, AzaBuf *saved, AzaCancel *cancel, AzaError *error);
+  void (*end)(void *context);  // frees `context`, after its last use; may be NULL
 } StreamConnect;
 // The real one. `cache`: the folder for songs streamed, `most` bytes of them; `access_point`: "host:port" to
 // go to instead of asking for one, or NULL.
@@ -142,6 +146,7 @@ bool stream_cloud_signed_in(StreamCloud *cloud);
 const AzaJson *stream_cloud_get(StreamCloud *cloud, AzaArena *arena, const char *path, AzaCancel *cancel, AzaError *error);
 const AzaJson *stream_cloud_send(StreamCloud *cloud, AzaArena *arena, const char *method, const char *path, AzaStr body, AzaCancel *cancel, AzaError *error);
 bool stream_cloud_all(StreamCloud *cloud, AzaArena *arena, const char *path, StreamJsonList *items, AzaCancel *cancel, AzaError *error);
+bool stream_cloud_upto(StreamCloud *cloud, AzaArena *arena, const char *path, size_t most, StreamJsonList *items, AzaCancel *cancel, AzaError *error);
 // Songs whole, by number: its lists leave most of them out.
 bool stream_cloud_tracks(StreamCloud *cloud, AzaArena *arena, const uint64_t *numbers, size_t count, StreamStreamedList *songs, AzaCancel *cancel, AzaError *error);
 // A song's file, downloaded whole. `encrypted`: that's why not.
