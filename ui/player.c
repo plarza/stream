@@ -283,7 +283,7 @@ static void draw_window(const StreamPlayer *p, float dt) {
   float in = in_.at, dark = ease(in, .04f, .85f), v = ease(in, .45f, 1), z = ease(side.at, 0, 1), m = on.w / 2, slide = 40 * (1 - v);
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
   Color ink = ink_of(cover(t->art, 0).color);
-  float size = fminf(on.h * .50f, on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
+  float size = fminf(fminf(on.h * .50f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
   things(t, (Spot){.x = m - size * .22f - on.w * .19f * z, .y = cy, .size = size}, .47f, .12f, 1);
   if (v > .9f) az_hot((Rect){m - size - on.w * .19f * z, cy - size / 2, size * 1.8f, size}, H_COVER, 0, "Album");
   Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 280};

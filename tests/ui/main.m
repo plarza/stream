@@ -274,6 +274,34 @@ static void shots(void) {
   look();
   app.secondary(700, 300);
   settled(@"m12-choices");
+  app.key(27, false);
+  static const float sizes[][2] = {{1920, 1050}, {900, 600}};
+  for (int i = 0; i < 2; i++) {
+    screen(true, sizes[i][0], sizes[i][1], 2);
+    fake_play(22, 4, 75000);
+    settled([NSString stringWithFormat:@"w%d-flow", i]);
+    ui_show(playlist(1));
+    run(1.5);
+    settled([NSString stringWithFormat:@"w%d-list", i]);
+    look();
+    run(.1);
+    touch_named("Now playing");
+    settled([NSString stringWithFormat:@"w%d-player", i]);
+    ui_player(1);
+    settled([NSString stringWithFormat:@"w%d-lyrics", i]);
+    ui_player(-1);
+    run(1);
+    app.key('?', false);
+    typed("ty");
+    settled([NSString stringWithFormat:@"w%d-search", i]);
+    app.key('d', false);
+    app.key('\n', false);
+    settled([NSString stringWithFormat:@"w%d-artist", i]);
+    app.key(27, false);
+    run(1);
+    app.key(27, false);
+    run(1);
+  }
 }
 
 // What moves, every few hundredths of a second.

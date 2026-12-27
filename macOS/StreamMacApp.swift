@@ -26,17 +26,17 @@ struct StreamMacApp: App {
         .defaultSize(width: 1280, height: 800)
         .defaultLaunchBehavior(.presented)
         .commands {
-            CommandGroup(replacing: .appSettings) { Button("Settings…") { model.showSettings = true }.keyboardShortcut(",", modifiers: .command) }
-            CommandGroup(replacing: .newItem) { Button("New Playlist") { model.newPlaylist = NewPlaylistRequest() }.keyboardShortcut("n", modifiers: .command) }
-            CommandGroup(after: .textEditing) { Button("Search") { model.searchRequest = "" }.keyboardShortcut("f", modifiers: .command) }
+            CommandGroup(replacing: .appSettings) { Button("Settings…") { Stage.shared.tell { ui_settings("") } }.keyboardShortcut(",", modifiers: .command) }
+            CommandGroup(replacing: .newItem) { Button("New Playlist") { Stage.shared.tell { ui_new_playlist(false) } }.keyboardShortcut("n", modifiers: .command) }
+            CommandGroup(after: .textEditing) { Button("Search") { Stage.shared.search() }.keyboardShortcut("f", modifiers: .command) }
             CommandMenu("Playback") {
                 Button(model.player.status == .playing ? "Pause" : "Play") { model.toggle() }
                 Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command)
                 Divider()
-                Button("Now Playing") { show(.artwork) }.keyboardShortcut("p", modifiers: [.command, .shift])
-                Button("Lyrics") { show(.lyrics) }.keyboardShortcut("l", modifiers: .command)
-                Button("Queue") { show(.queue) }.keyboardShortcut("u", modifiers: .command)
+                Button("Now Playing") { Stage.shared.tell { ui_player(0) } }.keyboardShortcut("p", modifiers: [.command, .shift])
+                Button("Lyrics") { Stage.shared.tell { ui_player(1) } }.keyboardShortcut("l", modifiers: .command)
+                Button("Queue") { Stage.shared.tell { ui_player(2) } }.keyboardShortcut("u", modifiers: .command)
             }
         }
 
@@ -51,7 +51,6 @@ struct StreamMacApp: App {
         }
     }
 
-    private func show(_ mode: AppModel.NowPlayingMode) { model.nowPlayingMode = mode; model.showNowPlaying = true }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

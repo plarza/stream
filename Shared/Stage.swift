@@ -66,6 +66,11 @@ final class Stage {
         az_wake()
     }
     func say(_ text: String) { tell { ui_say(text) } }
+    func search(_ text: String = "") {
+        tell { text.withCString { ui_search($0) } }
+        view?.keyboard()
+    }
+    func show(_ item: UnsafePointer<StreamItem>) { tell { ui_show(item) } }
 
     // MARK: You
 

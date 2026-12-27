@@ -39,7 +39,7 @@ void flow_to(int place, bool now) {
 void flow_go(int by) { flow.to = roundf(bounded(roundf(flow.to) + by)); }
 
 // The stage's measures: the cover, its reflection, and nothing cut off.
-static float stage(void) { return clampf(on.h * .60f, 340, 760); }
+static float stage(void) { return clampf(on.h * mix(.50f, .60f, ease(on.h, 600, 900)), 300, 760); }
 static float cover_size(void) { return (stage() - 62) / 1.40f; }
 Spot flow_spot(void) { return (Spot){.x = on.w / 2, .y = 62 + cover_size() / 2, .size = cover_size()}; }
 
