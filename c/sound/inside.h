@@ -190,6 +190,9 @@ bool flac_header(AzaStr bytes, FlacHeader *header);
 // ---- Ogg pages -------------------------------------------------------------------------------------
 
 uint32_t ogg_crc(uint32_t crc, const void *bytes, size_t length);
+// The first two packets of the first stream: what it is, and what is said of it.
+bool ogg_headers(Reader *reader, AzaBuf *first, AzaBuf *second);
+uint64_t ogg_end(Reader *reader);  // the time at the end of the file's last page; 0: not known
 
 // ---- Vorbis, for the container's count of frames ---------------------------------------------------
 
@@ -245,3 +248,8 @@ const float *tone_push(Tone *tone, const float *samples, size_t count, uint32_t 
 const float *tone_finish(Tone *tone, size_t *frames);  // the end of the last song
 // Frames still inside: what's put in now is heard this many frames after what has come out.
 uint64_t tone_behind(const Tone *tone);
+
+// ---- tags -----------------------------------------------------------------------------------------
+
+// Takes the bytes over. `path` only for its ending.
+bool read_tags(StreamBytes *bytes, const char *path, AzaArena *arena, StreamTags *tags, AzaError *error);

@@ -1,0 +1,52 @@
+24.flac {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":100,"peak":null,"quality":"FLAC 24/48","title":"24","track":0,"year":null}
+a.m4a {"album":"Al","album_artist":"AA","artist":"A","cover":520,"disc":1,"gain":-5.5,"ms":441,"peak":0.8999999761581421,"quality":"AAC 128","title":"Emp four","track":4,"year":2015}
+alac24.m4a {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":100,"peak":null,"quality":"ALAC 24/48","title":"alac24","track":0,"year":null}
+alaw.wav {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"WAV 8/44.1","title":"alaw","track":0,"year":null}
+ape.mp3 {"album":"Apes","album_artist":"AA","artist":"A1","cover":null,"disc":1,"gain":1.25,"ms":183,"peak":0.5,"quality":"MP3 48","title":"Ape title","track":5,"year":2011}
+ape_id3.mp3 {"album":"Álbum","album_artist":"Björk","artist":"Björk feat. X","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"Søng “Ü”","track":3,"year":2019}
+ape_v1.mp3 {"album":"V1 album that is as long as it","album_artist":"","artist":"V1 artist","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"V1 title","track":5,"year":1987}
+both.mp3 {"album":"Álbum","album_artist":"Björk","artist":"Björk feat. X","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"Søng “Ü”","track":3,"year":2019}
+coarse.ogg {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":400,"peak":null,"quality":"OGG 32","title":"coarse","track":0,"year":null}
+dates.mp3 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"D","track":0,"year":2001}
+dupes.mp3 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":2,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Second","track":0,"year":2004}
+ext.mp3 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Extended","track":0,"year":null}
+f32le.wav {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"WAV 32/44.1","title":"f32le","track":0,"year":null}
+flac.oga null
+fragments.mp4 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":0,"peak":null,"quality":"AAC 96","title":"fragments","track":0,"year":null}
+id3.aac {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":441,"peak":null,"quality":"AUDIO 96","title":"Raw aac","track":0,"year":null}
+id3.aiff {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":520,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"AIFF 16/44.1","title":"Aiff","track":0,"year":null}
+id3.flac {"album":"Al","album_artist":"AA","artist":"First","cover":772,"disc":1,"gain":-7.099999904632568,"ms":400,"peak":1.0,"quality":"FLAC 16/44.1","title":"Flåc","track":3,"year":2020}
+id3.wav {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"WAV 16/44.1","title":"Wave","track":2,"year":null}
+id3v23_e0.mp3 {"album":"Álbum","album_artist":"Björk","artist":"Björk feat. X","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"Söng","track":3,"year":2019}
+id3v23_e1.mp3 {"album":"Álbum","album_artist":"Björk","artist":"Björk feat. X","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"Søng “Ü”","track":3,"year":2019}
+id3v24_e0.mp3 {"album":"Álbum","album_artist":"Björk","artist":"Björk feat. X","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"Söng","track":3,"year":2019}
+id3v24_e1.mp3 {"album":"Álbum","album_artist":"Björk","artist":"Björk feat. X","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"Søng “Ü”","track":3,"year":2019}
+id3v24_e2.mp3 {"album":"Álbum","album_artist":"Björk","artist":"Björk feat. X","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"Søng “Ü”","track":3,"year":2019}
+id3v24_e3.mp3 {"album":"Álbum","album_artist":"Björk","artist":"Björk feat. X","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"Søng “Ü”","track":3,"year":2019}
+info.wav {"album":"Prod","album_artist":"","artist":"Ann","cover":null,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"WAV 16/44.1","title":"Info title","track":8,"year":2003}
+junk.mp3 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Behind junk","track":0,"year":null}
+l.m4a {"album":"Al","album_artist":"AA","artist":"A","cover":520,"disc":1,"gain":-5.5,"ms":200,"peak":0.8999999761581421,"quality":"ALAC 24/44.1","title":"Emp four","track":4,"year":2015}
+long.opus {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":400,"peak":null,"quality":"OPUS 64","title":"long","track":0,"year":null}
+low.mp3 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":470,"peak":null,"quality":"MP3 32","title":"low","track":0,"year":null}
+multi.mp3 {"album":"Álbum","album_artist":"Björk","artist":"One","cover":772,"disc":2,"gain":-6.519999980926514,"ms":183,"peak":0.988552987575531,"quality":"MP3 48","title":"multi","track":3,"year":2019}
+none.mp3 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"none","track":0,"year":null}
+o.opus {"album":"Al","album_artist":"AA","artist":"Ar","cover":772,"disc":0,"gain":-1.0,"ms":400,"peak":null,"quality":"OPUS 128","title":"Ogg","track":9,"year":1970}
+q2.ogg {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":400,"peak":null,"quality":"OGG 96","title":"q2","track":0,"year":null}
+raw.aac {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":440,"peak":null,"quality":"AUDIO 96","title":"raw","track":0,"year":null}
+s24be.aiff {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"AIFF 24/44.1","title":"s24be","track":0,"year":null}
+s24le.wav {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"WAV 24/44.1","title":"s24le","track":0,"year":null}
+text.aiff {"album":"Unknown Album","album_artist":"","artist":"Auth","cover":null,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"AIFF 16/44.1","title":"Named","track":0,"year":null}
+two.mp3 {"album":"Unknown Album","album_artist":"","artist":"Two","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"One","track":0,"year":null}
+u8.wav {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":20,"peak":null,"quality":"WAV 8/44.1","title":"u8","track":0,"year":null}
+v.ogg {"album":"Al","album_artist":"AA","artist":"Ar","cover":77200,"disc":0,"gain":-1.0,"ms":400,"peak":null,"quality":"OGG 96","title":"Ogg","track":9,"year":1970}
+v1.mp3 {"album":"V1 album that is as long as it","album_artist":"","artist":"V1 artist","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"V1 title","track":5,"year":1987}
+v22.mp3 {"album":"Alb","album_artist":"AA","artist":"Art","cover":772,"disc":1,"gain":-3.0999999046325684,"ms":183,"peak":null,"quality":"MP3 48","title":"Old title","track":7,"year":1999}
+v23_unsync.mp3 {"album":"Unknown Album","album_artist":"","artist":"Who","cover":776,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Uns","track":0,"year":null}
+v23_zip.mp3 {"album":"Unknown Album","album_artist":"","artist":"Z","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Zipped titleZipped titleZipped titleZipped title","track":0,"year":null}
+v24_len.mp3 {"album":"Unknown Album","album_artist":"","artist":"Group","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Title","track":0,"year":null}
+v24_unsync.mp3 {"album":"Unknown Album","album_artist":"","artist":"Who","cover":772,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Un","track":0,"year":null}
+v24_zip.mp3 {"album":"Unknown Album","album_artist":"","artist":"Grp","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Zipped titleZipped titleZipped titleZipped title","track":0,"year":null}
+v2ids.mp3 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":183,"peak":null,"quality":"MP3 48","title":"Three","track":0,"year":null}
+vbr.mp3 {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":432,"peak":null,"quality":"MP3 192","title":"vbr","track":0,"year":null}
+vc.flac {"album":"Al","album_artist":"AA","artist":"First","cover":772,"disc":1,"gain":-7.099999904632568,"ms":400,"peak":1.0,"quality":"FLAC 16/44.1","title":"Flåc","track":3,"year":2020}
+vc2.flac {"album":"Unknown Album","album_artist":"","artist":"Unknown Artist","cover":null,"disc":0,"gain":null,"ms":400,"peak":null,"quality":"FLAC 16/44.1","title":"spaced","track":0,"year":null}

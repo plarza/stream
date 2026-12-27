@@ -4,6 +4,7 @@
 //!   tone <in.f32> <out.f32> <from> <to> [db peak]
 //!   tonespeed <from> <to>           ms of processor for 20 s
 //!   speed <file>                    how many times faster than it plays
+//!   vectors <file>…                 for c/tests: name, rate, channels, frames, a hash of what's lossless, samples
 //!   tags <file>…                    a line of JSON for each
 #![allow(dead_code)]
 
@@ -77,6 +78,23 @@ fn tone(args: &[String]) {
     std::fs::write(&args[1], bytes(&out)).unwrap();
 }
 
+const POINTS: usize = 16;
+
+/// Every sample in a hash where there's one right answer; where rounding differs, some of them.
+fn vector(file: &str) -> anyhow::Result<String> {
+    let mut d = open(file)?;
+    let (mut all, mut channels) = (vec![], 1);
+    while let Some((s, c, _)) = d.next()? {
+        channels = c;
+        all.extend_from_slice(s);
+    }
+    let name = Path::new(file).file_name().unwrap().to_str().unwrap();
+    let exact = ["flac", "wav", "aiff", "aifc"].iter().any(|e| name.ends_with(e)) || name.contains("alac");
+    let hash = bytes(&all).iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let points: Vec<String> = (0..POINTS).map(|i| all[all.len() / POINTS * i + all.len() / POINTS / 2].to_string()).collect();
+    Ok(format!("{name} {} {channels} {} {:016x} {}", d.rate, all.len() / channels, if exact { hash } else { 0 }, points.join(" ")))
+}
+
 fn tone_speed(from: u32, to: u32) {
     let input: Vec<f32> = (0..from as usize * 40).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
     let mut best = f64::MAX;
@@ -138,6 +156,7 @@ fn main() -> anyhow::Result<()> {
         Some("tone") => tone(&args[1..]),
         Some("tonespeed") => tone_speed(args[1].parse()?, args[2].parse()?),
         Some("speed") => speed(&args[1])?,
+        Some("vectors") => args[1..].iter().try_for_each(|f| vector(f).map(|v| println!("{v}")))?,
         Some("tags") => args[1..].iter().for_each(|f| println!("{}", tags(f))),
         _ => anyhow::bail!("decode, tone, speed or tags"),
     }

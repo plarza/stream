@@ -475,10 +475,12 @@ static bool ogg_part(Box *box, uint64_t *frame, bool *anew, AzaError *error) {
     if (reader_broke(box->reader)) return aza_failed_with(error, box->reader->broke);
     if (ogg->extent.last || ogg->extent.end == 0 || *frame < frames) return true;
     Extent before = ogg->extent;
+    uint64_t rate = ogg->box.sound.rate;
     reader_seek(box->reader, before.end);
     if (!read_page(box->reader, &ogg->page) || !ogg->page.first || !open_part(ogg)) return box_failed(box->reader, error, "the file is damaged");
     AZA_PUSH(&ogg->parts, before);
-    *frame -= frames;
+    // Two streams may have two rates: the place is a moment, not a number.
+    *frame = (*frame - frames) * ogg->box.sound.rate / rate;
     *anew = true;
   }
 }
@@ -502,4 +504,37 @@ Box *box_ogg(Reader *reader, AzaError *error) {
   box_failed(reader, error, "there's no sound in the file that can be played");
   ogg_close(&ogg->box);
   return NULL;
+}
+
+// ---- for the tags ---------------------------------------------------------------------------------
+
+bool ogg_headers(Reader *reader, AzaBuf *first, AzaBuf *second) {
+  Page page = {.bytes = aza_alloc(PAGE_MOST)};
+  AzaBuf *packet = first;
+  int64_t serial = NO_SERIAL;
+  while (packet && read_page(reader, &page)) {
+    if (serial == NO_SERIAL) serial = page.serial;
+    if (page.serial != serial) continue;
+    const uint8_t *body = page_body(&page);
+    for (uint32_t i = 0; packet && i < page.segments; i++) {
+      uint8_t segment = page.bytes[PAGE_HEAD + i];
+      if (packet->length + segment <= 4 * PACKET_MOST) aza_add(packet, aza_bytes(body, segment));
+      body += segment;
+      if (segment < 255) packet = packet == first ? second : NULL;
+    }
+  }
+  free(page.bytes);
+  return packet == NULL;
+}
+
+uint64_t ogg_end(Reader *reader) {
+  Page page = {.bytes = aza_alloc(PAGE_MOST)};
+  uint64_t length = reader_length(reader);
+  uint64_t end = 0;
+  reader_seek(reader, length > PAGE_MOST ? length - PAGE_MOST : 0);
+  while (read_page(reader, &page)) {
+    if (page.granule >= 0) end = (uint64_t)page.granule;
+  }
+  free(page.bytes);
+  return end;
 }
