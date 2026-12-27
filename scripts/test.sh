@@ -52,16 +52,16 @@ changed() {
 if [[ $MODE != ui ]]; then
   ./deps.sh
   failed=()
-  typeset -A runs
+  names=() pids=()
   for san in "" address,undefined thread; do
     name=${san:-plain}
     budget 256 "core, $name" $T/core-$name.log make -C c -s -j3 test SAN=$san &
-    runs[$name]=$!
+    pids+=("$!") names+=("$name")
   done
-  for name pid in ${(kv)runs}; do wait $pid || failed+=($name); done
+  for i in {1..$#pids}; do wait $pids[$i] || failed+=($names[$i]); done
   for name in $failed; do grep -vE '^ok ' $T/core-$name.log | head -40; done
   grep -hE 'checks, ' $T/core-plain.log || true
-  (( $#failed == 0 )) || exit 1
+  (( $#failed == 0 )) || { echo "✗ core: $failed" >&2; exit 1; }
 fi
 [[ $MODE == core ]] && exit 0
 

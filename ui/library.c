@@ -49,7 +49,7 @@ static void feed_look(Feed *f) {
 static void refreshed(void *id, const StreamAnswer *a) {
   if (a->error == STREAM_OK) return;
   for (Feed *f = feeds; f < feeds + FEEDS; f++)
-    if (f->id == (StreamId)(uintptr_t)id && !feed_count(f)) say(a->message);
+    if (f->id == (StreamId)(uintptr_t)id && f->uses && !feed_count(f)) say(a->message);
 }
 
 Feed *feed(StreamId id) {

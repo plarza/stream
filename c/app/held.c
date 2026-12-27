@@ -1,5 +1,8 @@
 #include "held.h"
 
+#include <string.h>
+#include <strings.h>
+
 #include <arm_neon.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -792,7 +795,9 @@ static bool named_by(AzaDb *db, AzaArena *arena, const Hit *hit, const StreamTra
   if (hit->kind == STREAM_ALBUM) {
     if (key_of(stream_str(track->album_id)) != hit->key) return false;
     if (stream_db_item(db, arena, track->album_id, item)) return true;
-    *item = (StreamItem){.id = track->album_id, .kind = STREAM_ALBUM, .source = track->source, .title = track->album, .subtitle = track->artist, .art = track->art};
+    *item = (StreamItem){.id = track->album_id, .kind = STREAM_ALBUM, .source = track->source, .title = track->album, .art = track->art};
+    // Whose it is, not who is on this song of it.
+    item->subtitle = track->artist_count ? track->artists[0].name : track->artist;
     return true;
   }
   for (uint32_t i = 0; i < track->artist_count; i++) {
@@ -822,6 +827,22 @@ static bool has_id(const StreamItemList *items, StreamId id) {
   return false;
 }
 
+static size_t first_name(const char *names) {
+  const char *comma = strstr(names, ", ");
+  return comma ? (size_t)(comma - names) : strlen(names);
+}
+
+// Another edition of an album or a song that's there already: the same name, by the same artist.
+static StreamItem *same_as(const StreamItemList *items, const StreamItem *item) {
+  if (item->kind != STREAM_ALBUM && item->kind != STREAM_TRACK) return NULL;
+  size_t length = first_name(item->subtitle);
+  for (size_t i = 0; i < items->count; i++) {
+    StreamItem *other = &items->items[i];
+    if (other->kind == item->kind && !strcasecmp(other->title, item->title) && first_name(other->subtitle) == length && !strncasecmp(other->subtitle, item->subtitle, length)) return other;
+  }
+  return NULL;
+}
+
 void stream_held_search(StreamHeld *held, AzaDb *db, AzaArena *arena, const char *typed, StreamFilter filter, uint32_t off, uint32_t limit, StreamItemList *out) {
   Terms terms = {0};
   Hits hits;
@@ -829,9 +850,16 @@ void stream_held_search(StreamHeld *held, AzaDb *db, AzaArena *arena, const char
   read_terms(aza_str(typed), &terms);
   if (!terms.wanted) return;
   look(held, &terms, filter, &hits);
+  size_t before = out->count;
   for (size_t i = 0; i < hits.count && limit; i++) {
     StreamItem item;
     if (!as_item(db, arena, &hits.items[i], off, &item) || has_id(out, item.id)) continue;
+    StreamItem *same = same_as(out, &item);
+    if (same) {
+      // Of two that are as good, always the same one; but what was there before this stays.
+      if (same - out->items >= (ptrdiff_t)before && strcmp(stream_text(item.id), stream_text(same->id)) < 0) *same = item;
+      continue;
+    }
     AZA_PUSH(out, item);
     limit--;
   }
