@@ -1,13 +1,21 @@
 #!/bin/sh
-# Unpacks aza-server, with the aza-store and aza it builds against, at the commits in deps.lock into
-# .deps/ (ignored): they aren't published yet, and azalab-1 gets only this folder. Usage: server/deps.sh
+# Unpacks our shared repositories, protocol and ui, at the commits in deps.lock into .deps/ (ignored): azalab-1 gets
+# only this folder. From the checkouts beside this one, or from the forge. Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
-while read -r name rev; do
-  # aza-server looks for the other two in its own folder.
-  case $name in store|protocol) dir=.deps/server/.deps/$name ;; *) dir=.deps/$name ;; esac
-  [ "$(cat "$dir/.rev" 2>/dev/null || true)" = "$rev" ] && continue
-  rm -rf "$dir"; mkdir -p "$dir"
-  git -C "../../$name" archive "$rev" | tar -xm -C "$dir"  # stamped now: cargo goes by time
-  echo "$rev" > "$dir/.rev"
-done < deps.lock
+repos=../..
+if [ "${1:-}" = latest ]; then
+  while read -r name _; do echo "$name $(git -C "$repos/$name" rev-parse main)"; done < deps.lock > .deps.new; mv .deps.new deps.lock
+fi
+unpack() { # repo, commit, folder
+  [ "$(cat "$3/.rev" 2>/dev/null || true)" = "$2" ] && return
+  from=$repos/$1
+  if ! git -C "$from" cat-file -e "$2" 2>/dev/null; then
+    from=.deps/.forge/$1; [ -d "$from" ] || git clone -q --bare "https://git.aza.network/aza/$1" "$from"
+    git -C "$from" fetch -q origin "$2"
+  fi
+  rm -rf "$3"; mkdir -p "$3"
+  git -C "$from" archive "$2" | tar -xm -C "$3"  # stamped now: cargo goes by time
+  echo "$2" > "$3/.rev"
+}
+while read -r name rev; do unpack "$name" "$rev" ".deps/$name"; done < deps.lock
