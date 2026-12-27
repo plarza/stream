@@ -1,0 +1,369 @@
+// The interface on a made-up library, with no window and no network.
+//   main shots OUT        its screens, as pictures
+//   main bench            what a frame costs while things move, on a 4K screen and on an iPhone's
+//   main play N           N random things a person could do, for the sanitizers to watch
+#import "metal.h"
+#import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#define Rect AzRect
+#include "stream_ui.h"
+#undef Rect
+#include "fake.h"
+
+static id<MTLDevice> dev;
+static id<MTLCommandQueue> queue;
+static AzGpu *gpu;
+static NSString *covers;
+static AzApp app;
+static float W, H, K;
+static double now = 1000;
+
+void az_wake(void) {}
+void az_lock(void) {}
+void az_unlock(void) {}
+
+static void picture(const char *art, int layer) {
+  NSString *path = [covers stringByAppendingPathComponent:strcmp(art, "me") ? @(art) : @"9.jpg"];
+  if (!gpu) {
+    Color c = {.3f, .5f, .7f, 1};
+    ui_pictured(layer, art, rand() % 9 ? &c : NULL);
+    return;
+  }
+  CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+  CGImageRef image = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL;
+  if (s) CFRelease(s);
+  if (!image) return ui_pictured(layer, art, NULL);
+  __block Color color;
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  az_gpu_picture(gpu, layer, image, ^(Color c) {
+    color = c;
+    dispatch_semaphore_signal(done);
+  });
+  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  CGImageRelease(image);
+  ui_pictured(layer, art, &color);
+}
+static void wish(UiWish w, const char *text) { (void)w, (void)text; }
+
+static void screen(bool wide, float w, float h, float k) {
+  ui_close();
+  W = w;
+  H = h;
+  K = k;
+  app = ui_open(NULL, (UiHost){wish, picture}, wide);
+  ui_me((UiMe){.name = "aiden", .handle = "aiden", .signed_in = true, .picture = true});
+}
+static AzRect safe(void) { return W < 600 ? (AzRect){0, 59, W, H - 93} : (AzRect){0, 0, W, H}; }
+static AzOut frame(void) {
+  az_begin(W, H, K, now);
+  app.draw(W, H, K, now, safe());
+  return az_end();
+}
+static void run(double seconds) {
+  for (int n = (int)(seconds * 120); n--;) {
+    fake_now = now += 1 / 120.0;
+    app.step(1 / 120.f, now);
+  }
+}
+static id<MTLTexture> target(MTLStorageMode mode) {
+  MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W * K height:H * K mipmapped:NO];
+  t.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  t.storageMode = mode;
+  return [dev newTextureWithDescriptor:t];
+}
+// One frame seen through to the GPU, so that what can be touched is known and no letter is lost.
+static void look(void) {
+  id<MTLCommandBuffer> cb = [queue commandBuffer];
+  az_gpu_draw(gpu, cb, frame(), target(MTLStorageModePrivate));
+  [cb commit];
+}
+static void tap(float x, float y) {
+  app.touch(AZ_TOUCH, x, y, now);
+  app.touch(AZ_UP, x, y, now + .05);
+}
+static void drag(float x, float y, float dx, float dy, bool let_go) {
+  app.touch(AZ_TOUCH, x, y, now);
+  for (int i = 1; i <= 16; i++) {
+    run(1 / 120.0);
+    app.touch(AZ_MOVE, x + dx * i / 16, y + dy * i / 16, now);
+  }
+  if (let_go) app.touch(AZ_UP, x + dx, y + dy, now);
+}
+
+// ---- pictures
+
+static NSString *out;
+static void save(NSString *name) {
+  id<MTLTexture> t = target(MTLStorageModeShared);
+  for (int i = 0; i < 4; i++) {   // covers asked for by one frame are in the next
+    fake_now = now += .001;
+    app.step(.001f, now);
+    id<MTLCommandBuffer> cb = [queue commandBuffer];
+    az_gpu_draw(gpu, cb, frame(), t);
+    [cb commit];
+    [cb waitUntilCompleted];
+  }
+  int w = (int)t.width, h = (int)t.height;
+  uint8_t *p = malloc((size_t)w * h * 4);
+  [t getBytes:p bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+  CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef c = CGBitmapContextCreate(p, w, h, 8, w * 4, rgb, (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+  CGImageRef image = CGBitmapContextCreateImage(c);
+  CGImageDestinationRef d = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:[NSString stringWithFormat:@"%@/%@.png", out, name]], (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+  CGImageDestinationAddImage(d, image, NULL);
+  CGImageDestinationFinalize(d);
+  CFRelease(d);
+  CGImageRelease(image);
+  CGContextRelease(c);
+  CGColorSpaceRelease(rgb);
+  free(p);
+}
+static void settled(NSString *name) {
+  look();
+  run(1.5);
+  save(name);
+}
+static void typed(const char *s) { az_text_changed(s); }
+
+static void shots(void) {
+  screen(false, 402, 874, 3);
+  settled(@"p01-wall");
+  fake_play(22, 4, 75000);
+  settled(@"p02-wall-playing");
+  app.wheel(AZ_FINGERS, 0, 130, 200, 400);
+  settled(@"p03-scrolled");
+  app.wheel(AZ_FINGERS, 0, -900, 200, 400);
+  app.pinch(AZ_TOUCH, 1, 200, 400);
+  app.pinch(AZ_UP, 3.2f, 200, 400);
+  settled(@"p04-one");
+  app.pinch(AZ_TOUCH, 1, 200, 400);
+  app.pinch(AZ_UP, .2f, 200, 400);
+  settled(@"p05-many");
+  app.pinch(AZ_TOUCH, 1, 200, 400);
+  app.pinch(AZ_UP, 2, 200, 400);
+  look();
+  run(1);
+  look();
+  tap(200, 200);
+  run(.16);
+  save(@"p06-opening");
+  settled(@"p07-album");
+  app.wheel(AZ_FINGERS, 0, 420, 200, 400);
+  settled(@"p08-album-down");
+  app.key(27, false);
+  run(1);
+  look();
+  tap(70, 180);
+  settled(@"p09-playlist");
+  app.key(27, false);
+  run(1);
+  look();
+  tap(150, 85);
+  settled(@"p10-search-empty");
+  typed("ty");
+  settled(@"p11-search");
+  tap(200, 200);
+  settled(@"p12-artist");
+  app.wheel(AZ_FINGERS, 0, 760, 200, 400);
+  settled(@"p13-artist-down");
+  app.key(27, false);
+  run(1);
+  app.key(27, false);
+  run(1);
+  look();
+  tap(150, 812);
+  run(.16);
+  save(@"p14-player-opening");
+  settled(@"p15-player");
+  tap(42, 814);
+  settled(@"p16-lyrics");
+  tap(360, 814);
+  settled(@"p17-queue");
+  app.key(27, false);
+  run(1);
+  look();
+  tap(364, 85);
+  settled(@"p18-settings");
+  az_menu_close();
+  run(1);
+  look();
+  app.touch(AZ_TOUCH, 200, 200, now);
+  run(.6);
+  app.touch(AZ_UP, 200, 200, now);
+  settled(@"p19-choices");
+  app.key(27, false);
+  run(1);
+
+  screen(true, 1440, 900, 2);
+  settled(@"m01-flow");
+  fake_play(9, 2, 63000);
+  app.key('r', false);
+  settled(@"m02-flow-playing");
+  app.key('r', false);
+  run(.12);
+  save(@"m03-flow-moving");
+  for (int i = 0; i < 4; i++) app.key('r', false);
+  settled(@"m04-flow-playlist");
+  app.key('?', false);
+  typed("ty");
+  settled(@"m05-search");
+  tap(600, 150);
+  settled(@"m06-artist");
+  app.wheel(AZ_FINGERS, 0, 700, 900, 500);
+  settled(@"m06-artist-down");
+  app.key(27, false);
+  run(1);
+  look();
+  tap(600, 510);
+  settled(@"m07-album");
+  app.key(27, false);
+  run(1);
+  app.key(27, false);
+  run(1);
+  look();
+  tap(120, 865);
+  settled(@"m08-player");
+  ui_player(1);
+  settled(@"m09-lyrics");
+  ui_player(2);
+  settled(@"m10-queue");
+  app.key(27, false);
+  run(1);
+  ui_settings("");
+  settled(@"m11-settings");
+  az_menu_close();
+  run(1);
+  look();
+  app.secondary(700, 300);
+  settled(@"m12-choices");
+}
+
+// ---- what a frame costs
+
+static int by_size(const void *a, const void *b) {
+  double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+static double worst_p95;
+static void bench(const char *name, int n, void (^each)(int i)) {
+  static double gpus[1024], cpus[1024];
+  id<MTLTexture> t = target(MTLStorageModePrivate);
+  for (int i = -8; i < n; i++) @autoreleasepool {
+    if (i >= 0) each(i);
+    double began = CACurrentMediaTime();
+    fake_now = now += 1 / 120.0;
+    app.step(1 / 120.f, now);
+    id<MTLCommandBuffer> cb = [queue commandBuffer];
+    az_gpu_draw(gpu, cb, frame(), t);
+    [cb commit];
+    double cpu = (CACurrentMediaTime() - began) * 1e3;
+    [cb waitUntilCompleted];
+    if (i < 0) continue;
+    cpus[i] = cpu;
+    gpus[i] = (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
+  }
+  qsort(gpus, n, sizeof *gpus, by_size);
+  qsort(cpus, n, sizeof *cpus, by_size);
+  worst_p95 = MAX(worst_p95, gpus[n * 95 / 100]);
+  printf("%-20s gpu %5.2f  p95 %5.2f  max %5.2f    cpu %5.2f  p95 %5.2f  max %5.2f\n", name, gpus[n / 2], gpus[n * 95 / 100], gpus[n - 1], cpus[n / 2], cpus[n * 95 / 100], cpus[n - 1]);
+}
+static void benches(void) {
+  printf("Mac, 3840 x 2100                                       ms\n");
+  screen(true, 1920, 1050, 2);
+  fake_play(9, 2, 63000);
+  look();
+  run(1);
+  bench("flow, turning", 180, ^(int i) { app.wheel(i % 60 < 40 ? AZ_FINGERS : AZ_LIFTED, i % 60 < 40 ? 24 : 0, 0, 900, 300); });
+  bench("flow, record turns", 60, ^(int i) { app.pointer(600 + i * 4, 300); });
+  bench("search opens", 90, ^(int i) { if (!i) app.key('?', false), typed("ty"); });
+  bench("search scrolls", 90, ^(int i) { app.wheel(AZ_FINGERS, 0, 8, 900, 500); (void)i; });
+  app.key(27, false);
+  bench("player opens", 90, ^(int i) { if (!i) ui_player(0); });
+  bench("player", 60, ^(int i) { (void)i; });
+  bench("lyrics", 120, ^(int i) { if (!i) ui_player(1); });
+  printf("iPhone's screen, 1206 x 2622, on this Mac\n");
+  screen(false, 402, 874, 3);
+  look();
+  run(1);
+  bench("wall scrolls", 180, ^(int i) { app.wheel(AZ_FINGERS, 0, i < 90 ? 16 : -16, 200, 400); });
+  bench("wall zooms", 90, ^(int i) { app.pinch(i ? i == 89 ? AZ_UP : AZ_MOVE : AZ_TOUCH, 1 - i * .006f, 200, 400); });
+  bench("album opens", 90, ^(int i) { if (!i) tap(200, 300); });
+  bench("album scrolls", 90, ^(int i) { app.wheel(AZ_FINGERS, 0, 8, 200, 400); (void)i; });
+  bench("album closes", 60, ^(int i) { if (!i) app.key(27, false); });
+  bench("player opens", 90, ^(int i) { if (!i) ui_player(0); });
+  bench("player", 60, ^(int i) { (void)i; });
+  bench("lyrics", 120, ^(int i) { if (!i) ui_player(1); });
+}
+
+// ---- anything at all
+
+static void play(int n) {
+  static const char *queries[] = {"", "t", "ty", "zzz", "é夜", "%s%n", "a very long search that goes on and on and on for longer than the field and then some more"};
+  srand(7);
+  long shapes = 0;
+  bool wide = false;
+  screen(false, 402, 874, 3);
+  for (int i = 0; i < n; i++) @autoreleasepool {
+    float x = rand() % (int)W, y = rand() % (int)H;
+    switch (rand() % 18) {
+    case 0: case 1: case 2: case 3: case 4: tap(x, y); break;
+    case 5: case 6: case 7: drag(x, y, rand() % 400 - 200, rand() % 900 - 350, rand() % 12); break;
+    case 8:
+      app.pinch(AZ_TOUCH, 1, x, y);
+      for (int k = 3; k--;) app.pinch(AZ_MOVE, .2f + rand() % 40 / 10.f, x, y);
+      app.pinch(AZ_UP, .2f + rand() % 40 / 10.f, x, y);
+      break;
+    case 9:
+      typed(queries[rand() % 7]);
+      if (rand() % 3 == 0) az_text_done();
+      break;
+    case 10: case 11: app.wheel((AzWheel)(rand() % 5), rand() % 300 - 150, rand() % 3000 - 1400, x, y); break;
+    case 12:
+      app.touch(AZ_TOUCH, x, y, now);
+      run(.6);
+      app.touch(AZ_UP, x, y, now);
+      break;
+    case 13: app.key("lrud\n\x1b?"[rand() % 7], false); break;
+    case 14: app.secondary(x, y); break;
+    case 15: app.pointer(x, y); app.sway(x / W - .5f, y / H - .5f); break;
+    case 16:
+      if (rand() % 3 == 0) fake_playlists = rand() % 14 - 1;
+      if (rand() % 3 == 0) ui_say("Something was said");
+      if (rand() % 3 == 0) ui_player(rand() % 4 - 1);
+      if (rand() % 3 == 0) ui_settings((const char *[]){"", "Spotify", "Music folders", "Downloads", "Last.fm"}[rand() % 5]);
+      if (fake_playlists > 12) fake_playlists = 12;
+      break;
+    case 17:
+      if (rand() % 24 == 0) {
+        wide = !wide;
+        screen(wide, wide ? 900 + rand() % 1200 : 402, wide ? 560 + rand() % 700 : 874, wide ? 2 : 3);
+      }
+      break;
+    }
+    run(rand() % 24 / 120.0);
+    if (i % 2 == 0) shapes += frame().shape_count;
+  }
+  ui_close();
+  printf("%d things done, %ld shapes drawn, %ld snapshots left over\n", n, shapes, fake_held);
+}
+
+int main(int argc, char **argv) {
+  @autoreleasepool {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    NSString *engine = @(getenv("ENGINE") ?: ".");
+    covers = [engine stringByAppendingPathComponent:@"assets/covers"];
+    NSData *font = [NSData dataWithContentsOfFile:[engine stringByAppendingPathComponent:@"assets/SF.ttf"]];
+    az_init(font.bytes, font.length);
+    az_system_letters();
+    fake_open();
+    if (argc > 2 && !strcmp(argv[1], "play")) return play(atoi(argv[2])), 0;
+    dev = MTLCreateSystemDefaultDevice();
+    queue = [dev newCommandQueue];
+    gpu = az_gpu(dev, [engine stringByAppendingPathComponent:@"build"], 16, 128);
+    if (argc > 2 && !strcmp(argv[1], "shots")) {
+      out = @(argv[2]);
+      shots();
+    } else benches();
+  }
+}

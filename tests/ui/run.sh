@@ -1,0 +1,13 @@
+#!/bin/sh
+# The interface without the app: `shots OUT` draws its screens, `bench` times frames, `play N` does N random things under the sanitizers.
+set -e
+cd "$(dirname "$0")/../.."
+export ENGINE="${ENGINE:-$PWD/.deps/ui/engine}"
+B=build/ui; S=-O2; [ "$1" = play ] && B=build/ui-play && S="-O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+mkdir -p $B; "$ENGINE/build.sh"
+I="-I$ENGINE/src -I$ENGINE/hosts -Iui -Ic -Itests/ui"
+for f in ui/*.c tests/ui/*.c "$ENGINE"/src/*.c; do o=$B/$(basename "$f").o; [ "$o" -nt "$f" ] && [ -z "$(find ui c/stream_core.h "$ENGINE/src" -name '*.h' -newer "$o")" ] || clang -std=gnu23 -g $S -Wall -Wextra $I -c "$f" -o "$o" & jobs="$jobs $!"; done
+for f in tests/ui/main.m "$ENGINE/hosts/metal.m"; do clang -std=gnu23 -fobjc-arc -g $S -Wno-everything $I -c "$f" -o $B/$(basename "$f").o & jobs="$jobs $!"; done
+for j in $jobs; do wait $j; done
+clang $S -o $B/main $B/*.o -framework Metal -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework QuartzCore
+exec $B/main "$@"
