@@ -245,6 +245,10 @@ bool page_step(float dt, bool held) {
   return moving;
 }
 
+void pages_close(void) {
+  while (deep) drop(pages + --deep);
+}
+
 static bool pulled;
 void page_drag(float dy, float v) {
   Page *p = top();

@@ -25,6 +25,12 @@ void player_open(PlayerMode m) {
   player_mode(m);
 }
 void player_close(void) { in_.to = 0; }
+void player_reset(void) {
+  in_ = side = (Spring){};
+  mode = PLAYER_COVER;
+  words_of = 0;
+  grip.on = false;
+}
 void player_mode(PlayerMode m) {
   mode = m;
   side.to = m != PLAYER_COVER;

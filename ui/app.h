@@ -153,6 +153,7 @@ Spot flow_spot(void);
 
 void page_open(const StreamItem *it, Spot from);
 bool page_step(float dt, bool held);
+void pages_close(void);
 void page_draw(int i);
 void page_back(void);
 int pages_open(void);
@@ -194,6 +195,7 @@ bool scrubbing(void);
 typedef enum { PLAYER_COVER, PLAYER_LYRICS, PLAYER_QUEUE } PlayerMode;
 void player_open(PlayerMode mode);
 void player_close(void);
+void player_reset(void);                                      // away at once
 void player_mode(PlayerMode mode);
 void player_choose(PlayerMode mode);                          // opens it there, or goes back to the cover if it is there already
 bool player_step(float dt, bool held);

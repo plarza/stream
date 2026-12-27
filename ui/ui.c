@@ -51,6 +51,7 @@ void open_thing(const StreamItem *it) {
 // ---- a frame
 
 static void draw_said(void) {
+  if (!*said) return;
   float t = (float)(on.now - said_at);
   if (t > 2.4f) return;
   float a = ease(t, 0, .16f) * (1 - ease(t, 2.1f, 2.4f)), w = fminf(az_text_width(said, type(14.5f, 580, 1)), on.w - 90);
@@ -76,6 +77,7 @@ static void draw_empty(float a) {
 }
 
 static void draw(float w, float h, float scale, double now, Rect safe) {
+  if (!core) return;
   (void)scale;
   on.w = w;
   on.h = h;
@@ -139,6 +141,7 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
 }
 
 static bool step(float dt, double now) {
+  if (!core) return false;
   on.now = now;
   bool was = on.moving;
   on.moving = false;
@@ -333,6 +336,7 @@ static void drop(void) {
 }
 
 static void touch(AzPhase phase, float x, float y, double t) {
+  if (!core) return;
   if (az_menu_is_open() && !choices_open()) {
     az_menu_touch(phase == AZ_GONE ? 2 : (int)phase, x, y, t);
     return;
@@ -391,11 +395,13 @@ static void touch(AzPhase phase, float x, float y, double t) {
 }
 
 static void pinch(AzPhase phase, float scale, float x, float y) {
+  if (!core) return;
   finger.down = false;
   if (!on.wide && !pages_open() && !player_is_open() && !search_on() && !az_menu_is_open()) wall_pinch(phase, scale, x, y);
 }
 
 static void wheel(AzWheel how, float dx, float dy, float x, float y) {
+  if (!core) return;
   if (choices_open()) choices_wheel(how, dy);
   else if (az_menu_is_open()) az_menu_scroll(how == AZ_NOTCH ? dy * 24 : dy);
   else if (player_is_open()) player_wheel(how, dy);
@@ -416,6 +422,7 @@ static void sway(float x, float y) {
   if (!player_is_open() || player_in() < .98f) az_wake();
 }
 static void secondary(float x, float y) {
+  if (!core) return;
   const AzHot *h = az_hot_at(x, y);
   on.px = x;
   on.py = y;
@@ -423,6 +430,7 @@ static void secondary(float x, float y) {
 }
 
 static bool key(int k, bool command) {
+  if (!core) return false;
   if (command) return false;
   if (k == 27) {
     if (choices_open()) choices_close();
@@ -457,6 +465,7 @@ static bool key(int k, bool command) {
 }
 
 static void typed(const char *id, const char *text, bool done) {
+  if (!core) return;
   if (!strcmp(id, "search")) search_typed(text);
   else settings_typed(id, text, done);
 }
@@ -470,21 +479,39 @@ AzApp ui_open(StreamCore *c, UiHost h, bool wide) {
   az_on_text = typed;
   return (AzApp){.forgot = covers_forget, .step = step, .draw = draw, .touch = touch, .pinch = pinch, .wheel = wheel, .pointer = pointer, .secondary = secondary, .key = key, .sway = sway};
 }
+// The library is closed: nothing of it is held or shown any more, and nothing is drawn until there is another.
 void ui_close(void) {
+  if (!core) return;
+  az_menu_close();
+  while (az_menu_step(1)) {}
+  choices_close();
+  pages_close();
   search_close();
   library_close();
   feeds_close();
+  player_reset();
+  finger = (typeof(finger)){};
+  *said = 0;
+  core = NULL;
 }
 void ui_say(const char *text) { say(text); }
-void ui_show(const StreamItem *item) { open_thing(item); }
+void ui_show(const StreamItem *item) {
+  if (!core) return;
+ open_thing(item); }
 void ui_search(const char *q) {
+  if (!core) return;
   player_close();
   search_begin(q);
 }
-void ui_settings(const char *page) { settings_open(page); }
+void ui_settings(const char *page) {
+  if (!core) return;
+ settings_open(page); }
 void ui_player(int mode) {
+  if (!core) return;
   if (mode < 0) player_close();
   else player_open((PlayerMode)mode);
 }
-void ui_new_playlist(bool import) { name_playlist(0, NULL, import); }
+void ui_new_playlist(bool import) {
+  if (!core) return;
+ name_playlist(0, NULL, import); }
 void ui_forget_pictures(void) { covers_forget(); }

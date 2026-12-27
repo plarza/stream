@@ -59,7 +59,7 @@ static void screen(bool wide, float w, float h, float k) {
   W = w;
   H = h;
   K = k;
-  app = ui_open(NULL, (UiHost){wish, picture}, wide);
+  app = ui_open((StreamCore *)&W, (UiHost){wish, picture}, wide);
   ui_me((UiMe){.name = "aiden", .handle = "aiden", .signed_in = true, .picture = true});
 }
 static AzRect safe(void) { return W < 600 ? (AzRect){0, 59, W, H - 93} : (AzRect){0, 0, W, H}; }
@@ -487,6 +487,13 @@ static void play(int n) {
       if (fake_playlists > 12) fake_playlists = 12;
       break;
     case 17:
+      if (rand() % 16 == 0) {                                 // another account's library
+        ui_close();
+        run(rand() % 8 / 120.0);
+        frame();
+        tap(x, y);
+        app = ui_open((StreamCore *)&W, (UiHost){wish, picture}, wide);
+      }
       if (rand() % 24 == 0) {
         wide = !wide;
         screen(wide, wide ? 900 + rand() % 1200 : 402, wide ? 560 + rand() % 700 : 874, wide ? 2 : 3);

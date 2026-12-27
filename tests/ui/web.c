@@ -9,7 +9,7 @@ void web_pictured(int layer, const char *art, const Color *color) { ui_pictured(
 AzApp web_app(bool wide) {
   fake_open();
   fake_play(9, 2, 63000);
-  AzApp app = ui_open(NULL, (UiHost){wish, picture}, wide);
+  AzApp app = ui_open((StreamCore *)1, (UiHost){wish, picture}, wide);
   ui_me((UiMe){.name = "aiden", .handle = "aiden", .signed_in = true});
   return app;
 }
