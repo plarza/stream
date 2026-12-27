@@ -310,6 +310,21 @@ static void damage(AzaBuf *file) {
   }
 }
 
+// Pages whose checksum is wrong are left out: with it right, what's damaged gets as far as the decoder.
+static void mend_pages(AzaBuf *file) {
+  for (size_t at = 0; at + 27 <= file->length;) {
+    char *page = memmem(file->at + at, file->length - at, "OggS", 4);
+    if (!page || page + 27 > file->at + file->length) return;
+    at = (size_t)(page - file->at);
+    size_t size = 27 + (uint8_t)page[26];
+    for (size_t i = 27; i < 27u + (uint8_t)page[26] && at + i < file->length; i++) size += (uint8_t)page[i];
+    if (at + size > file->length) return;
+    aza_put_le32(page + 22, 0);
+    aza_put_le32(page + 22, ogg_crc(0, page, size));
+    at += size;
+  }
+}
+
 static void no_bytes_make_it_crash(void) {
   AzaStr rest = aza_all(&list);
   AzaStr line;
@@ -323,6 +338,7 @@ static void no_bytes_make_it_crash(void) {
       aza_clear(&bad);
       aza_add(&bad, aza_all(&file));
       damage(&bad);
+      if (some(8)) mend_pages(&bad);
       Heard heard = hear_bytes(in_memory(aza_all(&bad), some(2) ? SIZE_MAX : 777, some(4)), some(2) ? FROM_THE_START : (int)some(500), 1 << 16);
       free(heard.samples);
     }

@@ -810,7 +810,7 @@ static void whatever_is_asked_at_once_it_plays_on(void) {
   fake_free(fake);
 }
 
-#include "sound/aside.h"
+#include "tests/aside.h"
 
 int main(int count, char **arguments) {
   static const Aside ALL[] = {

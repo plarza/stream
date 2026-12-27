@@ -4,6 +4,7 @@
 //!   tone <in.f32> <out.f32> <from> <to> [db peak]
 //!   tonespeed <from> <to>           ms of processor for 20 s
 //!   speed <file>                    how many times faster than it plays
+//!   play <file> <seconds> <rate>    processor and memory, taken 4,096 frames at a time as a device does
 //!   vectors <file>…                 for c/tests: name, rate, channels, frames, a hash of what's lossless, samples
 //!   tags <file>…                    a line of JSON for each
 #![allow(dead_code)]
@@ -76,6 +77,57 @@ fn tone(args: &[String]) {
     }
     out.extend_from_slice(t.finish());
     std::fs::write(&args[1], bytes(&out)).unwrap();
+}
+
+struct One(String);
+
+impl player::Supply for One {
+    fn open(&self, _: &types::Track, _: &dyn Fn() -> bool) -> anyhow::Result<player::Opened> {
+        let ext = Path::new(&self.0).extension().and_then(|e| e.to_str()).map(str::to_string);
+        Ok(player::Opened { source: Box::new(std::fs::File::open(&self.0)?), ext, gain: tone::Gain::NONE })
+    }
+    fn prepare(&self, _: std::sync::Arc<types::Track>) {}
+    fn starts_at(&self, _: &types::Track) -> u32 {
+        0
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Usage {
+    user: [i64; 2],
+    system: [i64; 2],
+    rest: [i64; 14],
+}
+
+unsafe extern "C" {
+    fn getrusage(who: i32, usage: *mut Usage) -> i32;
+}
+
+/// Milliseconds of processor, the most memory in bytes, and how often it slept.
+fn usage() -> (f64, i64, i64) {
+    let mut u = Usage::default();
+    // SAFETY: as large as the system's struct.
+    unsafe { getrusage(0, &mut u) };
+    let ms = |t: [i64; 2]| t[0] as f64 * 1e3 + (t[1] & 0xffff_ffff) as f64 / 1e3;
+    (ms(u.user) + ms(u.system), u.rest[0], u.rest[12])
+}
+
+fn play(file: &str, seconds: u64, rate: u32) {
+    let p = player::Player::new(std::sync::Arc::new(One(file.into())), std::sync::Arc::new(|_| {}));
+    let tracks = (0..64).map(|_| std::sync::Arc::new(types::Track { duration_ms: 20_000, ..Default::default() })).collect();
+    p.set_device(rate, 0);
+    p.play(tracks, 0, None, None, false);
+    std::thread::sleep(std::time::Duration::from_millis(512));
+    let (mut l, mut r) = ([0f32; 4096], [0f32; 4096]);
+    let (start, before) = (std::time::Instant::now(), usage());
+    for i in 0..seconds * u64::from(rate) / 4096 {
+        p.out.render(&mut l, &mut r);
+        let next = std::time::Duration::from_micros((i + 1) * 4096 * 1_000_000 / u64::from(rate));
+        std::thread::sleep(next.saturating_sub(start.elapsed()));
+    }
+    let after = usage();
+    println!("{:.1} ms of processor in {seconds} s, {} wakes, {:.1} MiB at the most, {} frames missed", after.0 - before.0, after.2 - before.2, after.1 as f64 / 1048576.0, p.out.missed());
 }
 
 const POINTS: usize = 16;
@@ -156,6 +208,7 @@ fn main() -> anyhow::Result<()> {
         Some("tone") => tone(&args[1..]),
         Some("tonespeed") => tone_speed(args[1].parse()?, args[2].parse()?),
         Some("speed") => speed(&args[1])?,
+        Some("play") => play(&args[1], args[2].parse()?, args[3].parse()?),
         Some("vectors") => args[1..].iter().try_for_each(|f| vector(f).map(|v| println!("{v}")))?,
         Some("tags") => args[1..].iter().for_each(|f| println!("{}", tags(f))),
         _ => anyhow::bail!("decode, tone, speed or tags"),
