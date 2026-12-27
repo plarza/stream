@@ -54,7 +54,7 @@ bool plays_from(StreamId id, bool *now) {
 static void draw_stage(float leaving) {
   int n, middle = (int)lroundf(flow.at);
   const StreamItem *all = shelf(&n);
-  float h = stage(), size = cover_size(), y = h / 2 - (62 + size / 2), floor = y - size / 2 - 1.5f;
+  float h = stage(), size = cover_size(), y = h / 2 - (62 + size / 2), floor = y - size / 2 - .5f;
   Room r = room(h * 2.1f);
   int scene = az_scene_begin(on.w, h, r), first = -1;
   // The record is out of the sleeve it plays from, and the ones beside make room for it.
