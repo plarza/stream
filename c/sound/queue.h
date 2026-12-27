@@ -29,8 +29,9 @@ typedef struct {
   uint32_t readers;
   bool leaving;  // it's in a `Gone`, which frees it
   size_t count;
-  size_t room;
-  Entry items[];
+  size_t room;    // from `items` on
+  Entry *items;   // in `all`, whose first ones may be gone
+  Entry all[];
 } Songs;
 
 // Songs that left the queue: `count` of `tracks`; or many at once, from `first` on in a piece that goes with them.
@@ -68,6 +69,7 @@ static inline const Entry *queue_current(const Queue *queue) {
 }
 #define QUEUE_NONE SIZE_MAX
 size_t queue_index(const Queue *queue, uint64_t key);  // or `QUEUE_NONE`, as those below
+size_t queue_index_near(const Queue *queue, uint64_t key, size_t at);  // the same, looked for there first
 size_t queue_after(const Queue *queue, size_t at);     // what plays after it by itself
 size_t queue_skip(const Queue *queue);  // where Next goes: on, whatever repeats; from the last song of a repeating queue, to the top
 size_t queue_remaining(const Queue *queue);
@@ -122,6 +124,11 @@ typedef struct {
 Sorted sorted_songs(const Reading *reading);  // without the lock
 bool queue_put_sorted(Queue *queue, const Reading *reading, Sorted *sorted);
 void sorted_free(Sorted *sorted);
+
+// How many songs a piece to copy into has to be for, if one is missing: `spare_for` makes it, without the lock.
+size_t queue_wants_spare(const Queue *queue);
+Songs *spare_for(size_t count);  // NULL for a short queue
+void queue_put_spare(Queue *queue, Songs *spare);
 
 Gone *queue_take_gone(Queue *queue);  // NULL while somebody reads
 void gone_free(Gone *gone);           // without the lock

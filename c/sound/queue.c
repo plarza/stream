@@ -11,41 +11,8 @@ _Static_assert(sizeof(Entry) == 16 && offsetof(Entry, key) == 8, "as `queue_inde
 static Songs *songs_new(size_t room) {
   Songs *songs = aza_alloc(sizeof(Songs) + aza_times(room, sizeof(Entry)));
   songs->room = room;
+  songs->items = songs->all;
   return songs;
-}
-
-static void put_aside(Queue *queue, Songs *songs) {
-  if (songs->readers) return;  // whoever reads last does it
-  if (queue->spare && queue->spare->room >= songs->room) {
-    free(songs);
-    return;
-  }
-  free(queue->spare);
-  queue->spare = songs;
-}
-
-static void replace(Queue *queue, Songs *songs) {
-  Songs *before = queue->songs;
-  queue->songs = songs;
-  put_aside(queue, before);
-}
-
-// Room for so many more, in a piece that nobody reads.
-static Entry *to_change(Queue *queue, size_t more) {
-  Songs *songs = queue->songs;
-  size_t need = songs->count + more;
-  if (songs->readers == 0 && songs->room >= need) return songs->items;
-  Songs *copy = NULL;
-  if (queue->spare && queue->spare->room >= need) {
-    copy = queue->spare;
-    queue->spare = NULL;
-  } else {
-    copy = songs_new(need + need / 4 + 16);
-  }
-  copy->count = songs->count;
-  memcpy(copy->items, songs->items, songs->count * sizeof(Entry));
-  replace(queue, copy);
-  return copy->items;
 }
 
 static Gone *gone_new(size_t count) {
@@ -72,6 +39,43 @@ static void leave_with(Queue *queue, Songs *songs, size_t first, size_t count) {
   gone->count = count;
   songs->leaving = true;
   add_gone(queue, gone);
+}
+
+// Never frees one here: giving so much memory back takes longer than anyone should wait.
+static void put_aside(Queue *queue, Songs *songs) {
+  if (songs->readers) return;  // whoever reads last does it
+  songs->room += (size_t)(songs->items - songs->all);
+  songs->items = songs->all;
+  Songs *worse = songs;
+  if (!queue->spare || queue->spare->room < songs->room) {
+    worse = queue->spare;
+    queue->spare = songs;
+  }
+  if (worse) leave_with(queue, worse, 0, 0);
+}
+
+static void replace(Queue *queue, Songs *songs) {
+  Songs *before = queue->songs;
+  queue->songs = songs;
+  put_aside(queue, before);
+}
+
+// Room for so many more, in a piece that nobody reads.
+static Entry *to_change(Queue *queue, size_t more) {
+  Songs *songs = queue->songs;
+  size_t need = songs->count + more;
+  if (songs->readers == 0 && songs->room >= need) return songs->items;
+  Songs *copy = NULL;
+  if (queue->spare && queue->spare->room >= need) {
+    copy = queue->spare;
+    queue->spare = NULL;
+  } else {
+    copy = songs_new(need + need / 4 + 16);
+  }
+  copy->count = songs->count;
+  memcpy(copy->items, songs->items, songs->count * sizeof(Entry));
+  replace(queue, copy);
+  return copy->items;
 }
 
 void gone_free(Gone *gone) {
@@ -110,10 +114,9 @@ const char *counted_text(const char *text) {
 
 // ---- looking --------------------------------------------------------------------------------------
 
-size_t queue_index(const Queue *queue, uint64_t key) {
+size_t queue_index_near(const Queue *queue, uint64_t key, size_t at) {
   const Songs *songs = queue->songs;
-  // Nearly always the current one or the next.
-  for (size_t i = queue->current; i < queue->current + 2 && i < songs->count; i++) {
+  for (size_t i = at ? at - 1 : 0; i < at + 2 && i < songs->count; i++) {
     if (songs->items[i].key == key) return i;
   }
   const Entry *items = songs->items;
@@ -130,6 +133,11 @@ size_t queue_index(const Queue *queue, uint64_t key) {
     if (items[i].key == key) return i;
   }
   return QUEUE_NONE;
+}
+
+// Nearly always the current one or the next.
+size_t queue_index(const Queue *queue, uint64_t key) {
+  return queue_index_near(queue, key, queue->current);
 }
 
 size_t queue_after(const Queue *queue, size_t at) {
@@ -173,11 +181,20 @@ static void shuffle_items(Entry *items, size_t count) {
 }
 
 // So that copying a long queue later doesn't have to wait for memory.
-static Songs *spare_for(size_t count) {
+Songs *spare_for(size_t count) {
   if (count < MANY) return NULL;
   Songs *spare = songs_new(count + count / 4 + 16);
   memset(spare->items, 0xff, (count + count / 8) * sizeof(Entry));
   return spare;
+}
+
+size_t queue_wants_spare(const Queue *queue) {
+  size_t count = queue->songs->count;
+  return count >= MANY && (!queue->spare || queue->spare->room < count + count / 8) ? count : 0;
+}
+
+void queue_put_spare(Queue *queue, Songs *spare) {
+  put_aside(queue, spare);
 }
 
 // Their keys are counted from 0, until they are in a queue.
@@ -271,8 +288,17 @@ void queue_add_autoplay(Queue *queue, Made *made) {
 static void take_range(Queue *queue, size_t at, size_t count, Gone *gone) {
   Entry *items = to_change(queue, 0);
   for (size_t i = 0; i < count; i++) gone->tracks[gone->count++] = items[at + i].track;
-  memmove(items + at, items + at + count, (queue->songs->count - at - count) * sizeof(Entry));
-  queue->songs->count -= count;
+  Songs *songs = queue->songs;
+  size_t behind = songs->count - at - count;
+  songs->count -= count;
+  // Whichever side is shorter closes the gap.
+  if (at < behind) {
+    memmove(items + count, items, at * sizeof(Entry));
+    songs->items += count;
+    songs->room -= count;
+  } else {
+    memmove(items + at, items + at + count, behind * sizeof(Entry));
+  }
 }
 
 static void remove_few(Queue *queue, const uint64_t *keys, size_t count) {

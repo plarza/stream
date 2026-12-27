@@ -315,7 +315,7 @@ static uint32_t left_at(StreamPlaying *playing, size_t *index) {
   uint32_t ms = playing->supply.starts_at(playing->supply.context, track);
   enter(playing);
   aza_snap_drop(track);
-  *index = queue_index(&playing->queue, key);
+  *index = queue_index_near(&playing->queue, key, *index);
   return ms;
 }
 
@@ -974,9 +974,24 @@ static uint32_t look(StreamPlaying *playing, Stuck *stuck, const StreamTrack **p
   return wait < AZA_FOREVER ? (uint32_t)wait : AZA_FOREVER - 1;
 }
 
+// Whoever changes the queue while it's read here copies it, and that's quick only into memory that's ready.
+static void make_ready(StreamPlaying *playing) {
+  enter(playing);
+  size_t wanted = queue_wants_spare(&playing->queue);
+  leave(playing);
+  if (!wanted) return;
+  Songs *spare = spare_for(wanted);
+  enter(playing);
+  queue_put_spare(&playing->queue, spare);
+  leave(playing);
+}
+
 static void put_in_order(StreamPlaying *playing) {
   enter(playing);
   while (playing->queue.unsorted) {
+    leave(playing);
+    make_ready(playing);
+    enter(playing);
     Reading reading = queue_read(&playing->queue);
     leave(playing);
     Sorted sorted = sorted_songs(&reading);
@@ -989,6 +1004,7 @@ static void put_in_order(StreamPlaying *playing) {
 }
 
 static void show_queue(StreamPlaying *playing, bool keep) {
+  make_ready(playing);
   enter(playing);
   Queue *queue = &playing->queue;
   const char *title = aza_snap_hold(queue->title);
