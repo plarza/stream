@@ -29,8 +29,6 @@ StreamId stream_local_album(AzaStr artist, AzaStr album);
 StreamId stream_local_artist(AzaStr name);
 StreamId stream_remote_id(AzaStr hash);  // what a file on another device goes by
 
-void stream_blake3(AzaStr bytes, uint8_t out[32]);
-
 // ---- is this the same song? -----------------------------------------------------------------------
 
 typedef struct {

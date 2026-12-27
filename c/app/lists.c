@@ -519,7 +519,7 @@ static void hear_id(Homing *h, int64_t at, StreamId id) {
 }
 
 // A pin as it is on this device: its cover, its name, and a file by its hash.
-static StreamItems read_pins(Homing *h, bool everything) {
+static StreamItems read_pins(Homing *h, StreamIds *ids) {
   StreamItemList pins = {0};
   AzaQuery *query = aza_query(h->db, "SELECT item, hash FROM pins ORDER BY position, id", "");
   while (aza_next(query)) {
@@ -538,7 +538,8 @@ static StreamItems read_pins(Homing *h, bool everything) {
     // The library's copy may have no cover where the pin does.
     if (found && !here.art) here.art = pin.art;
     if (!found) here = pin;
-    if (everything || is_shown(h, here.source)) AZA_PUSH(&pins, here);
+    AZA_PUSH(ids, here.id);
+    if (is_shown(h, here.source)) AZA_PUSH(&pins, here);
   }
   return settle(h->arena, &pins);
 }
@@ -603,9 +604,11 @@ static StreamItems heard_of(Homing *h, StreamKind kind) {
   return settle(h->arena, &some);
 }
 
-const StreamHome *stream_read_home(AzaDb *db, const char *device, uint32_t off, AzaWatch *watch) {
+const StreamHomeHeld *stream_read_home(AzaDb *db, const char *device, uint32_t off, AzaWatch *watch) {
   Homing h = {.db = db, .off = off};
-  StreamHome *home = aza_snap_with_arena(sizeof *home, &h.arena);
+  StreamIds pinned = {0};
+  StreamHomeHeld *held = aza_snap_with_arena(sizeof *held, &h.arena);
+  StreamHome *home = &held->shown;
   hear_of(watch, db, "SELECT position, item, hash FROM pins");
   hear_of(watch, db, "SELECT item, at FROM recents");
   static const char *const tables[] = {"albums", "artists", "lists", "shows", "playlists"};
@@ -614,7 +617,12 @@ const StreamHome *stream_read_home(AzaDb *db, const char *device, uint32_t off, 
     snprintf(sql, sizeof sql, "SELECT %s FROM %s a", stream_covers(tables[i]), tables[i]);
     hear_of(watch, db, sql);
   }
-  home->pins = read_pins(&h, false);
+  home->pins = read_pins(&h, &pinned);
+  StreamId *ids = AZA_PUTS(h.arena, StreamId, pinned.count + 1);
+  if (pinned.count) memcpy(ids, pinned.items, pinned.count * sizeof *ids);
+  held->pinned = ids;
+  held->pinned_count = (uint32_t)pinned.count;
+  free(pinned.items);
   home->recents = read_recents(&h);
   read_heard(&h, device, watch);
   for (uint32_t i = 0; i < home->recents.count; i++) {
@@ -632,10 +640,13 @@ const StreamHome *stream_read_home(AzaDb *db, const char *device, uint32_t off, 
   free(h.all.items);
   free(h.asked.items);
   free(h.known.items);
-  return home;
+  return held;
 }
 
-bool stream_same_home(const StreamHome *a, const StreamHome *b) {
+bool stream_same_home(const StreamHomeHeld *x, const StreamHomeHeld *y) {
+  if (x->pinned_count != y->pinned_count || memcmp(x->pinned, y->pinned, x->pinned_count * sizeof *x->pinned) != 0) return false;
+  const StreamHome *a = &x->shown;
+  const StreamHome *b = &y->shown;
   return stream_same_items(&a->pins, &b->pins) && stream_same_items(&a->recents, &b->recents) && stream_same_items(&a->artists, &b->artists) &&
          stream_same_items(&a->albums, &b->albums) && stream_same_items(&a->songs, &b->songs);
 }
@@ -869,11 +880,12 @@ static void hear_of_tile(Paging *p) {
 static bool is_pinned(Paging *p) {
   hear_of(p->watch, p->db, "SELECT item, hash FROM pins ORDER BY position, id");
   Homing h = {.db = p->db, .arena = p->arena};
-  StreamItems pins = read_pins(&h, true);
-  for (uint32_t i = 0; i < pins.count; i++) {
-    if (pins.items[i].id == p->id) return true;
-  }
-  return false;
+  StreamIds ids = {0};
+  bool pinned = false;
+  read_pins(&h, &ids);
+  for (size_t i = 0; i < ids.count; i++) pinned = pinned || ids.items[i] == p->id;
+  free(ids.items);
+  return pinned;
 }
 
 StreamPage *stream_read_page(AzaDb *db, StreamLibrary *lib, StreamId id, uint32_t off, AzaArena **arena, AzaWatch *watch) {

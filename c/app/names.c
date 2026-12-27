@@ -2,6 +2,8 @@
 
 #include <stdlib.h>
 
+#include "crypto/blake3.h"
+
 // ---- folding --------------------------------------------------------------------------------------
 
 static uint32_t plain_letter(uint32_t c) {
@@ -161,7 +163,7 @@ static StreamId id_of(const char *kind, const AzaStr *parts, size_t count) {
     aza_add_byte(&buf, 0);
   }
   uint8_t hash[32];
-  stream_blake3(aza_all(&buf), hash);
+  aza_blake3(aza_all(&buf), hash);
   aza_add_hex(&hex, aza_bytes(hash, 8));
   StreamId id = stream_id_format("local:%s:%.*s", kind, AZA_ARG(aza_all(&hex)));
   aza_free(&buf);

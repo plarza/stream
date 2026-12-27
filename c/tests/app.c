@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include "app/lists.h"
+#include "crypto/blake3.h"
 
 static const AzaJson *vectors(AzaArena *arena, const char *name) {
   AzaBuf path = {0};
@@ -37,7 +38,7 @@ static void names(void) {
   AZA_EACH(row, aza_json_get(all, "blake3")) {
     uint8_t hash[32];
     AzaBuf hex = {0};
-    stream_blake3(aza_upto(text, (size_t)aza_json_int(aza_json_at(row, 0), 0)), hash);
+    aza_blake3(aza_upto(text, (size_t)aza_json_int(aza_json_at(row, 0), 0)), hash);
     aza_add_hex(&hex, aza_bytes(hash, 32));
     CHECK_STR(aza_all(&hex), at(row, 1).at);
     aza_free(&hex);
@@ -312,7 +313,7 @@ static bool check_library(AzaDb *db, void *context) {
   }
   check_history(db, left, aza_json_get(left->want, "plays"));
   AZA_EACH(row, aza_json_get(left->want, "homes")) {
-    const StreamHome *home = stream_read_home(db, DEVICE, int_at(row, 0), NULL);
+    const StreamHome *home = &stream_read_home(db, DEVICE, int_at(row, 0), NULL)->shown;
     SAME_JSON(aza_json_at(row, 1), put_items(out, home->pins));
     SAME_JSON(aza_json_at(row, 2), put_items(out, home->recents));
     SAME_JSON(aza_json_at(row, 3), put_items(out, home->artists));

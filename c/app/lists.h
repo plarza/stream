@@ -28,7 +28,13 @@ void stream_listing_in_order(const StreamListing *listing, AzaBuf *sql);  // all
 const StreamRows *stream_read_rows(AzaDb *db, StreamLibrary *lib, const StreamListing *listing, AzaWatch *watch);
 const StreamItems *stream_read_items(AzaDb *db, const StreamListing *listing, AzaWatch *watch);
 const StreamHistory *stream_read_history(AzaDb *db, StreamLibrary *lib, const char *device, AzaWatch *watch);
-const StreamHome *stream_read_home(AzaDb *db, const char *device, uint32_t off, AzaWatch *watch);
+// Home, and all that's pinned, whether its service is on or not. A `StreamHome` to the app.
+typedef struct {
+  StreamHome shown;
+  const StreamId *pinned;
+  uint32_t pinned_count;
+} StreamHomeHeld;
+const StreamHomeHeld *stream_read_home(AzaDb *db, const char *device, uint32_t off, AzaWatch *watch);
 const StreamItems *stream_read_picked(AzaDb *db, AzaWatch *watch);
 // NULL where nothing is known, or only some of an album. `current` and `copies` are left for the caller, who may
 // write to it until it's published; its texts are in `arena`.
@@ -37,7 +43,7 @@ StreamPage *stream_read_page(AzaDb *db, StreamLibrary *lib, StreamId id, uint32_
 bool stream_same_rows(const StreamRows *a, const StreamRows *b);
 bool stream_same_items(const StreamItems *a, const StreamItems *b);
 bool stream_same_history(const StreamHistory *a, const StreamHistory *b);
-bool stream_same_home(const StreamHome *a, const StreamHome *b);
+bool stream_same_home(const StreamHomeHeld *a, const StreamHomeHeld *b);
 bool stream_same_page(const StreamPage *a, const StreamPage *b);
 
 // What an artist's or a podcast's page said last, kept to open with.
