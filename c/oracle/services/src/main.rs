@@ -72,6 +72,7 @@ fn main() {
     match words.get(1).map(String::as_str) {
         Some("vectors") => vectors::write(words[2].parse().unwrap()),
         Some("tour") => tour::go(),
-        _ => panic!("vectors <count>, or tour"),
+        Some("time") => tour::time(),
+        _ => panic!("vectors <count>, tour, or time"),
     }
 }

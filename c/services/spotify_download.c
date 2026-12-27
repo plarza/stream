@@ -196,9 +196,11 @@ static Fetched fetch(StreamDownload *d, const char *url, Span span, AzaError *wh
   aza_answer_free(&answer);
   aza_arena_free(&arena);
   aza_cancel_drop(call);
-  if (aza_cancelled(d->over)) return UNWANTED;
   if (request.full) return NO_ROOM;
-  if (elsewhere || request.at == request.to) return FETCHED;
+  // Before the cancel: the reader may have closed on the very last byte, and the song is whole then.
+  if (request.at == request.to) return FETCHED;
+  if (aza_cancelled(d->over)) return UNWANTED;
+  if (elsewhere) return FETCHED;
   if (request.good || why->problem == AZA_NO_NETWORK) return AWAY;
   if (good) aza_fail(why, AZA_REFUSED, "invalid status code %d", status);
   return REFUSED;

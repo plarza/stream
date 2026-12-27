@@ -5,11 +5,16 @@ use serde_json::{Value, json};
 use crate::spotify::{EpisodeRow, api};
 use crate::types::*;
 
+/// An empty id is none in the C core.
+fn id(text: &str) -> Option<&str> {
+    Some(text).filter(|t| !t.is_empty())
+}
+
 pub fn row(r: &Streamed) -> Value {
-    let artists: Vec<&String> = r.artists.iter().flat_map(|a| [&a.id, &a.name]).collect();
+    let artists: Vec<&String> = r.artists.iter().filter(|a| !a.id.is_empty()).flat_map(|a| [&a.id, &a.name]).collect();
     json!({
-        "id": r.id, "title": r.title, "artist": r.artist, "artist_id": r.artist_id, "artists": artists, "album": r.album,
-        "album_id": r.album_id, "art": r.art, "ms": r.duration_ms, "track": r.track_no, "disc": r.disc_no, "isrc": r.isrc,
+        "id": id(&r.id), "title": r.title, "artist": r.artist, "artist_id": r.artist_id.as_deref().and_then(id), "artists": artists, "album": r.album,
+        "album_id": r.album_id.as_deref().and_then(id), "art": r.art, "ms": r.duration_ms, "track": r.track_no, "disc": r.disc_no, "isrc": r.isrc,
     })
 }
 
@@ -18,7 +23,7 @@ pub fn rows(all: &[Streamed]) -> Value {
 }
 
 pub fn item(i: &Item) -> Value {
-    json!({ "id": i.id, "kind": format!("{:?}", i.kind), "title": i.title, "subtitle": i.subtitle, "art": i.art })
+    json!({ "id": id(&i.id), "kind": format!("{:?}", i.kind), "title": i.title, "subtitle": i.subtitle, "art": i.art })
 }
 
 pub fn episode(e: &EpisodeRow) -> Value {

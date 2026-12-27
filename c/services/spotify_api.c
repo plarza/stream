@@ -279,18 +279,9 @@ static void put_client(AzaBuf *message, const char *device) {
   stream_put_message(message, 2, &client);
 }
 
-typedef struct {
-  uint32_t kind;
-  AzaStr token;
-  int32_t refresh_after;
-  AzaStr state;
-  bool challenged;
-  int32_t length;
-  AzaStr prefix;  // in hex
-} ClientAnswer;
 enum { GRANTED = 1, CHALLENGED = 2 };
 
-static bool read_hashcash(AzaStr message, uint32_t length, uint32_t prefix, ClientAnswer *answer) {
+static bool read_hashcash(AzaStr message, uint32_t length, uint32_t prefix, StreamClientAnswer *answer) {
   StreamProto p = stream_proto(message);
   while (stream_proto_next(&p)) {
     if (p.tag == length) answer->length = stream_proto_int(&p);
@@ -299,7 +290,7 @@ static bool read_hashcash(AzaStr message, uint32_t length, uint32_t prefix, Clie
   return !p.broken;
 }
 
-static bool read_challenge(AzaStr message, ClientAnswer *answer) {
+static bool read_challenge(AzaStr message, StreamClientAnswer *answer) {
   StreamProto p = stream_proto(message);
   while (stream_proto_next(&p)) {
     if (p.tag == STREAM_BYTES(4) && !read_hashcash(p.bytes, STREAM_NUMBER(1), STREAM_BYTES(2), answer)) return false;
@@ -307,8 +298,8 @@ static bool read_challenge(AzaStr message, ClientAnswer *answer) {
   return !p.broken;
 }
 
-static bool read_client_answer(AzaStr message, ClientAnswer *answer) {
-  *answer = (ClientAnswer){.token = AZA_STR(""), .state = AZA_STR(""), .prefix = AZA_STR("")};
+bool stream_client_answer_read(AzaStr message, StreamClientAnswer *answer) {
+  *answer = (StreamClientAnswer){.token = AZA_STR(""), .state = AZA_STR(""), .prefix = AZA_STR("")};
   StreamProto p = stream_proto(message);
   while (stream_proto_next(&p)) {
     if (p.tag == STREAM_NUMBER(1)) answer->kind = (uint32_t)p.number;
@@ -330,7 +321,7 @@ static bool read_client_answer(AzaStr message, ClientAnswer *answer) {
 }
 
 // The suffix in capitals, or false.
-static bool solve_in_hex(const ClientAnswer *challenge, char hex[static 33], AzaCancel *cancel, AzaError *error) {
+static bool solve_in_hex(const StreamClientAnswer *challenge, char hex[static 33], AzaCancel *cancel, AzaError *error) {
   AzaBuf prefix = {0};
   size_t length = challenge->prefix.length / 2;
   if (!aza_from_hex(challenge->prefix, aza_add_space(&prefix, length), length)) {
@@ -364,8 +355,8 @@ static bool ask_client_token(StreamSpotify *spotify, AzaArena *arena, AzaCancel 
   put_client(&request, spotify->device);
   AzaStr message = post(spotify, arena, spotify->servers.client_token, aza_all(&request), NULL, cancel, error);
   for (int count = 1; message.at; count++) {
-    ClientAnswer answer;
-    if (!read_client_answer(message, &answer)) {
+    StreamClientAnswer answer;
+    if (!stream_client_answer_read(message, &answer)) {
       aza_fail(error, AZA_MALFORMED, "Spotify's answer makes no sense");
       break;
     }
@@ -410,19 +401,8 @@ bool stream_spotify_client_token(StreamSpotify *spotify, AzaArena *arena, const 
   return good;
 }
 
-typedef struct {
-  bool ok;
-  AzaStr token;
-  int32_t good_for;
-  uint32_t error;  // where `has_error`
-  bool has_error;
-  bool has_challenges;
-  AzaStr challenges;
-  AzaStr context;
-} LoginAnswer;
-
-static bool read_login_answer(AzaStr message, LoginAnswer *answer) {
-  *answer = (LoginAnswer){.token = AZA_STR(""), .context = AZA_STR("")};
+bool stream_login_answer_read(AzaStr message, StreamLoginAnswer *answer) {
+  *answer = (StreamLoginAnswer){.token = AZA_STR(""), .context = AZA_STR("")};
   StreamProto p = stream_proto(message);
   while (stream_proto_next(&p)) {
     if (p.tag == STREAM_BYTES(5)) answer->context = p.bytes;
@@ -445,12 +425,12 @@ static bool read_login_answer(AzaStr message, LoginAnswer *answer) {
 }
 
 // Each solution goes to `solutions`, which are all sent again with the next try.
-static bool solve_all(const LoginAnswer *answer, AzaBuf *solutions, AzaCancel *cancel, AzaError *error) {
+static bool solve_all(const StreamLoginAnswer *answer, AzaBuf *solutions, AzaCancel *cancel, AzaError *error) {
   StreamProto p = stream_proto(answer->challenges);
   while (stream_proto_next(&p)) {
     if (p.tag != STREAM_BYTES(1)) continue;
     StreamProto in = stream_proto(p.bytes);
-    ClientAnswer cash = {.prefix = AZA_STR("")};
+    StreamClientAnswer cash = {.prefix = AZA_STR("")};
     bool has_cash = false;
     bool has_code = false;
     while (stream_proto_next(&in)) {
@@ -512,8 +492,8 @@ static bool ask_access_token(StreamSpotify *spotify, AzaArena *arena, AzaCancel 
     AzaStr message = post(spotify, arena, spotify->servers.login5, aza_all(&request), name, cancel, error);
     aza_free(&request);
     if (!message.at) break;
-    LoginAnswer answer;
-    if (!read_login_answer(message, &answer)) {
+    StreamLoginAnswer answer;
+    if (!stream_login_answer_read(message, &answer)) {
       aza_fail(error, AZA_MALFORMED, "Spotify's answer makes no sense");
       break;
     }

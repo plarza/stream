@@ -29,7 +29,49 @@ static void read_as_all(AzaStr bytes) {
   stream_credentials_read(&arena, bytes, &credentials);
   stream_parse_lrc(&arena, bytes, "x", &lyrics);
   stream_clean_url(&arena, bytes);
+  StreamClientAnswer client;
+  StreamLoginAnswer login;
+  StreamParts parts = {0};
+  int refused = 0;
+  stream_client_answer_read(bytes, &client);
+  stream_login_answer_read(bytes, &login);
+  stream_welcome_read(&arena, bytes, &credentials);
+  AzaError why = {0};
+  CHECK(!stream_refusal_read(bytes, &refused, &why) && why.problem != AZA_OK);
+  stream_hls_parts(&arena, bytes, AZA_STR("https://x/y/z.m3u8?a"), &parts);
+  free(parts.items);
+  stream_cloud_client_in(bytes);
   aza_arena_free(&arena);
+}
+
+// What the servers do say, for the dice to turn.
+static void say_all(void (*say)(uint64_t *d, AzaStr bytes), uint64_t *d) {
+  AzaBuf m = {0};
+  AzaBuf inside = {0};
+  stream_put_bytes(&inside, 1, AZA_STR("a-token"));
+  stream_put_number(&inside, 3, 3600);
+  stream_put_number(&inside, 4, 3600);
+  stream_put_number(&m, 1, 1);
+  stream_put_message(&m, 2, &inside);
+  say(d, aza_all(&m));
+  aza_clear(&m);
+  stream_put_bytes(&inside, 2, AZA_STR("abCDef"));
+  stream_put_number(&inside, 1, 10);
+  AzaBuf challenge = {0};
+  stream_put_message(&challenge, 4, &inside);
+  AzaBuf challenges = {0};
+  stream_put_message(&challenges, 2, &challenge);
+  stream_put_message(&m, 3, &challenges);
+  say(d, aza_all(&m));
+  aza_clear(&m);
+  stream_put_bytes(&m, 10, AZA_STR("aiden"));
+  stream_put_number(&m, 30, 1);
+  stream_put_bytes(&m, 40, AZA_STR("blob"));
+  say(d, aza_all(&m));
+  aza_free(&m);
+  say(d, AZA_STR("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1\n0.m4s\nhttps://a/b c.m4s?x\n"));
+  say(d, AZA_STR("n({client_id:\"webplayerclientid0001\",env:1})"));
+  say(d, AZA_STR("<?xml version=\"1.0\"?><products><product><type>premium</type><catalogue>premium</catalogue><empty/></product></products>"));
 }
 
 static void read_as_json(AzaStr text) {
@@ -57,6 +99,23 @@ static void turn_some(uint64_t *d, char *bytes, size_t *length) {
       default: memmove(bytes + at, bytes + at + 1, --*length - at); break;
     }
   }
+}
+
+static void turn_and_read(uint64_t *d, AzaStr bytes) {
+  StreamSpotify spotify = {.lock = PTHREAD_MUTEX_INITIALIZER, .told = aza_signal_new()};
+  for (int i = 0; i < 512; i++) {
+    size_t length = bytes.length;
+    char *turned = malloc(length);
+    memcpy(turned, bytes.at, length);
+    turn_some(d, turned, &length);
+    char *exact = malloc(length ? length : 1);
+    memcpy(exact, turned, length);
+    read_as_all(aza_bytes(exact, length));
+    stream_spotify_product(&spotify, aza_bytes(exact, length));
+    free(exact);
+    free(turned);
+  }
+  aza_signal_free(spotify.told);
 }
 
 // Each vector's input, turned many ways. In memory that is exactly as long, so that a step past its end is seen.
@@ -92,6 +151,7 @@ static void any_bytes(void) {
     free(bytes);
   }
   aza_arena_free(&all);
+  say_all(turn_and_read, &d);
   // An access point that says anything at all, before the handshake and instead of it.
   AzaHttp *http = aza_http_new("Stream/2.0");
   char folder[] = "/tmp/stream-services-XXXXXX";

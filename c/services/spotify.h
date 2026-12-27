@@ -79,6 +79,9 @@ enum { STREAM_NOT_REFUSED = -1, STREAM_TRY_ANOTHER = 2, STREAM_NEEDS_PREMIUM = 1
 bool stream_line_login(StreamLine *line, const StreamCredentials *credentials, const char *device, AzaArena *arena, StreamCredentials *welcome, int *refused, AzaCancel *cancel,
                        AzaError *error);
 
+bool stream_welcome_read(AzaArena *arena, AzaStr message, StreamCredentials *welcome);
+bool stream_refusal_read(AzaStr message, int *refused, AzaError *error);  // false, always, with why in `error`
+
 // ---- a session --------------------------------------------------------------------------------------------
 
 typedef struct StreamSongCache StreamSongCache;
@@ -158,6 +161,28 @@ bool stream_spotify_access_token(StreamSpotify *spotify, AzaArena *arena, const 
 typedef enum { STREAM_PLAIN, STREAM_AS_JSON, STREAM_AS_PROTO, STREAM_AS_PROTO_UNSALTED, STREAM_UNSALTED } StreamAskKind;
 // One of the API servers, `path` from its root: up to ten tries, on another server after each third.
 bool stream_spotify_api(StreamSpotify *spotify, AzaArena *arena, StreamAskKind kind, const char *path, AzaStr body, AzaStr *answer, AzaCancel *cancel, AzaError *error);
+// What the servers of its tokens say, still in the message.
+typedef struct {
+  uint32_t kind;
+  AzaStr token;
+  int32_t refresh_after;
+  AzaStr state;
+  bool challenged;
+  int32_t length;
+  AzaStr prefix;  // in hex
+} StreamClientAnswer;
+bool stream_client_answer_read(AzaStr message, StreamClientAnswer *answer);
+typedef struct {
+  bool ok;
+  AzaStr token;
+  int32_t good_for;
+  uint32_t error;  // where `has_error`
+  bool has_error;
+  bool has_challenges;
+  AzaStr challenges;
+  AzaStr context;
+} StreamLoginAnswer;
+bool stream_login_answer_read(AzaStr message, StreamLoginAnswer *answer);
 int64_t stream_retry_after(const AzaAnswer *answer);  // ms to wait after a 429; below 0: none, or too long
 
 // ---- its catalogue -------------------------------------------------------------------------------------------

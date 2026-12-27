@@ -2,6 +2,7 @@
 
 #include <dirent.h>
 #include <math.h>
+#include <sys/resource.h>
 
 #include "tests/services/world.h"
 #include "tests/services/told.h"
@@ -24,14 +25,17 @@ typedef struct {
   AzaArena arena;
 } Device;
 
-static Device device_open(void) {
-  Device d = {.world = world_open(0, 0)};
-  d.http = aza_http_new("Stream/2.0");
-  strlcpy(d.folder, "/tmp/stream-services-XXXXXX", sizeof d.folder);
-  CHECK(mkdtemp(d.folder));
-  snprintf(d.cache, sizeof d.cache, "%s/spotify-audio", d.folder);
+static void device_places(Device *d) {
+  strlcpy(d->folder, "/tmp/stream-services-XXXXXX", sizeof d->folder);
+  CHECK(mkdtemp(d->folder));
+  snprintf(d->cache, sizeof d->cache, "%s/spotify-audio", d->folder);
   static const char *const PATHS[] = {"/resolve", "/client-token", "/login5", "/partner"};
-  for (int i = 0; i < 4; i++) snprintf(d.urls[i], sizeof d.urls[i], "%s%s", d.world->base, PATHS[i]);
+  for (int i = 0; i < 4; i++) snprintf(d->urls[i], sizeof d->urls[i], "%s%s", d->world->base, PATHS[i]);
+}
+
+static Device device_open(void) {
+  Device d = {.world = world_open(0, 0), .http = aza_http_new("Stream/2.0")};
+  device_places(&d);
   return d;
 }
 
@@ -541,6 +545,46 @@ static int serve(uint16_t http, uint16_t point) {
   return 0;
 }
 
+static double seconds(void) {
+  return (double)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1e9;
+}
+
+static void say_times(const char *who, double opening, double whole) {
+  struct rusage used;
+  getrusage(RUSAGE_SELF, &used);
+  double cpu = (double)(used.ru_utime.tv_sec + used.ru_stime.tv_sec) + (double)(used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1e6;
+  printf("%s: %.1f ms until a song can be read, %.1f ms until it's whole, %.0f ms of CPU in all, %ld MB\n", who, opening * 1000, whole * 1000, cpu * 1000, used.ru_maxrss >> 20);
+}
+
+// 24 songs from a world of another process, as `services-oracle time` asks for them.
+static int time_songs(uint16_t port) {
+  const uint32_t SONGS = 24;
+  World away = {.http_port = port};
+  snprintf(away.base, sizeof away.base, "http://127.0.0.1:%u", port);
+  Device d = {.world = &away, .http = aza_http_new("Stream/2.0")};
+  device_places(&d);
+  device_connects(&d, 1 << 30, 1000);
+  StreamSession *s = sign_in(&d);
+  double opening = 0;
+  double whole = 0;
+  uint8_t *bytes = aza_alloc(WORLD_AUDIO);
+  for (uint32_t i = 0; i < SONGS; i++) {
+    StreamOpened opened;
+    AzaError error = {0};
+    double since = seconds();
+    if (!s->open(s, world_id("track", 300 + i), true, &opened, NULL, &error)) abort();
+    opening += seconds() - since;
+    while (opened.bytes->read(opened.bytes, bytes, 1 << 15, &error) > 0) {
+    }
+    whole += seconds() - since;
+    opened.bytes->close(opened.bytes);
+  }
+  s->drop(s);
+  say_times("C", opening / SONGS, whole / SONGS);
+  aza_remove_tree(d.folder);
+  return 0;
+}
+
 // One of them, or all: `services songs`. `vectors`: those that the Rust core wrote answers for.
 static bool chosen(const char *test, int count, char **words) {
   static const char *const VECTORS[] = {"primitives", "ids_and_credentials", "found_in_protobuf", "cdn_addresses", "found_in_json", "lyrics_of_all_kinds"};
@@ -555,6 +599,7 @@ static bool chosen(const char *test, int count, char **words) {
   if (chosen(#test, count, words)) RUN(test)
 
 int main(int count, char **words) {
+  if (count == 3 && strcmp(words[1], "time") == 0) return time_songs((uint16_t)atoi(words[2]));
   if (count == 4 && strcmp(words[1], "serve") == 0) return serve((uint16_t)atoi(words[2]), (uint16_t)atoi(words[3]));
   RUN_CHOSEN(primitives);
   RUN_CHOSEN(ids_and_credentials);

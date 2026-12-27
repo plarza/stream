@@ -103,7 +103,7 @@ static bool is_letter(char c) {
 }
 
 // `client_id:"…"` in a script.
-static AzaStr client_in(AzaStr script) {
+AzaStr stream_cloud_client_in(AzaStr script) {
   AzaStr name = AZA_STR("client_id:\"");
   for (;;) {
     ptrdiff_t at = aza_find(script, name);
@@ -125,7 +125,7 @@ static bool is_script(AzaStr url) {
 static bool look_in(StreamCloud *cloud, AzaArena *arena, AzaStr url, AzaCancel *cancel) {
   AzaAnswer answer;
   AzaStr id = AZA_NONE;
-  if (browse(cloud, stream_clean_url(arena, url), true, &answer, cancel, NULL)) id = client_in(aza_all(&answer.body));
+  if (browse(cloud, stream_clean_url(arena, url), true, &answer, cancel, NULL)) id = stream_cloud_client_in(aza_all(&answer.body));
   if (id.at) {
     replace(cloud, &cloud->client, id);
     if (cloud->kept.set) cloud->kept.set(cloud->kept.context, CLIENT_KEY, aza_put_text(arena, id));
@@ -310,10 +310,8 @@ static AzaStr against(AzaArena *arena, AzaStr base, AzaStr part) {
   return aza_str(stream_clean_url(arena, aza_put_format(arena, "%.*s%.*s", AZA_ARG(aza_upto(root, slash)), AZA_ARG(part))));
 }
 
-typedef AZA_LIST(AzaStr) Parts;
-
 // A media playlist's first piece, which says how the others are to be read, and those.
-static void parts_of(AzaArena *arena, AzaStr list, AzaStr base, Parts *parts) {
+void stream_hls_parts(AzaArena *arena, AzaStr list, AzaStr base, StreamParts *parts) {
   AzaStr first = AZA_NONE;
   AZA_PUSH(parts, first);
   while (list.at) {
@@ -332,7 +330,7 @@ static void parts_of(AzaArena *arena, AzaStr list, AzaStr base, Parts *parts) {
 
 typedef struct {
   StreamCloud *cloud;
-  const Parts *parts;
+  const StreamParts *parts;
   int file;
   AzaCancel *cancel;  // of all of them, once one fails
   pthread_mutex_t lock;
@@ -379,7 +377,7 @@ static void fetch_part(void *context, size_t place) {
   if (failed) aza_cancel(join->cancel);
 }
 
-static bool join_parts(StreamCloud *cloud, const Parts *parts, int file, AzaCancel *cancel, AzaError *error) {
+static bool join_parts(StreamCloud *cloud, const StreamParts *parts, int file, AzaCancel *cancel, AzaError *error) {
   Join join = {.cloud = cloud, .parts = parts, .file = file, .cancel = aza_cancel_new(cancel), .lock = PTHREAD_MUTEX_INITIALIZER};
   join.came = AZA_ARRAY(AzaBuf, parts->count);
   join.here = AZA_ARRAY(bool, parts->count);
@@ -446,7 +444,7 @@ static bool fetched_before(StreamCloud *cloud, uint64_t number, char path[static
   return false;
 }
 
-static bool write_song(StreamCloud *cloud, const Parts *parts, const char *path, AzaCancel *cancel, AzaError *error) {
+static bool write_song(StreamCloud *cloud, const StreamParts *parts, const char *path, AzaCancel *cancel, AzaError *error) {
   // A name of its own: the same song may be on its way twice.
   AzaBuf part = {0};
   aza_add_format(&part, "%.*s.%08x.part", (int)(strrchr(path, '.') - path), path, (uint32_t)aza_random_u64());
@@ -476,10 +474,10 @@ static bool fetch_song(StreamCloud *cloud, AzaArena *arena, uint64_t number, cha
   if (!address.at) return aza_fail(error, AZA_FAILED, "no stream address");
   AzaAnswer answer;
   AzaError why = {0};
-  Parts parts = {0};
+  StreamParts parts = {0};
   bool good = browse(cloud, stream_clean_url(arena, address), false, &answer, cancel, &why);
   if (why.problem == AZA_REFUSED) why.problem = AZA_NO_NETWORK;
-  if (good) parts_of(arena, aza_all(&answer.body), address, &parts);
+  if (good) stream_hls_parts(arena, aza_all(&answer.body), address, &parts);
   else aza_failed_with(error, why);
   good = good && aza_make_folders(cloud->folder, error);
   if (good) trim(cloud->folder, AUDIO_CACHE);

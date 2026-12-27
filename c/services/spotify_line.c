@@ -217,7 +217,7 @@ static void put_login(AzaBuf *message, const StreamCredentials *credentials, con
   stream_put_bytes(message, 70, AZA_STR(CLIENT));
 }
 
-static bool read_welcome(AzaArena *arena, AzaStr message, StreamCredentials *welcome) {
+bool stream_welcome_read(AzaArena *arena, AzaStr message, StreamCredentials *welcome) {
   *welcome = (StreamCredentials){0};
   StreamProto p = stream_proto(message);
   while (stream_proto_next(&p)) {
@@ -244,7 +244,7 @@ static const char *refusal(int *code) {
   }
 }
 
-static bool read_refusal(AzaStr message, int *refused, AzaError *error) {
+bool stream_refusal_read(AzaStr message, int *refused, AzaError *error) {
   int code = STREAM_NOT_REFUSED;
   StreamProto p = stream_proto(message);
   while (stream_proto_next(&p)) {
@@ -265,8 +265,8 @@ bool stream_line_login(StreamLine *line, const StreamCredentials *credentials, c
   StreamWireRead read = stream_line_read(line, &packet, &message, UINT64_MAX, cancel);
   bool good = false;
   if (read != STREAM_WIRE_HERE) wire_failed(line->wire, read, cancel, error);
-  else if (packet == STREAM_WELCOMED) good = read_welcome(arena, aza_all(&message), welcome) || aza_fail(error, AZA_MALFORMED, "the server's answer makes no sense");
-  else if (packet == STREAM_LOGIN_FAILED) read_refusal(aza_all(&message), refused, error);
+  else if (packet == STREAM_WELCOMED) good = stream_welcome_read(arena, aza_all(&message), welcome) || aza_fail(error, AZA_MALFORMED, "the server's answer makes no sense");
+  else if (packet == STREAM_LOGIN_FAILED) stream_refusal_read(aza_all(&message), refused, error);
   else aza_fail(error, AZA_MALFORMED, "invalid packet %u", packet);
   aza_free(&message);
   return good;

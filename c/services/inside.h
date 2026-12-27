@@ -52,3 +52,10 @@ const char *stream_url_at(AzaArena *arena, const char *base, const char *path);
 
 // A calendar's day as days since 1970; false if there is none such.
 bool stream_day(int64_t year, int64_t month, int64_t day, int64_t *days);
+
+// ---- SoundCloud's ---------------------------------------------------------------------------------------
+
+typedef AZA_LIST(AzaStr) StreamParts;
+// A media playlist's first piece, which says how the others are to be read, or none, and those.
+void stream_hls_parts(AzaArena *arena, AzaStr list, AzaStr base, StreamParts *parts);
+AzaStr stream_cloud_client_in(AzaStr script);  // `client_id:"…"`, or none

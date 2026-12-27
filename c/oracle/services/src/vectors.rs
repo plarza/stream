@@ -438,6 +438,19 @@ fn wild(d: &mut Dice, v: &Value) -> Value {
         };
     }
     match v {
+        // The code of a recording is letters and digits, and only those are made capitals.
+        Value::Object(o) if o.get("isrc").is_some() => {
+            let mut o = o.clone();
+            let isrc = o.insert("isrc".into(), Value::Null).unwrap();
+            let mut v: Value = Value::Object(o.iter().filter(|_| !d.one_in(24)).map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>().into_iter().map(|(k, v)| (k, wild(d, &v))).collect());
+            if v["isrc"].is_string() {
+                v["isrc"] = Value::Null;
+            }
+            if v.is_object() && !d.one_in(4) {
+                v["isrc"] = if d.one_in(8) { json!("") } else { json!(isrc.as_str().unwrap().replace('#', "a")) };
+            }
+            v
+        }
         Value::Object(o) => Value::Object(o.iter().filter(|_| !d.one_in(24)).map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>().into_iter().map(|(k, v)| (k, wild(d, &v))).collect()),
         Value::Array(a) => {
             let copies = if d.one_in(4) { 2 } else { 1 };

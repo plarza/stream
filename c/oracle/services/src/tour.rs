@@ -56,3 +56,26 @@ pub fn go() {
     drop(s);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// As `time_songs` in services.c.
+pub fn time() {
+    const SONGS: u32 = 24;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let dir = std::path::PathBuf::from(format!("made/cache-{}", std::process::id()));
+    let connect = Librespot { cache: dir.clone(), most: 1 << 30 };
+    let (s, _) = rt.block_on(connect.connect(Login::Token("good".into()), "a-device".into())).map_err(|r| r.message()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let (mut opening, mut whole) = (0.0, 0.0);
+    let mut piece = vec![0; 1 << 15];
+    for i in 0..SONGS {
+        let since = std::time::Instant::now();
+        let mut opened = s.open(&uri("track", 300 + i), true, &|| true).unwrap();
+        opening += since.elapsed().as_secs_f64();
+        // It fails now and then where the rest came in the same moment, and goes on.
+        while opened.source.read(&mut piece).unwrap_or(1) > 0 {}
+        whole += since.elapsed().as_secs_f64();
+    }
+    println!("Rust: {:.1} ms until a song can be read, {:.1} ms until it's whole", opening * 1000.0 / SONGS as f64, whole * 1000.0 / SONGS as f64);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
