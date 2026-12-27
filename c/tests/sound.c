@@ -852,7 +852,7 @@ static void it_comes_back_as_it_was_without_songs_that_are_gone(void) {
     if (!made_from(aza_all(&bad), some(8), all_but_b, NULL, &made)) continue;
     queue_set(&back, &made);
     CHECK(back.songs->count == 0 || back.current < back.songs->count);
-    gone_free(queue_take_gone(&back));
+    queue_free_gone(queue_take_gone(&back));
   }
   aza_free(&bad);
   aza_free(&saved);
@@ -925,7 +925,7 @@ static void a_queue_is_what_a_plain_list_would_be(void) {
     for (size_t i = 0; before[i]; i++) still = still && reading.songs->items[i].track->title[0] == before[i];
     CHECK(still);
     queue_read_done(&queue, &reading);
-    gone_free(queue_take_gone(&queue));
+    queue_free_gone(queue_take_gone(&queue));
   }
   queue_close(&queue);
 }

@@ -1037,7 +1037,7 @@ static void let_go(StreamPlaying *playing) {
   enter(playing);
   Gone *gone = queue_take_gone(&playing->queue);
   leave(playing);
-  gone_free(gone);
+  queue_free_gone(gone);
 }
 
 static Todo take_todo(StreamPlaying *playing) {

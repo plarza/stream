@@ -78,7 +78,7 @@ static Entry *to_change(Queue *queue, size_t more) {
   return copy->items;
 }
 
-void gone_free(Gone *gone) {
+void queue_free_gone(Gone *gone) {
   while (gone) {
     Gone *next = gone->next;
     for (size_t i = 0; i < gone->count; i++) aza_snap_drop(gone->songs ? gone->songs->items[gone->first + i].track : gone->tracks[i]);
@@ -101,7 +101,7 @@ void queue_open(Queue *queue) {
 
 void queue_close(Queue *queue) {
   leave_with(queue, queue->songs, 0, queue->songs->count);
-  gone_free(queue->gone);
+  queue_free_gone(queue->gone);
   aza_snap_drop(queue->title);
   free(queue->spare);
 }

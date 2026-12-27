@@ -131,7 +131,7 @@ Songs *spare_for(size_t count);  // NULL for a short queue
 void queue_put_spare(Queue *queue, Songs *spare);
 
 Gone *queue_take_gone(Queue *queue);  // NULL while somebody reads
-void gone_free(Gone *gone);           // without the lock
+void queue_free_gone(Gone *gone);           // without the lock
 
 // Without the lock, of what was read.
 void write_saved(AzaBuf *buf, const Reading *reading, bool repeat, const char *title, StreamId context);
