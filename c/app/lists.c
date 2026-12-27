@@ -724,7 +724,9 @@ const char *stream_songs_detail(AzaArena *arena, uint32_t year, uint32_t songs, 
   if (year) aza_add_format(&buf, "%u · ", year);
   aza_add_format(&buf, "%u song%s · ", songs, songs == 1 ? "" : "s");
   if (ms < 60000) aza_add_format(&buf, "%llu sec", ms / 1000);
-  else aza_add_format(&buf, "%llu min", ms / 60000);
+  else if (ms < 3600000) aza_add_format(&buf, "%llu min", ms / 60000);
+  else if (ms / 60000 % 60 == 0) aza_add_format(&buf, "%llu hr", ms / 3600000);
+  else aza_add_format(&buf, "%llu hr %llu min", ms / 3600000, ms / 60000 % 60);
   const char *detail = aza_put_text(arena, aza_all(&buf));
   aza_free(&buf);
   return detail;

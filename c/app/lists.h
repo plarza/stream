@@ -62,7 +62,7 @@ bool stream_read_kept(AzaArena *arena, AzaStr json, StreamKeptPage *kept);  // l
 void stream_write_kept(AzaBuf *out, const StreamKeptPage *kept);
 void stream_free_kept(StreamKeptPage *kept);
 
-const char *stream_songs_detail(AzaArena *arena, uint32_t year, uint32_t songs, uint64_t ms);  // "2018 · 12 songs · 44 min"
+const char *stream_songs_detail(AzaArena *arena, uint32_t year, uint32_t songs, uint64_t ms);  // "2018 · 12 songs · 44 min", "802 songs · 47 hr 45 min"
 
 // Frees on a thread of its own: a list of a hundred thousand songs isn't let go of in a frame.
 void stream_free_behind(void (*work)(void *context), void *context);

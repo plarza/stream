@@ -98,6 +98,16 @@ static void ranking(void) {
   aza_arena_free(&arena);
 }
 
+static void lengths(void) {
+  static const struct { uint32_t songs; uint64_t minutes; const char *want; } CASES[] = {
+      {802, 2865, "802 songs · 47 hr 45 min"}, {2, 120, "2 songs · 2 hr"}, {1, 59, "1 song · 59 min"}, {3, 61, "3 songs · 1 hr 1 min"}, {3, 60, "3 songs · 1 hr"},
+  };
+  AzaArena arena = {0};
+  for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) CHECK_STR(aza_str(stream_songs_detail(&arena, 0, CASES[i].songs, CASES[i].minutes * 60000 + 59999)), CASES[i].want);
+  CHECK_STR(aza_str(stream_songs_detail(&arena, 2018, 12, 18000)), "2018 · 12 songs · 18 sec");
+  aza_arena_free(&arena);
+}
+
 static void spellings(void) {
   AzaArena arena = {0};
   CHECK_STR(aza_str(stream_primary_artist(&arena, AZA_STR("Ada Field feat. Juno"))), "Ada Field");
@@ -205,12 +215,23 @@ static void check_songs(AzaDb *db, Left *left, const AzaJson *row) {
   stream_listing_free(&listing);
 }
 
+// The Rust says "95 min" where it's "1 hr 35 min" now.
+static AzaStr detail_now(AzaArena *arena, AzaStr detail) {
+  ptrdiff_t dot = aza_find(detail, AZA_STR(" songs · "));
+  size_t from = (size_t)dot + strlen(" songs · ");
+  uint64_t minutes;
+  if (dot < 0 || !aza_ends(detail, AZA_STR(" min")) || !aza_uint(aza_upto(aza_from(detail, from), detail.length - from - 4), &minutes) || minutes < 60) return detail;
+  if (minutes % 60 == 0) return aza_put_format(arena, "%.*s%llu hr", (int)from, detail.at, minutes / 60);
+  return aza_put_format(arena, "%.*s%llu hr %llu min", (int)from, detail.at, minutes / 60, minutes % 60);
+}
+
 static void check_page(AzaDb *db, Left *left, const AzaJson *row) {
   AzaArena *arena;
   StreamPage *page = stream_read_page(db, &left->lib, stream_id_str(at(row, 0)), 0, &arena, NULL);
   const AzaJson *want = aza_json_at(row, 1);
   CHECK_INT(page != NULL, !aza_json_is_null(want));
   if (!page || aza_json_is_null(want)) return aza_snap_drop(page);
+  ((AzaJson *)aza_json_at(want, 1))->text = detail_now(&left->arena, at(want, 1));
   SAME_JSON(want, {
     aza_json_open_list(out);
     stream_write_item(out, &page->item);
@@ -402,6 +423,7 @@ int main(void) {
   RUN(matching);
   RUN(ranking);
   RUN(spellings);
+  RUN(lengths);
   RUN(nonsense);
   RUN(the_same_schema);
   RUN(a_library_of_the_rust);

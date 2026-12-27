@@ -526,8 +526,9 @@ static void *close_all(void *context) {
   Closing *its = context;
   StreamCore *core = its->core;
   aza_cancel(core->life);
-  aza_pool_close(core->pool);
-  aza_pool_close(core->readers);
+  // The player and the library go on asking them until they're gone, and hear no.
+  aza_pool_stop(core->pool);
+  aza_pool_stop(core->readers);
   StreamPlaying *playing = atomic_load(&core->playing);
   if (playing) stream_playing_free(playing);
   if (core->lib) close_library(core);
@@ -544,6 +545,8 @@ static void *close_all(void *context) {
   if (core->lib) stream_library_close(core->lib);
   if (core->place >= 0) close(core->place);
   stream_delivery_free(core->delivery);
+  aza_pool_close(core->pool);
+  aza_pool_close(core->readers);
   aza_http_free(core->http);
   aza_cancel_drop(core->life);
   aza_arena_free(&core->strings);
