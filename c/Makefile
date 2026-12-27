@@ -1,6 +1,6 @@
 # libstream.a: Stream's core. `make`, `make test`, `make test SAN=address,undefined`, `make test SAN=thread`.
 # Each folder's *.c and *.m go in; tests/<name>.c is a program of its own. AZA: protocol's c folder.
-# While several people write: `make run-<test> WHO=me PARTS=sound AZA_PARTS=` builds only those folders, beside
+# While several people write (one WHO for one set of PARTS): `make run-<test> WHO=me PARTS=sound AZA_PARTS=` builds only those folders, beside
 # everybody else's build.
 SAN ?=
 WHO ?=
@@ -47,8 +47,13 @@ $(OUT)/tests/%: tests/%.c $(OUT)/libstream.a $(AZA_OUT)/libaza.a
 	@mkdir -p $(@D)
 	$(CC) $(FLAGS) -MMD -MP $< $(OUT)/libstream.a $(AZA_OUT)/libaza.a $(LIBS) -o $@
 
-test: $(TESTS)
-	@set -e; for t in $(TESTS); do echo "== $$t"; $$t; done
+$(OUT)/bench: bench/bench.c $(OUT)/libstream.a $(AZA_OUT)/libaza.a
+	$(CC) $(FLAGS) -MMD -MP $< $(OUT)/libstream.a $(AZA_OUT)/libaza.a $(LIBS) -o $@
+
+# Each by itself, so `make -j4 test` runs them side by side; what one says comes in one piece.
+test: $(TESTS:=.run)
+$(TESTS:=.run): %.run: %
+	@$< > $@ 2>&1 && tail -1 $@ | sed 's|^|$(notdir $<): |' || { cat $@; exit 1; }
 
 run-%: $(OUT)/tests/%
 	$<
@@ -57,6 +62,6 @@ clean:
 	rm -rf build
 
 FORCE:
-.PHONY: all test clean FORCE
+.PHONY: all test clean FORCE $(TESTS:=.run)
 .SECONDARY:
 -include $(OBJECTS:.o=.d) $(TESTS:=.d)

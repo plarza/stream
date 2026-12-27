@@ -1,0 +1,21 @@
+# The Rust core under the scenes of ../../bench/bench.c, for the numbers beside each other: ../../bench/run.sh.
+[package]
+name = "bench-oracle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+libc = "0.2"
+stream-core = { path = "../../../core" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[workspace]
+
+[patch.crates-io]
+sysinfo = { path = "../../../vendor/sysinfo-shim" }
+librespot-core = { path = "../../../vendor/librespot-core" }
