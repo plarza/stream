@@ -33,8 +33,25 @@ static void json(void) {
   aza_arena_free(&arena);
 }
 
+static _Atomic int wrong;
+static void name_many(void *context) {
+  (void)context;
+  for (int i = 0; i < 1 << 14; i++) {
+    StreamId id = stream_id_format("shared:%d", i);
+    if (stream_id_format("shared:%d", i) != id || !aza_ends(stream_str(id), AZA_STR("")) || stream_str(id).length < 8) wrong++;
+  }
+}
+
+static void ids_from_many_threads(void) {
+  AzaThread *threads[4];
+  for (int i = 0; i < 4; i++) threads[i] = aza_thread_new("ids", AZA_QUICK, name_many, NULL);
+  for (int i = 0; i < 4; i++) aza_thread_join(threads[i]);
+  CHECK_INT(wrong, 0);
+}
+
 int main(void) {
   RUN(ids);
+  RUN(ids_from_many_threads);
   RUN(json);
   return DONE();
 }

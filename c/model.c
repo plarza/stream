@@ -18,11 +18,19 @@ StreamError stream_error_of(const AzaError *error) {
 // Every text there is, by its number: pages of them, never moved, so that reading one takes no lock.
 enum { PAGE = 1 << 12, PAGES = 1 << 14 };
 static _Atomic(AzaStr *) pages[PAGES];
+
+// And their numbers, by the hash of the text. Looking one up takes no lock either: a table only ever gains
+// numbers, and a larger one takes its place whole. The one before is kept, since somebody may be in it; all of
+// them together are no larger than the last.
+typedef struct {
+  size_t room;  // a power of two
+  _Atomic uint32_t places[];
+} Numbers;
+static _Atomic(Numbers *) numbers;
+
 static struct {
-  pthread_mutex_t lock;
-  uint64_t count;    // numbers given out, 0 among them
-  uint32_t *places;  // a table of numbers, by their text's hash
-  size_t room;       // of the table, a power of two
+  pthread_mutex_t lock;  // to add one
+  uint64_t count;        // numbers given out, 0 among them
   AzaArena texts;
 } ids = {.lock = PTHREAD_MUTEX_INITIALIZER, .count = 1};
 
@@ -36,41 +44,55 @@ const char *stream_text(StreamId id) {
   return stream_str(id).at;
 }
 
-static size_t place_of(AzaStr text) {
-  size_t at = aza_hash(text) & (ids.room - 1);
-  while (ids.places[at] && !aza_same(stream_str(ids.places[at]), text)) at = (at + 1) & (ids.room - 1);
-  return at;
+// Its place in the table, or the free one where it goes.
+static size_t place_of(Numbers *table, AzaStr text, uint32_t *id) {
+  size_t at = aza_hash(text) & (table->room - 1);
+  for (;; at = (at + 1) & (table->room - 1)) {
+    *id = atomic_load_explicit(&table->places[at], memory_order_acquire);
+    if (!*id || aza_same(stream_str(*id), text)) return at;
+  }
 }
 
-static void widen(void) {
-  free(ids.places);
-  ids.room = ids.room ? ids.room * 2 : 1 << 12;
-  ids.places = AZA_ARRAY(uint32_t, ids.room);
-  for (uint64_t id = 1; id < ids.count; id++) ids.places[place_of(stream_str(id))] = (uint32_t)id;
+static Numbers *widen(Numbers *before) {
+  size_t room = before ? before->room * 2 : 1 << 12;
+  Numbers *table = aza_alloc(sizeof(Numbers) + room * sizeof(uint32_t));
+  table->room = room;
+  uint32_t none;
+  for (uint64_t id = 1; id < ids.count; id++) table->places[place_of(table, stream_str(id), &none)] = (uint32_t)id;
+  atomic_store_explicit(&numbers, table, memory_order_release);
+  return table;
 }
 
-static StreamId give_number(AzaStr text) {
+static uint32_t give_number(AzaStr text) {
   uint64_t id = ids.count;
   if (id >= (uint64_t)PAGE * PAGES) {
     aza_log("too many ids");
     abort();
   }
   AzaStr *page = atomic_load_explicit(&pages[id / PAGE], memory_order_relaxed);
-  bool fresh = !page;
-  if (fresh) page = AZA_ARRAY(AzaStr, PAGE);
+  if (!page) {
+    page = AZA_ARRAY(AzaStr, PAGE);
+    atomic_store_explicit(&pages[id / PAGE], page, memory_order_release);
+  }
   page[id % PAGE] = aza_put_str(&ids.texts, text);
-  if (fresh) atomic_store_explicit(&pages[id / PAGE], page, memory_order_release);
   ids.count++;
-  return id;
+  return (uint32_t)id;
 }
 
 StreamId stream_id_str(AzaStr text) {
   if (text.length == 0) return 0;
+  uint32_t id = 0;
+  Numbers *table = atomic_load_explicit(&numbers, memory_order_acquire);
+  if (table) place_of(table, text, &id);
+  if (id) return id;
   pthread_mutex_lock(&ids.lock);
-  if (ids.count * 2 >= ids.room) widen();
-  size_t at = place_of(text);
-  if (!ids.places[at]) ids.places[at] = (uint32_t)give_number(text);
-  StreamId id = ids.places[at];
+  table = atomic_load_explicit(&numbers, memory_order_relaxed);
+  if (!table || ids.count * 2 >= table->room) table = widen(table);
+  size_t at = place_of(table, text, &id);
+  if (!id) {
+    id = give_number(text);
+    atomic_store_explicit(&table->places[at], id, memory_order_release);
+  }
   pthread_mutex_unlock(&ids.lock);
   return id;
 }

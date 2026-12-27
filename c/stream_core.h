@@ -3,8 +3,9 @@
 //
 // How it is used:
 //
-//   - Nothing here waits. Every function returns in well under 0.1 ms and may be called on the main
-//     thread, each frame. (`stream_render` is for the audio device's thread.)
+//   - Nothing here waits. Every function returns in well under 0.1 ms and may be called from any
+//     thread, each frame, by several at the same time. (But `stream_deliver` and `stream_close`: see
+//     there. `stream_render` is for the audio device's thread.)
 //   - What there is to show comes as snapshots: plain structs that never change. A function whose
 //     comment says "a snapshot" gives you one you hold, until `stream_release`. Every pointer inside
 //     lives as long as the snapshot does.
