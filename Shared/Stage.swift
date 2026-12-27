@@ -49,6 +49,9 @@ final class Stage {
         }
         follow()
         az_wake()
+        #if DEBUG
+        if AppModel.isTesting, let script = AppModel.argument("-drive") { Task { await StageDrive.run(script, app, Self.gpu, device) } }
+        #endif
     }
 
     func closing() {

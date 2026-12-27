@@ -173,7 +173,7 @@ static void draw_deck(float alpha) {
   }
   if (*detail) az_text(x, y += 22, detail, within(type(13.5f, 430, .46f * alpha), left - x - 24));
   if (!f) return;
-  if (y + 42 < foot - 24) head_actions(f, x, y + 42, alpha);
+  if (y + 42 < foot - 24 && feed_count(f)) head_actions(f, x, y + 42, alpha);
 
   float list_x = left + 8, w = on.w - list_x - 24;
   int songs = feed_count(f);
@@ -203,7 +203,7 @@ static void draw_deck(float alpha) {
   az_unclip();
   if (list.at > 1) az_gradient((Rect){list_x, y0, w, 24}, 0, BLACK, fade(BLACK, 0), 0, 1);
   if (list_end - list.at > 1) az_gradient((Rect){list_x, foot - 40, w, 40}, 0, fade(BLACK, 0), BLACK, 0, 1);
-  if (look == ROW_TABLE) table_head(f, list_x, top + 14, w, alpha);
+  if (look == ROW_TABLE && songs) table_head(f, list_x, top + 14, w, alpha);
 }
 
 void flow_draw(float leaving) {

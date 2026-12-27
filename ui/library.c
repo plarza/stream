@@ -45,6 +45,13 @@ static void feed_look(Feed *f) {
   }
 }
 
+// What couldn't be asked for again only matters while there is nothing to show.
+static void refreshed(void *id, const StreamAnswer *a) {
+  if (a->error == STREAM_OK) return;
+  for (Feed *f = feeds; f < feeds + FEEDS; f++)
+    if (f->id == (StreamId)(uintptr_t)id && !feed_count(f)) say(a->message);
+}
+
 Feed *feed(StreamId id) {
   Feed *free_ = NULL;
   for (Feed *f = feeds; f < feeds + FEEDS; f++) {
@@ -61,7 +68,7 @@ Feed *feed(StreamId id) {
   StreamList list = list_of(id);
   if (list.kind == STREAM_SONGS_OF) {
     f->head_feed = stream_page_open(core, id);
-    stream_page_refresh(f->head_feed, answered, NULL);
+    stream_page_refresh(f->head_feed, refreshed, (void *)(uintptr_t)id);
   }
   f->songs_feed = stream_songs_open(core, list, feed_order(f));
   feed_look(f);
@@ -118,7 +125,8 @@ static void dancing(float x, float y, Color c, bool playing) {
 // On an album only who else is on a song needs saying.
 static const char *guests(const char *all, const char *owner) {
   size_t n = strlen(owner);
-  return !strncmp(all, owner, n) && !strncmp(all + n, ", ", 2) ? all + n + 2 : all;
+  if (strncmp(all, owner, n)) return all;
+  return !strncmp(all + n, ", ", 2) ? all + n + 2 : !strncmp(all + n, " feat. ", 7) ? all + n + 1 : all;
 }
 
 // A song that is carried to another place in its playlist. The others make way.
