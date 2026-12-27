@@ -8,7 +8,6 @@ options:
 packages:
   # Unpacked by deps.sh until they're published.
   AzaUI: { path: .deps/ui }
-  AzaMedia: { path: .deps/ui/media }
   # `cargo xtask apple`: the core, with aza-store, aza-sync and AzaKit in one library. The folder's name makes it AzaUI's AzaKit too.
   Core: { path: Apple/protocol }
 settings:
@@ -50,17 +49,16 @@ targets:
     sources:
       - path: Shared
       - path: iOS
-      - path: ui/stream.c
+      - path: ui
+        includes: ["*.c"]
       - path: .deps/ui/engine/src
         excludes: ["*.h"]
-      - path: .deps/ui/engine/hosts/metal.m
+      - path: .deps/ui/engine/hosts
+        includes: [metal.m, view.m, pictures.m]
       - path: .deps/ui/engine/assets/SF.ttf
-        buildPhase: resources
-      - path: .deps/ui/engine/assets/studio.room
         buildPhase: resources
     dependencies:
       - package: AzaUI
-      - package: AzaMedia
       - package: Core
         products: [AzaKit, AzaStore, AzaStoreCore, AzaStoreRows, StreamBindings]
       - sdk: AVFoundation.framework
@@ -122,17 +120,16 @@ targets:
     sources:
       - path: Shared
       - path: macOS
-      - path: ui/stream.c
+      - path: ui
+        includes: ["*.c"]
       - path: .deps/ui/engine/src
         excludes: ["*.h"]
-      - path: .deps/ui/engine/hosts/metal.m
+      - path: .deps/ui/engine/hosts
+        includes: [metal.m, view.m, pictures.m]
       - path: .deps/ui/engine/assets/SF.ttf
-        buildPhase: resources
-      - path: .deps/ui/engine/assets/studio.room
         buildPhase: resources
     dependencies:
       - package: AzaUI
-      - package: AzaMedia
       - package: Core
         products: [AzaKit, AzaStore, AzaStoreCore, AzaStoreRows, StreamBindings]
       - sdk: AVFoundation.framework
