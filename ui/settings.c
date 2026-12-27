@@ -2,7 +2,7 @@
 #include "app.h"
 
 static UiMe me;
-static char me_name[128], me_handle[128];
+static char me_name[128], me_handle[128], me_id[128];
 static char client[256], key[256], secret[256], name[256], link[1024];
 static StreamId renaming;
 static bool with_songs;
@@ -18,6 +18,7 @@ void ui_me(UiMe m) {
   me = m;
   snprintf(me_name, sizeof me_name, "%s", m.name ? m.name : "");
   snprintf(me_handle, sizeof me_handle, "%s%s", m.handle && *m.handle ? "@" : "", m.handle ? m.handle : "");
+  snprintf(me_id, sizeof me_id, "%s", m.id ? m.id : "");
   if (other) cover_again("me");
   dirty = true;
 }
@@ -132,7 +133,19 @@ static void make(const char *p) {
   const char *home = getenv("HOME");
   count = 0;
   if (!*p) first_page(acc, pr, files, folders);
-  else if (!strcmp(p, "Spotify")) spotify_page(acc, pr);
+  else if (!strcmp(p, "account")) {
+    gap();
+    if (me.signed_in) {
+      value("Name", me_name);
+      value("Handle", me_handle);
+      if (*me_id) value("ID", me_id);
+      gap();
+      action("signout", "Sign out", true);
+    } else {
+      action("signin", "Sign in with aza", false);
+      rows[count - 1].busy = me.asking;
+    }
+  } else if (!strcmp(p, "Spotify")) spotify_page(acc, pr);
   else if (!strcmp(p, "SoundCloud")) {
     gap();
     toggle("soundcloud", "Use SoundCloud", !(pr->services_off & 1 << STREAM_SOUNDCLOUD), 0);
@@ -240,6 +253,10 @@ static void did(const char *p, const char *id, bool now, const char *text) {
   } else if (IS("scrobble")) {
     q.scrobbling = now;
     stream_set_preferences(core, &q);
+  } else if (IS("signin")) host.wish(UI_SIGN_IN, NULL);
+  else if (IS("signout")) {
+    host.wish(UI_SIGN_OUT, NULL);
+    az_menu_close();
   } else if (IS("spotify")) use(STREAM_SPOTIFY, now);
   else if (IS("soundcloud")) use(STREAM_SOUNDCLOUD, now);
   else if (IS("spotify.signin")) {
@@ -293,16 +310,6 @@ void settings_typed(const char *id, const char *text, bool done) {
   dirty = true;
 }
 
-// The account's own row leads to the account's own page, which is the app's.
-static void ask(const char *p) {
-  if (!strcmp(p, "account")) {
-    az_menu_close();
-    host.wish(UI_ACCOUNT, NULL);
-    return;
-  }
-  opened(p);
-}
-
 void settings_open(const char *p) {
   az_menu_open("", "Settings");
   if (p && *p) az_menu_open(p, p);
@@ -323,7 +330,7 @@ void name_playlist(StreamId rename, const StreamList *songs, bool import) {
 static int picture(const char *art) { return cover(art, 0).layer; }
 
 void settings_frame(void) {
-  az_menu_ask = ask;
+  az_menu_ask = opened;
   az_menu_did = did;
   az_menu_picture = picture;
   static uint64_t was;

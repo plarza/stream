@@ -1,8 +1,10 @@
 // The interface on a made-up library, with no window and no network.
 //   main shots OUT        its screens, as pictures
+//   main films OUT        what moves, picture by picture
 //   main bench            what a frame costs while things move, on a 4K screen and on an iPhone's
+//   main window           how steadily frames come in a window, which nobody sees
 //   main play N           N random things a person could do, for the sanitizers to watch
-#import "metal.h"
+#import "view.h"
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -19,11 +21,14 @@ static AzApp app;
 static float W, H, K;
 static double now = 1000;
 
-void az_wake(void) {}
-void az_lock(void) {}
-void az_unlock(void) {}
-
+static bool behind;   // covers come from another thread, as in the app
+static void picture_now(const char *art, int layer);
 static void picture(const char *art, int layer) {
+  if (!behind) return picture_now(art, layer);
+  NSString *a = @(art);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ picture_now(a.UTF8String, layer); });
+}
+static void picture_now(const char *art, int layer) {
   NSString *path = [covers stringByAppendingPathComponent:strcmp(art, "me") ? @(art) : @"9.jpg"];
   if (!gpu) {
     Color c = {.3f, .5f, .7f, 1};
@@ -42,7 +47,10 @@ static void picture(const char *art, int layer) {
   });
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
   CGImageRelease(image);
+  az_lock();
   ui_pictured(layer, art, &color);
+  az_unlock();
+  az_wake();
 }
 static void wish(UiWish w, const char *text) { (void)w, (void)text; }
 
@@ -239,6 +247,48 @@ static void shots(void) {
   settled(@"m12-choices");
 }
 
+// What moves, every few hundredths of a second.
+static void film(NSString *name, double each, int n) {
+  for (int i = 0; i < n; i++) {
+    run(each);
+    save([NSString stringWithFormat:@"%@-%02d", name, i]);
+  }
+}
+static void films(void) {
+  screen(false, 402, 874, 3);
+  fake_play(22, 4, 75000);
+  look();
+  run(1.5);
+  save(@"warm");
+  look();
+  tap(200, 330);
+  film(@"open", .055, 8);
+  run(1);
+  look();
+  drag(200, 200, 0, 260, false);
+  film(@"pulled", .01, 1);
+  app.touch(AZ_UP, 200, 460, now);
+  film(@"back", .055, 6);
+  run(1);
+  app.wheel(AZ_NOTCH, 0, 40, 200, 400);
+  film(@"flick", .06, 4);
+  run(2);
+  look();
+  ui_player(0);
+  film(@"player", .055, 8);
+  run(1);
+  ui_player(1);
+  film(@"lyrics", .06, 5);
+  ui_player(-1);
+  run(1);
+  screen(true, 1440, 900, 2);
+  fake_play(9, 2, 63000);
+  look();
+  run(1.5);
+  app.key('r', false);
+  film(@"flow", .06, 8);
+}
+
 // ---- what a frame costs
 
 static int by_size(const void *a, const void *b) {
@@ -294,6 +344,51 @@ static void benches(void) {
   bench("player opens", 90, ^(int i) { if (!i) ui_player(0); });
   bench("player", 60, ^(int i) { (void)i; });
   bench("lyrics", 120, ^(int i) { if (!i) ui_player(1); });
+}
+
+// ---- in a window that nobody sees: how steadily frames come, on the screen it is on
+
+static void window(void) {
+  [NSApplication sharedApplication].activationPolicy = NSApplicationActivationPolicyProhibited;
+  NSScreen *s = NSScreen.screens.firstObject;
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:s.visibleFrame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+  w.alphaValue = 0;
+  w.ignoresMouseEvents = YES;
+  behind = true;
+  screen(true, w.frame.size.width, w.frame.size.height, s.backingScaleFactor);
+  fake_play(9, 2, 63000);
+  AzView *v = [[AzView alloc] initWithApp:app gpu:gpu device:dev];
+  w.contentView = v;
+  [w orderFrontRegardless];
+  void (^wait)(double) = ^(double t) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:t]]; };
+  wait(1.5);
+  az_pace();
+  void (^tell)(const char *) = ^(const char *what) {
+    AzPace p = az_pace();
+    printf("%-16s %4d frames, %d late   cpu %.2f, worst %.2f   gpu %.2f, worst %.2f ms\n", what, p.frames, p.late, p.cpu_ms, p.cpu_worst_ms, p.gpu_ms, p.gpu_worst_ms);
+  };
+  printf("%.0f x %.0f at %ld Hz\n", w.frame.size.width * s.backingScaleFactor, w.frame.size.height * s.backingScaleFactor, (long)s.maximumFramesPerSecond);
+  for (int i = 0; i < 250; i++) {
+    az_lock();
+    app.wheel(i % 50 < 36 ? AZ_FINGERS : AZ_LIFTED, i % 50 < 36 ? 18 : 0, 0, 900, 300);
+    az_unlock();
+    az_wake();
+    wait(.008);
+  }
+  tell("flow, turning");
+  for (int i = 0; i < 4; i++) {
+    az_lock();
+    ui_player(i % 2 ? -1 : 1);
+    az_unlock();
+    az_wake();
+    wait(.7);
+  }
+  tell("player, in, out");
+  stream_toggle(NULL);
+  wait(1.5);
+  az_pace();
+  wait(2);
+  tell("standing still");
 }
 
 // ---- anything at all
@@ -361,9 +456,13 @@ int main(int argc, char **argv) {
     dev = MTLCreateSystemDefaultDevice();
     queue = [dev newCommandQueue];
     gpu = az_gpu(dev, [engine stringByAppendingPathComponent:@"build"], 16, 128);
-    if (argc > 2 && !strcmp(argv[1], "shots")) {
+    if (argc > 2 && !strcmp(argv[1], "films")) {
+      out = @(argv[2]);
+      films();
+    } else if (argc > 2 && !strcmp(argv[1], "shots")) {
       out = @(argv[2]);
       shots();
-    } else benches();
+    } else if (argc > 1 && !strcmp(argv[1], "window")) window();
+    else benches();
   }
 }

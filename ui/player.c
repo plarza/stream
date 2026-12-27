@@ -88,14 +88,15 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
   if (follows) {
     float to = clampf(line_y[now < 0 ? 0 : now] - r.h * .26f, -r.h * .26f, words_end);
     if (fabsf(to - words.at) > .3f) on.moving = true;
-    words.at = fabsf(to - words.at) > r.h * 2 ? to : toward(words.at, to, dt, 7);
+    bool arriving = side.at < .5f;                            // it opens on the line that is sung
+    words.at = arriving || fabsf(to - words.at) > r.h * 2 ? to : toward(words.at, to, dt, 7);
   }
   static float glow[MOST_LINES];
   az_clip(r);
   for (int i = 0; i < lines_n; i++) {
     float top = r.y + size + line_y[i] - words.at, high = line_y[i + 1] - line_y[i];
     if (top + high < r.y || top - size > r.y + r.h) continue;
-    glow[i] = toward(glow[i], i == now, dt, 12);
+    glow[i] = side.at < .5f ? i == now : toward(glow[i], i == now, dt, 12);
     if (fabsf(glow[i] - (i == now)) > .01f) on.moving = true;
     float edge = ease(top, r.y - size * .2f, r.y + size * 1.8f) * (1 - ease(top, r.y + r.h - size * 2.4f, r.y + r.h));
     float a = l->sync == STREAM_UNSYNCED ? .92f : mix(i < now ? .26f : .36f, 1, glow[i]);

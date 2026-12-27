@@ -58,7 +58,7 @@ static void draw_stage(float leaving) {
   Room r = room(h * 2.1f);
   int scene = az_scene_begin(on.w, h, r), first = -1;
   // The record is out of the sleeve it plays from, and the ones beside make room for it.
-  float turned = out.at * (1 - ease(fabsf(flow.at - middle), 0, .5f));
+  float turned = out.at * (1 - ease(fabsf(flow.at - middle), 0, .42f));
   int reach = (int)(on.w / (size * .25f) / 2) + 3;
   for (int i = middle - reach; i <= middle + reach; i++) {
     if (!round_(n) && (i < 0 || i >= n)) continue;
@@ -77,7 +77,10 @@ static void draw_stage(float leaving) {
       float disc = s.size * .97f, slide = s.size * .50f * turned;
       const StreamPlayer *now = stream_player(core);
       const char *art = now && now->track ? now->track->art : all[k].art;
-      int b = record(art, (Pose){.at = {s.at.x + slide, s.at.y, s.at.z - fmaxf(3, size * .012f) - 1}}, disc, record_turn(), feed(all[k].id)->page ? (int)feed(all[k].id)->page->songs : 10);
+      Body c = *az_body_at(s.front);                          // it slides along the sleeve, however that stands
+      float under = fmaxf(3, size * .012f) + 1;
+      Vec3 at = {c.x.w + c.x.x * slide - c.z.x * under, c.y.w, c.z.w + c.x.z * slide - c.z.z * under};
+      int b = record(art, (Pose){.at = at, .yaw = p.yaw}, disc, record_turn(), feed(all[k].id)->page ? (int)feed(all[k].id)->page->songs : 10);
       az_behind_body(b, s.front);
       stream_release(now);
     }
@@ -93,9 +96,12 @@ static void draw_stage(float leaving) {
 Feed *flow_feed(void) {
   int n;
   const StreamItem *all = shelf(&n);
-  // Not for each one that flies past.
-  if (!n || fabsf(flow.at - flow.to) > .5f || fabsf(flow.speed) > 6) return NULL;
-  return feed(all[flow_middle()].id);
+  static StreamId shown;
+  if (!n) return NULL;
+  StreamId id = all[flow_middle()].id;
+  // What was shown stays until it has faded; the ones that only fly past are not opened.
+  if (id != shown && (fabsf(flow.at - flow.to) > .5f || fabsf(flow.speed) > 6)) return NULL;
+  return feed(shown = id);
 }
 
 // ---- under it: whose it is on the left, its songs on the right

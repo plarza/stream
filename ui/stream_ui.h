@@ -5,7 +5,8 @@
 
 // What only an app can do. Called with the lock held, from any thread: nothing here may wait.
 typedef enum {
-  UI_ACCOUNT,           // the aza account's own page, or signing in
+  UI_SIGN_IN,           // with aza
+  UI_SIGN_OUT,
   UI_SOUNDCLOUD,        // its sign-in page
   UI_SHOW_FILE,         // text: a path, in the Finder
   UI_PICK_MUSIC,        // folders of yours
@@ -20,7 +21,11 @@ typedef struct {
   void (*picture)(const char *art, int layer);
 } UiHost;
 
-typedef struct { const char *name, *handle; bool signed_in, picture; int picture_version; } UiMe;
+typedef struct {
+  const char *name, *handle, *id;
+  bool signed_in, asking, picture;   // asking: signing in, elsewhere
+  int picture_version;
+} UiMe;
 
 AzApp ui_open(StreamCore *core, UiHost host, bool wide);
 void ui_close(void);
