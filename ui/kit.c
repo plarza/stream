@@ -153,6 +153,13 @@ void cover_flat(Rect r, float radius, const char *art, float alpha, AzIcon none)
 
 Room room(float distance) { return (Room){.distance = distance, .light = 1, .sway = on.sway}; }
 
+// A playlist with nothing in it is a sleeve of plain coloured card: not a cover that hasn't come.
+static Color card(StreamId id) {
+  static const uint32_t cards[] = {0x8c3b32, 0xb8763a, 0xa8985a, 0x4f6b4a, 0x3d6670, 0x3f4f7d, 0x6d4a72, 0x8a5460};
+  uint32_t c = cards[(id ^ id >> 3) & 7];
+  return RGB(c);
+}
+
 static int bodies;
 int next_body(void) { return bodies; }
 
@@ -177,6 +184,10 @@ Stood stand(const StreamItem *it, Pose p, float size, float thick, float light) 
   p.at.y -= (size - s) / 2;
   const char *front_art = it->art && *it->art ? it->art : behind[0];
   int front = sleeve(front_art, p, s, thick, light), last = front;
+  if (!front_art || !*front_art) {
+    Color c = card(it->id);
+    az_body_at(front)->side = (Color){powf(c.r, 2.2f), powf(c.g, 2.2f), powf(c.b, 2.2f), 1};
+  }
   Body body = *az_body_at(front);
   int back = 0;
   for (int i = 0; behind[i] && back < 3; i++) {
