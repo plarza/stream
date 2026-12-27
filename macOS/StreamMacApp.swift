@@ -7,98 +7,51 @@ import SwiftUI
 struct StreamMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.shared
-    @State private var palette = false
-    @AppStorage(Zoom.key) private var zoom = Zoom.standard
-
-    init() {
-        // "Pure black in dark mode" was its own switch; it's the OLED Dark theme now.
-        let d = UserDefaults.standard
-        if d.bool(forKey: "pureBlack") { d.set(Appearance.Mode.oledDark.rawValue, forKey: "appearance") }
-        d.removeObject(forKey: "pureBlack")
-    }
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         Window("Stream", id: "main") {
-            Zoomed(zoom: zoom) {
-                WhenOpen { MacRootView(showPalette: $palette) }
-                    .tracksOnScreen()
-                    .environment(model)
-                    .azaUI(Life.app, accent: Life.accent)
-            }
-            .frame(minWidth: 900 * zoom, minHeight: 560 * zoom)
+            StageScreen().ignoresSafeArea()
+                .frame(minWidth: 900, minHeight: 600)
+                .sheet(isPresented: $model.soundCloudAsks) { SoundCloudWeb { model.soundCloudAsks = false; model.signInToSoundCloud(token: $0) }.frame(width: 480, height: 640) }
+                .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
+                .preferredColorScheme(.dark)
                 .onContinueUserActivity("network.aza.stream.playing") { model.continueActivity($0) }
                 .onOpenURL { model.handle(url: $0) }
                 .onAppear { if !AppModel.isTesting { NSApp.setActivationPolicy(.regular) } }
-                .onDisappear {
-                    // Closing the window keeps music playing from the menu bar.
-                    NSApp.setActivationPolicy(.accessory)
-                }
+                // Closing the window keeps music playing from the menu bar.
+                .onDisappear { NSApp.setActivationPolicy(.accessory) }
         }
-        // A toolbar row (title hidden, background clear) puts the traffic lights
-        // where macOS puts them in its own apps, inside the floating sidebar.
-        .windowToolbarStyle(.unified(showsTitle: false))
-        .defaultSize(width: 1240, height: 800)
-        // Always open the window at launch, even if it was closed last time, where and as
-        // big as it was when it closed (macOS restores the frame).
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 800)
         .defaultLaunchBehavior(.presented)
         .commands {
-            CommandGroup(after: .toolbar) {
-                Button("Zoom In") { zoom = Zoom.next(zoom, 1) }.keyboardShortcut("+", modifiers: .command)
-                Button("Zoom Out") { zoom = Zoom.next(zoom, -1) }.keyboardShortcut("-", modifiers: .command)
-                Button("Actual Size") { zoom = Zoom.standard }.keyboardShortcut("0", modifiers: .command)
-                Divider()
-            }
+            CommandGroup(replacing: .appSettings) { Button("Settings…") { model.showSettings = true }.keyboardShortcut(",", modifiers: .command) }
+            CommandGroup(replacing: .newItem) { Button("New Playlist") { model.newPlaylist = NewPlaylistRequest() }.keyboardShortcut("n", modifiers: .command) }
+            CommandGroup(after: .textEditing) { Button("Search") { model.searchRequest = "" }.keyboardShortcut("f", modifiers: .command) }
             CommandMenu("Playback") {
                 Button(model.player.status == .playing ? "Pause" : "Play") { model.toggle() }
                 Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command)
                 Divider()
-                Button("Now Playing") { move(.move) { model.showNowPlaying.toggle() } }
-                    .keyboardShortcut("p", modifiers: [.command, .shift])
-                Button("Lyrics") { showMode(.lyrics) }.keyboardShortcut("l", modifiers: .command)
-                Button("Queue") { showMode(.queue) }.keyboardShortcut("u", modifiers: .command)
-                Divider()
-                Button("Go to…") { palette = true }.keyboardShortcut("k", modifiers: .command)
+                Button("Now Playing") { show(.artwork) }.keyboardShortcut("p", modifiers: [.command, .shift])
+                Button("Lyrics") { show(.lyrics) }.keyboardShortcut("l", modifiers: .command)
+                Button("Queue") { show(.queue) }.keyboardShortcut("u", modifiers: .command)
             }
         }
 
-        Settings {
-            WhenOpen { StreamSettings() }.environment(model).frame(minWidth: 480, idealWidth: 860, minHeight: 480, idealHeight: 640)
-                .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
+        MenuBarExtra("Stream", systemImage: "music.note", isInserted: .constant(!AppModel.isTesting)) {
+            if let t = model.player.track { Text(t.title); Text(t.artist); Divider() }
+            Button(model.player.status == .playing ? "Pause" : "Play") { model.toggle() }
+            Button("Next") { model.next() }
+            Button("Previous") { model.previous() }
+            Divider()
+            Button("Open Stream") { openWindow(id: "main"); NSApp.activate() }
+            Button("Quit") { NSApp.terminate(nil) }
         }
-
-        MenuBarExtra {
-            WhenOpen { MenuBarCard() }.tracksOnScreen().environment(model)
-                .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
-        } label: {
-            MenuBarLabel()
-        }
-        .menuBarExtraStyle(.window)
     }
 
-    private func showMode(_ m: AppModel.NowPlayingMode) {
-        move(.move) { model.toggle(m) }
-    }
-}
-
-/// The menu bar icon. It exists from launch, so it also makes sure the main
-/// window is up: SwiftUI sometimes launches with no window at all.
-struct MenuBarLabel: View {
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Image(systemName: "music.note")
-            .task {
-                // A test never comes to the front.
-                guard !AppModel.isTesting else { return }
-                try? await Task.sleep(for: .milliseconds(600))
-                let visible = NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }
-                if !visible {
-                    openWindow(id: "main")
-                    NSApp.activate()
-                }
-            }
-    }
+    private func show(_ mode: AppModel.NowPlayingMode) { model.nowPlayingMode = mode; model.showNowPlaying = true }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -108,13 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             NSApp.setActivationPolicy(AppModel.isTesting ? .accessory : .regular)
             let model = AppModel.shared
-            // Space plays/pauses anywhere except while typing; ⌘= zooms in like ⌘+.
+            // Space plays and pauses anywhere except while typing.
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-                if e.charactersIgnoringModifiers == "=", e.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
-                    let d = UserDefaults.standard
-                    d.set(Zoom.next(d.object(forKey: Zoom.key) as? Double ?? Zoom.standard, 1), forKey: Zoom.key)
-                    return nil
-                }
                 let typing = NSApp.keyWindow?.firstResponder is NSText
                 guard e.keyCode == 49, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, !typing else { return e }
                 MainActor.assumeIsolated { model.toggle() }

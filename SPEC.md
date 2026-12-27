@@ -1,20 +1,20 @@
 # Stream — spec
 
 A personal music player for iPhone and Mac. It plays your Spotify account and your
-own audio files as one library, with Liquid Glass design, very low memory use, and
-fast startup. Built for one user and sideloaded, never shipped to the App Store
+own audio files as one library. Built for one user and sideloaded, never shipped to the App Store
 (embedding librespot is against Spotify's terms).
 
 - Name: **Stream** (App Store: azaStream)
 - Bundle ID: `network.aza.stream`
-- Platforms: iOS 27+, macOS 27+ (Liquid Glass APIs only, no fallbacks)
-- Appearance: System (default), Light or Dark in Settings; on the Mac also OLED Dark, pure black behind everything (iPhone's dark mode is already black)
-- Mockups: `docs/mockups/*.html` (each chosen option is noted below)
+- Platforms: iOS 27+, macOS 27+
+- Appearance: black
 
 ## Architecture
 
 ```
-SwiftUI app (iOS + macOS, one shared codebase)
+The interface, in C (`ui/stream.c`) on aza's engine (aza/ui, `engine/`): iPhone and Mac
+  │  what the library says, what is asked for: `ui/stream.h`
+Shared/Stage.swift, and the app model
   │  UniFFI (async, live lists)            │  C function, on the device's own thread
   ▼                                        ▼
 Rust core (`core/`)  ── one library with aza-store, aza-sync and AzaKit in it (`swift/`)
@@ -27,7 +27,8 @@ Rust core (`core/`)  ── one library with aza-store, aza-sync and AzaKit in i
   └─ import     what the app before 2.0 kept. Goes once every device has moved
 ```
 
-- **Swift** owns the UI, the AVAudioSession/AVAudioEngine output, MPNowPlayingInfoCenter and
+- **C** owns everything on screen: drawing, type, gestures, springs and the settings menu. One Metal layer.
+- **Swift** owns what only the system has: the window, the keyboard, the AVAudioSession/AVAudioEngine output, MPNowPlayingInfoCenter and
   remote commands, App Intents (Siri/Shortcuts), Handoff (NSUserActivity), the Mac menu bar
   item, and sign-in browser sheets.
 - **Rust** owns everything else.
@@ -238,55 +239,35 @@ said and tried again. This, `old_node.rs` and `aza-sync-import` are the only old
   50.
 - No Last.fm love/unlove.
 
-## Screens (chosen mockups)
+## Screens
 
-**iPhone**: tabs **Home · Library · Search**, with the mini player as the tab bar's glass
-bottom accessory.
+No tabs, sidebars or menus of sections. No text that only explains or fills a gap.
 
-| Screen | Choice |
+**iPhone**
+
+| | |
 |---|---|
-| Now Playing | `01` **A Immersive**: blurred full-bleed art, big art, format/quality chip (e.g. FLAC 24/96, OGG 320). Behind it, Aurora: a 4×4 mesh of the cover's colours, each row lit by its part of the spectrum (bass at the bottom) and pushed outward on beats. The bottom row is Lyrics, AirPlay, Visualizer (waveform, accent when on, slashed when off; saved per device) and Queue |
-| Home | `02` **D Pinned grid + recents**, without the floating search pill. You can pin albums, songs, artists and playlists |
-| Library | Category list: Playlists, Podcasts, Artists, Albums, Uploads, Downloaded, History |
-| Podcasts | Library → Podcasts: the shows you follow on Spotify as a grid. A show's page lists its episodes newest first with the date, description, length or time left, and Played. Play starts the newest episode you haven't finished; an episode resumes where you left it, and counts as played within 15 seconds of the end |
-| History | Library → History (not a tab): every song played on any of your devices, newest first, by day, with the time and device |
-| Lyrics | `04` **A**: left-aligned, word fill on the active line, distance blur on the others, tap a line to seek |
-| Album / Playlist / Artist | `05` **C**: compact header (art + metadata), art-tinted page, actions row (play, shuffle, save, pin). Their songs sort from the ⇅ menu in the actions row (the list's own order, title, artist, album, length, reversed), the same for every playlist, every album and every artist. Artists add their header photo, the whole discography newest first with Albums / Singles / EPs pills, and About (bio, monthly listeners, followers, rank, top cities) |
-| Queue | `06` **A** without the toggle row: "Playing Next" + "Continue from …" |
-| Settings → Services | `09` **A** One Services list: a row per service and Last.fm with its status, each opening its own page |
-| Search | `07` **C**: one list across library, Spotify and SoundCloud, each song once. Spotify's results are its apps' own search over the playback session (ranked by what people play; the Web API's search when there's no session), and each service's order stands: your library, then Spotify, then SoundCloud, a result going ahead of a more trusted service's only when it has more of what you typed than all of them after it, type chips (All, Songs, Albums, Artists, Playlists); the empty state shows recent searches: the songs, albums, artists and playlists you played or opened from results (not what you typed), newest first, each with × to remove |
+| Library | Albums and playlists as 3D covers in a black room: pins, then what was played last, then the rest. Pinch from one across to six |
+| Playlist | A stack: its cover, and behind it the covers of the three albums added last |
+| Search | The field on top. A list with 3D covers: what's here at once, then Spotify and SoundCloud. Pulling the library down opens it |
+| You | The picture beside the search opens the settings, the engine's menu (`Shared/StageSettings.swift` has the rows) |
+| Bar | The bottom of the page, edge to edge: cover, play, next, and the playback line, which can be dragged |
+| Page | The cover flies up and its record slides out; the songs under it |
+| Player | The same, larger. Lyrics and the queue take the cover's place |
+| Away | Everything opened goes with a swipe down. There are no back buttons |
+| Hold | A song, a cover or the bar: play next, queue, playlist, album, artist, download |
 
 **Mac**
 
-| Element | Choice |
+| | |
 |---|---|
-| Shell | Glass sidebar floating at the top left, only as tall as its contents, holding the traffic lights; one search field at the top center that stays put across root pages (Home and Search search everything, library sections filter themselves); a floating glass player capsule, centered with a max width, over the content |
-| Library sections | Playlists, albums and artists (circles) as grids of covers with names below; songs as lists without separators |
-| Artists | An artist's name opens their page everywhere it appears; artist pages come from Spotify's own artist query over the playback session (top songs, monthly listeners, releases) |
-| Now Playing | Clicking the art (which lifts under the pointer) opens a full-window immersive Now Playing (same design as iPhone A); a chevron at the top center or Esc returns |
-| Menu bar | `08` **A** compact card. Closing the window keeps music playing in the menu bar and hides the Dock icon; launching opens the window again where and as big as it was |
-| Keyboard | Shortcuts for every view and transport action, plus a ⌘K command palette (search, play, navigate) |
+| Library | Cover Flow on a black floor, the middle one's songs under it |
+| Page | Its cover on the left, its songs on the right, a back arrow. Nothing is dragged down |
+| Player | The cover and its record alone on the floor |
+| Settings | A panel with back and close |
+| Keys | Arrows move the flow, Return plays, Space pauses, Esc goes back, ⌘F ⌘, ⌘N ⌘L ⌘U |
 
-**Color:** the accent is always Apple Music red (#FA2D48, #FA586A in dark mode), and so is
-the app icon. Backgrounds such as Now Playing and album pages are always tinted from the
-artwork; each album's palette is computed once and cached.
-
-## Motion
-
-Everything should feel like Apple's own apps:
-
-- The mini player expands into Now Playing through a matched geometry transition (the art
-  flies and resizes). Interactive swipe-down to dismiss, which follows your finger and settles
-  with a spring.
-- Glass elements morph with `glassEffectID` + `GlassEffectContainer` (play button, chips, the
-  tab bar ↔ mini player).
-- Spring-based (`.smooth`/`.snappy`) state changes. Art scales down on pause and back up on
-  play (Apple Music style). Lyrics scroll on a spring, and the word fill is interpolated per
-  frame with `TimelineView`.
-- Scroll transitions on grids and lists (subtle scale/opacity). Album art crossfades between
-  tracks, and the background tint animates its color change.
-- Haptics on play/pause, skip, pin, save and queue reorder (iPhone).
-- Respects Reduce Motion (transitions become crossfades).
+Glass only where something floats over the page: the search field and the bar.
 
 ## System integration
 
@@ -301,9 +282,10 @@ Everything should feel like Apple's own apps:
 - `scripts/test.sh core`: the core through what the apps call, with invented Spotify, SoundCloud,
   Last.fm and lyrics servers, a real aza node, and real files in every format. Sound is compared
   sample by sample. Most tests belong here.
-- `scripts/test.sh ui`: the app in the **iOS Simulator** (`tests/AppTests`: calls, headphones,
-  memory, long lists; `tests/iOSUITests`: every screen), on a simulator of its own. The Mac app is
-  never driven by XCUITest, which takes the real cursor.
+- `ui/test.sh OUT`: every screen drawn on a made-up library, no window. `ui/test.sh --play N`: N random
+  gestures under the address and undefined-behaviour checks.
+- `scripts/test.sh ui`: the app in the **iOS Simulator** (`tests/AppTests`: calls, headphones, memory,
+  long lists), on a simulator of its own.
 - Under `-uiTesting YES` the app has a library of its own in a temporary folder, keeps nothing,
   reaches no service and is silent; on a Mac it opens no audio device and leaves the media keys and
   Now Playing alone. `tests/make-fixtures.sh` makes the music.
@@ -320,13 +302,14 @@ Connect receiver, Handoff for local tracks, transcoding, lyrics outside the app.
 ```
 SPEC.md
 project.yml           XcodeGen project: Stream-iOS, Stream-macOS and the tests
-Shared/               SwiftUI views and app model used by both apps
+ui/                   the interface, in C, and its tests
+Shared/               the app model, and what joins it to the interface
 iOS/, macOS/          each app's entry point and platform extras
 core/                 the Rust core (stream-core, UniFFI)
 swift/, xtask/        the one library the apps link, and `cargo xtask apple`, which makes Apple/
 bench/                the core's costs; bench/before runs the core of the app before under them
 vendor/               librespot-core, with an iPhone that says it's a Mac and one TLS
-tests/                the core's tests, the app's, UI tests and fixture music
+tests/                the core's tests, the app's and fixture music
 scripts/, deps.sh     build, test, demo and release; our own libraries at the commits in deps.lock
 docs/                 screenshots for the README, design mockups
 ```

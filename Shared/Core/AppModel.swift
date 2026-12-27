@@ -2,6 +2,7 @@ import StreamBindings
 import AzaUI
 import Foundation
 import Observation
+import QuartzCore
 import SwiftUI
 
 /// The app's single source of truth on the Swift side. Everything durable
@@ -50,10 +51,10 @@ final class AppModel {
     var metered = false
     /// SoundCloud's page gave its token and the core is trying it; what was wrong with it.
     private(set) var soundCloudSigningIn = false
+    /// Its sign-in page is up.
+    var soundCloudAsks = false
     private(set) var soundCloudProblem: String?
     var nowPlayingMode: NowPlayingMode = .artwork
-    /// Colors derived from the current artwork (backgrounds, Now Playing).
-    var accent: Palette = .fallback
     /// Output volume, 0…1 (always 0 under UI tests).
     var volume: Double = AppModel.isTesting ? 0 : (UserDefaults.standard.object(forKey: "volume") as? Double ?? 1) {
         didSet {
@@ -76,8 +77,6 @@ final class AppModel {
         guard let i = a.firstIndex(of: name), i + 1 < a.count else { return nil }
         return a[i + 1]
     }
-    /// Text and icons drawn on the accent.
-    let onTint = Color.white
     /// A page to open after Now Playing closes (Go to Album / Artist).
     var pendingNavigation: Item?
     /// The album, artist or playlist page on screen, so opening it again doesn't stack a copy.
@@ -109,7 +108,6 @@ final class AppModel {
             return
         }
         Cover.folder = URL(filePath: await core.folders().covers, directoryHint: .isDirectory)
-        await Glimpse.open(beside: Cover.folder!)
         player = core.state()
         account = core.account()
         preferences = core.preferences()
@@ -153,11 +151,6 @@ final class AppModel {
         #if os(macOS)
         if !Self.isTesting { FolderWatcher.shared.watch(await core.folders().music) }
         #endif
-        Task(priority: .background) { [core] in
-            // Once the app is in use; the network by then has said what it is.
-            try? await Task.sleep(for: .seconds(4))
-            await Glimpse.learn(core!, online: online && !metered && !Self.isTesting)
-        }
         if !launched {
             launched = true
             handleLaunchArguments()
@@ -273,7 +266,7 @@ final class AppModel {
     /// What was picked from search, read before anyone opens it.
     @ObservationIgnored var picked: [Item] = []
 
-    func show(_ message: String) { Passing.say(message) }
+    func show(_ message: String) { st_say(message); Stage.shared.wake() }
 
     /// Spotify's own page in Settings, where it's connected.
     func connectSpotify() {
@@ -288,21 +281,7 @@ final class AppModel {
     }
 
     private func trackDidChange(_ track: Track?) {
-        Task {
-            let palette = await Palette.extract(from: track?.art)
-            guard track?.id == player.track?.id else { return }
-            move(.move) { accent = palette }
-        }
         updateHandoff(track)
-        // All the player shows, before it's opened: the cover at its full size, what stands behind it, and its colours.
-        Task {
-            for t in [track, core.beside().after] {
-                guard let art = t?.art else { continue }
-                await Backdrop.make(art)
-                _ = await CoverColors.load(art)
-                _ = await Cover.picture(art, pixels: FillArtwork.pixels)
-            }
-        }
         // The song's lyrics and the next one's, before anyone opens them.
         Task { for t in [track, core.beside().after] { if let t { _ = await lyrics(of: t) } } }
     }
@@ -418,7 +397,6 @@ final class AppModel {
             // Downloading shows on the songs themselves, and on Library → Downloaded.
             if on { return try await core.download(songs: item.songs) }
             await core.removeDownload(songs: item.songs)
-            self.show("Removed download")
         }
     }
 
@@ -434,12 +412,12 @@ final class AppModel {
 
     func playNext(_ songs: SongList) {
         Haptic.tick.play()
-        ask { try await $0.playNext(songs: songs); self.show("Playing next") }
+        ask { try await $0.playNext(songs: songs) }
     }
 
     func playLater(_ songs: SongList) {
         Haptic.tick.play()
-        ask { try await $0.playLater(songs: songs); self.show("Added to queue") }
+        ask { try await $0.playLater(songs: songs) }
     }
 
     /// Current position, cheap enough to call every frame.
@@ -548,7 +526,6 @@ final class AppModel {
             searchRequest = value("q") ?? ""
             showNowPlaying = false
         case "library":
-            libraryRequest = .some(LibrarySection.ordered.first { $0.title == value("section") })
             showNowPlaying = false
         case "settings":
             // `page=Spotify` opens that service's own page.
@@ -582,6 +559,17 @@ final class AppModel {
             // The Mac's side panel: `mode=queue` or `lyrics`.
             beside = value("mode") == "lyrics" ? .lyrics : .queue
             if beside == .lyrics, let id = player.track?.id { await until { self.lyricsShown == id } }
+        case "shot" where Self.isTesting:
+            // What's on screen now, in a file; before it, a tap at x, y or a word typed.
+            let number = { (n: String, d: Double) in value(n).flatMap(Double.init) ?? d }
+            let (w, h) = (Int(number("w", 402)), Int(number("h", 874))), wide = value("wide") == "1"
+            Stage.shared.shot(to: "/dev/null", width: w, height: h, wide: wide)
+            if let x = value("x").flatMap(Float.init), let y = value("y").flatMap(Float.init) { let t = CACurrentMediaTime(); st_touch(0, x, y, t); st_touch(2, x, y, t + 0.05) }
+            if let word = value("type") { az_text_changed(word) }
+            if let key = value("key").flatMap(Int32.init) { _ = st_key(key) }
+            await Stage.shared.run(number("wait", 1.2))
+            for _ in 0..<3 { Stage.shared.shot(to: value("to") ?? "/dev/null", width: w, height: h, wide: wide); await Stage.shared.run(0.4) }
+            Stage.shared.shot(to: value("to") ?? "/dev/null", width: w, height: h, wide: wide)
         case "nowplaying":
             nowPlayingMode = switch value("mode") { case "lyrics": .lyrics; case "queue": .queue; default: .artwork }
             showNowPlaying = true
@@ -623,9 +611,6 @@ final class AppModel {
 
     /// Bumped when a deep link asks to open a page.
     var openRequested = 0
-
-    /// A deep link's Library page (`library?section=Uploads`): shown, then cleared.
-    var libraryRequest: LibrarySection??
 
     /// A deep link's search: the Search tab shows it, then clears this.
     var searchRequest: String?
@@ -716,4 +701,20 @@ nonisolated final class Bridge: Listener, @unchecked Sendable {
         guard testing else { return keychain.set(key, value) }
         lock.withLock { memory[key] = value }
     }
+}
+
+/// Where a song's download is.
+enum DownloadState: Equatable { case none, waiting, downloading(Double), downloaded }
+
+/// What a new playlist was asked for with: songs to start it with, or a link to bring one from.
+struct NewPlaylistRequest { var songs: SongList?, importing = false }
+
+/// What went wrong, in words for people.
+struct Refused: LocalizedError {
+    let errorDescription: String?
+    init(_ text: String) { errorDescription = text }
+}
+
+extension Service {
+    var title: String { switch self { case .files: "Your music"; case .spotify: "Spotify"; case .soundCloud: "SoundCloud" } }
 }

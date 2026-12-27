@@ -12,3 +12,4 @@ iOS/Stream.entitlements
 /Apple/
 /server/target/
 /server/.deps/
+__pycache__/

@@ -23,6 +23,11 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEAD_CODE_STRIPPING: YES
     SWIFT_COMPILATION_MODE: wholemodule
+    # The interface: C, on aza's engine.
+    SWIFT_OBJC_BRIDGING_HEADER: ui/Bridging.h
+    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/ui", "$(SRCROOT)/.deps/ui/engine/src", "$(SRCROOT)/.deps/ui/engine/hosts"]
+    GCC_C_LANGUAGE_STANDARD: gnu23
+    CLANG_ENABLE_OBJC_ARC: YES
 targets:
   Stream-iOS:
     type: application
@@ -30,9 +35,13 @@ targets:
       - name: Icons
         script: "$SRCROOT/scripts/icons.sh"
         basedOnDependencyAnalysis: false
+    postCompileScripts: &shaders
+      - name: Shaders
+        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
+        basedOnDependencyAnalysis: false
     platform: iOS
     scheme:
-      testTargets: [StreamTests-iOS, StreamUITests-iOS]
+      testTargets: [StreamTests-iOS]
       # The app the unit tests are in: the fixture library, silent, nothing kept. (UI tests start their own.)
       commandLineArguments:
         "-uiTesting YES": true
@@ -41,6 +50,14 @@ targets:
     sources:
       - path: Shared
       - path: iOS
+      - path: ui/stream.c
+      - path: .deps/ui/engine/src
+        excludes: ["*.h"]
+      - path: .deps/ui/engine/hosts/metal.m
+      - path: .deps/ui/engine/assets/SF.ttf
+        buildPhase: resources
+      - path: .deps/ui/engine/assets/studio.room
+        buildPhase: resources
     dependencies:
       - package: AzaUI
       - package: AzaMedia
@@ -94,35 +111,25 @@ targets:
         BUNDLE_LOADER: $(TEST_HOST)
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1"
-  StreamUITests-iOS:
-    type: bundle.ui-testing
-    platform: iOS
-    sources:
-      - path: tests/Shared
-      - path: tests/iOSUITests
-    dependencies:
-      - target: Stream-iOS
-      - package: AzaUI
-        product: UITestSupport
-    settings:
-      base:
-        # XCTestCase's overrides are nonisolated, so tests can't default to the main actor.
-        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
-        SWIFT_VERSION: "5.0"
-        PRODUCT_BUNDLE_IDENTIFIER: network.aza.stream.uitests
-        TEST_TARGET_NAME: Stream-iOS
-        GENERATE_INFOPLIST_FILE: YES
-        TARGETED_DEVICE_FAMILY: "1"
   Stream-macOS:
     type: application
     preBuildScripts:
       - name: Icons
         script: "$SRCROOT/scripts/icons.sh"
         basedOnDependencyAnalysis: false
+    postCompileScripts: *shaders
     platform: macOS
     sources:
       - path: Shared
       - path: macOS
+      - path: ui/stream.c
+      - path: .deps/ui/engine/src
+        excludes: ["*.h"]
+      - path: .deps/ui/engine/hosts/metal.m
+      - path: .deps/ui/engine/assets/SF.ttf
+        buildPhase: resources
+      - path: .deps/ui/engine/assets/studio.room
+        buildPhase: resources
     dependencies:
       - package: AzaUI
       - package: AzaMedia

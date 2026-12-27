@@ -3,24 +3,6 @@ import StreamBindings
 import SwiftUI
 import WebKit
 
-/// Signs in on soundcloud.com itself, on a page of the settings: once SoundCloud's web player has its token, that's
-/// handed to the core and the page goes back.
-struct SoundCloudSignIn: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var handed = false
-
-    var body: some View {
-        SoundCloudWeb { token in
-            guard !handed else { return }
-            handed = true
-            model.signInToSoundCloud(token: token)
-            dismiss()
-        }
-        .ignoresSafeArea(edges: .bottom)
-    }
-}
-
 #if os(iOS)
 private typealias Representable = UIViewRepresentable
 #else

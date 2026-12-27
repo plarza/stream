@@ -1,14 +1,13 @@
 #!/bin/zsh
 # Stream's tests. Neither part touches this Mac's mouse or keyboard.
 #
-#   scripts/test.sh          core tests, then the UI tests
+#   scripts/test.sh          core tests, then the app's
 #   scripts/test.sh core     core tests only: the library, sync between devices, playback,
 #                            the queue and History, through the API the apps call. Run
 #                            these while working.
-#   scripts/test.sh ui ...   UI tests only, in the Simulator; extra args go to xcodebuild,
-#                            e.g. -only-testing:StreamUITests-iOS/iOSUITests/testSearchFindsSongs
+#   scripts/test.sh ui ...   the app's tests only, in the Simulator; extra args go to xcodebuild
 #
-# Builds run at utility priority, so the Mac stays responsive. The UI tests build into
+# Builds run at utility priority, so the Mac stays responsive. The app's tests build into
 # build/tests, with a quick core for the Simulator alone, rebuild only what changed, run on their
 # own "Stream Tests" simulator, and take one run at a time: a second run waits for the
 # first instead of fighting it for the Simulator. Every stage has a hard budget, and a
@@ -97,7 +96,7 @@ run() {
   xcodebuild -project Stream.xcodeproj -scheme Stream-iOS -destination "platform=iOS Simulator,id=$SIM" \
     -derivedDataPath $T/dd "$@"
 }
-if changed $T/.app project.yml Shared iOS tests/Shared tests/AppTests tests/iOSUITests $T/.core; then
+if changed $T/.app project.yml Shared iOS ui tests/AppTests $T/.core; then
   xcodegen generate >/dev/null
   budget 512 "build" $T/build.log run build-for-testing -quiet \
     || { grep -E 'error:' $T/build.log || tail -20 $T/build.log; exit 1; }
@@ -106,11 +105,10 @@ fi
 
 # A run killed over budget can leave its runner hanging in the Simulator, and the next
 # run would sit waiting on it; clear both out first.
-xcrun simctl terminate "$SIM" network.aza.stream.uitests.xctrunner 2>/dev/null || true
 xcrun simctl terminate "$SIM" network.aza.stream 2>/dev/null || true
 # One simulator, no clones: parallel testing boots a copy per worker, which costs far
 # more than it saves for a suite this size.
-budget 512 "app and UI tests" $T/test.log run test-without-building \
+budget 512 "app tests" $T/test.log run test-without-building \
   -parallel-testing-enabled NO -collect-test-diagnostics never \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 512 "$@" || rc=$?
 grep -E 'Test Case .*(passed|failed)|Test .*(passed|failed) after|recorded an issue|error:|\*\* TEST' $T/test.log
