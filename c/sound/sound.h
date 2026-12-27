@@ -125,6 +125,8 @@ void stream_playing_play_later(StreamPlaying *playing, const StreamTrack *const 
 void stream_playing_add_autoplay(StreamPlaying *playing, const StreamTrack *const *tracks, size_t count);
 // The queue as `saved` had it. `track` finds a song by its id, held for the caller, or NULL.
 void stream_playing_restore(StreamPlaying *playing, AzaStr saved, uint32_t index, uint32_t ms, const StreamTrack *(*track)(void *context, StreamId id), void *context);
+// Another device's song, put up here paused at `ms`, as if the app had been left on it there. Nothing if it plays.
+void stream_playing_cue(StreamPlaying *playing, const StreamTrack *track, uint32_t ms);
 // Whether it's on the queue's last song with nothing after it, and what autoplay has to know: the song's key
 // and the last Spotify songs heard, newest first.
 typedef struct {

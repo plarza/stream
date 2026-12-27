@@ -20,7 +20,7 @@ typedef struct {
   size_t back;  // how far before what's found there it begins
 } Kind;
 
-enum { PROBE_MOST = 1 << 20 };
+enum { PROBE_MOST = 1 << 20, RATE_MOST = 1 << 20 };
 
 static bool is_mpeg(const uint8_t *b, size_t length) {
   MpegHeader header;
@@ -87,6 +87,7 @@ static Box *find_box(Reader *reader, AzaError *error) {
 }
 
 static Codec *find_codec(const Sound *sound, AzaError *error) {
+  if (sound->rate == 0 || sound->rate > RATE_MOST) return aza_fail(error, AZA_MALFORMED, "nothing plays %u frames a second", sound->rate), NULL;
   switch (sound->codec) {
     case CODEC_PCM: return codec_pcm(sound, error);
     case CODEC_FLAC: return codec_flac(sound, error);

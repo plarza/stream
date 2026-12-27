@@ -2,6 +2,7 @@
 //!
 //!   decode <file> <out.f32> [ms]    what comes out, interleaved; its rate, channels and frames
 //!   tone <in.f32> <out.f32> <from> <to> [db peak]
+//!   tonespeed <from> <to>           ms of processor for 20 s
 //!   speed <file>                    how many times faster than it plays
 //!   tags <file>…                    a line of JSON for each
 #![allow(dead_code)]
@@ -76,6 +77,23 @@ fn tone(args: &[String]) {
     std::fs::write(&args[1], bytes(&out)).unwrap();
 }
 
+fn tone_speed(from: u32, to: u32) {
+    let input: Vec<f32> = (0..from as usize * 40).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    let mut best = f64::MAX;
+    for _ in 0..8 {
+        let mut t = tone::Tone::new(to);
+        t.song(from, tone::Gain::NONE);
+        let began = std::time::Instant::now();
+        let mut frames = 0;
+        for part in input.chunks(8192) {
+            frames += t.push(part, 2).len();
+        }
+        std::hint::black_box(frames);
+        best = best.min(began.elapsed().as_secs_f64());
+    }
+    println!("{:.2} ms", best * 1000.0);
+}
+
 fn speed(file: &str) -> anyhow::Result<()> {
     let mut best = f64::MAX;
     let mut seconds = 0.0;
@@ -118,6 +136,7 @@ fn main() -> anyhow::Result<()> {
     match args.first().map(String::as_str) {
         Some("decode") => decode(&args[1], &args[2], args.get(3).map(|a| a.parse().unwrap()))?,
         Some("tone") => tone(&args[1..]),
+        Some("tonespeed") => tone_speed(args[1].parse()?, args[2].parse()?),
         Some("speed") => speed(&args[1])?,
         Some("tags") => args[1..].iter().for_each(|f| println!("{}", tags(f))),
         _ => anyhow::bail!("decode, tone, speed or tags"),

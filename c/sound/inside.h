@@ -230,3 +230,18 @@ AzaStr mp4_find(AzaStr atoms, const char *path);  // "udta.meta"; none if it isn
 #define ATOM(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
 // Frames of silence before the song, and how many are the song's: 0 when it isn't said.
 bool mp4_edges(AzaStr moov, uint64_t *lead, uint64_t *count);
+
+// ---- to the device's rate --------------------------------------------------------------------------
+
+// Turns one song after another into frames for the device: stereo, at its rate, at the song's gain. A run of
+// songs at one rate goes through one filter, so an album without gaps has none, whatever the device's rate.
+typedef struct Tone Tone;
+Tone *tone_new(uint32_t to);
+void tone_free(Tone *tone);
+// What each answers is good until the next call.
+// The next song. Answers what's left of the last one, when it can't run on into this.
+const float *tone_song(Tone *tone, uint32_t rate, StreamGain gain, size_t *frames);
+const float *tone_push(Tone *tone, const float *samples, size_t count, uint32_t channels, size_t *frames);
+const float *tone_finish(Tone *tone, size_t *frames);  // the end of the last song
+// Frames still inside: what's put in now is heard this many frames after what has come out.
+uint64_t tone_behind(const Tone *tone);
