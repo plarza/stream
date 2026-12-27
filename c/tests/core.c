@@ -17,6 +17,8 @@
 #include "core/services.c"
 //
 #include "core/sharing.c"
+//
+#include "core/importing.c"
 
 #include <spawn.h>
 #include <sys/wait.h>
@@ -26,7 +28,7 @@ static const struct {
   const char *name;
   void (*test)(void);
 } TESTS[] = {
-    LIBRARY_TESTS, PLAYING_TESTS, PLAYLISTS_TESTS, SERVICES_TESTS, SHARING_TESTS,
+    IMPORTING_TESTS, LIBRARY_TESTS, PLAYING_TESTS, PLAYLISTS_TESTS, SERVICES_TESTS, SHARING_TESTS,
 };
 enum { COUNT_OF_TESTS = sizeof TESTS / sizeof *TESTS, AT_ONCE = 6 };
 
