@@ -34,7 +34,7 @@ struct PlayingTests {
             return !still && (look(stream_songs(songs)) { $0.count > 0 } ?? false)
         }
         stream_songs_close(songs)
-        model.ask { core in try await answer(core) { stream_play(core, uploads, order, 0, nil, false, $0, $1) } }
+        do { try await answer(core) { stream_play(core, uploads, order, 0, nil, false, $0, $1) } } catch { Issue.record(error) }
         await until("playing") { model.player.isPlaying }
         let from = at
         await until("the song moves on") { at > from }
