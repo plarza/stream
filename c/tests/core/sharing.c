@@ -12,14 +12,18 @@ static bool all_sent(Device *d, void *context) {
   return is_sent(d);
 }
 
+// What the node itself holds: that nothing waits is also so before the files were counted.
+static bool holds_eight(Device *d, void *node) {
+  return fake_files(node) >= 8 && is_sent(d);
+}
+
 static const char ALL_EIGHT[] = "Dew|Kettle|Last Exit|Loose Song|Neon Lights|Overpass|Sunrise|Tunnel";
 
 // A Mac whose files are in its account, and an iPhone on the same one.
 static Pair mac_and_phone(void) {
   Pair p = {.node = fake_node_new((uint64_t)aza_now_ms(), 1 << 23), .mac = device_mac()};
   device_join(p.mac, p.node, 1);
-  until(p.mac, 16, "the Mac's files to be in the account", all_sent, NULL);
-  CHECK(fake_files(p.node) >= 8);
+  until(p.mac, 16, "the Mac's files to be in the account", holds_eight, p.node);
   p.phone = device_phone();
   device_join(p.phone, p.node, 2);
   SONGS(p.phone, UPLOADS, ALL_EIGHT);
@@ -173,7 +177,7 @@ static void another_account_isnt_mixed_into_this_one(void) {
   FakeNode *node = fake_node_new((uint64_t)aza_now_ms(), 1 << 23);
   Device *a = device_mac();
   device_join(a, node, 1);
-  until(a, 16, "the files to go", all_sent, NULL);
+  until(a, 16, "the files to go", holds_eight, node);
   FakeClient *other = fake_client_new(node, 2);
   Got got = {0};
   StreamAsk *ask = stream_ask_new(a->core, got_it, &got, sizeof(Joining));
@@ -421,7 +425,7 @@ static void a_song_no_updated_device_has_sent_comes_from_the_node_of_before(void
   Device *phone = device_new((Setup){.world = w, .phone = true});
   // The Mac's records are there, and its files only on the old node.
   device_join(mac, node, 1);
-  until(mac, 16, "the files", all_sent, NULL);
+  until(mac, 16, "the files", holds_eight, node);
   const StreamRows *rows = rows_now(mac, UPLOADS);
   for (uint32_t i = 0; i < rows->count; i++) {
     Got path = GOT(mac, stream_file_path(mac->core, rows->rows[i].track->id, got_it, &got));
