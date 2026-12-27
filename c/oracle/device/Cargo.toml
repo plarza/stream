@@ -1,0 +1,17 @@
+# A device on the Rust core, told what to do a line at a time, for ../../tests/devices.sh.
+[package]
+name = "device-oracle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+aza-swift = { path = "../../../.deps/protocol/crates/aza-swift" }
+stream-core = { path = "../../../core" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[workspace]
+
+[patch.crates-io]
+sysinfo = { path = "../../../vendor/sysinfo-shim" }
+librespot-core = { path = "../../../vendor/librespot-core" }
