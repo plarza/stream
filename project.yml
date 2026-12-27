@@ -68,6 +68,7 @@ targets:
       - sdk: AVFoundation.framework
       - sdk: MediaPlayer.framework
       - sdk: AudioToolbox.framework
+      - sdk: Accelerate.framework
       - sdk: Security.framework
       - sdk: Network.framework
       - sdk: libsqlite3.tbd
@@ -149,6 +150,7 @@ targets:
       - sdk: AVFoundation.framework
       - sdk: MediaPlayer.framework
       - sdk: AudioToolbox.framework
+      - sdk: Accelerate.framework
       - sdk: Security.framework
       - sdk: Network.framework
       - sdk: libsqlite3.tbd
