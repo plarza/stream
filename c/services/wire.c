@@ -2,13 +2,16 @@
 
 #include <Network/Network.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 
+// Counted: whoever opened it holds it, and so does everything the system has yet to answer. It answers all of it
+// once the connection is cancelled, in an order of its own.
 struct StreamWire {
+  _Atomic uint32_t holds;
   nw_connection_t connection;
   dispatch_queue_t queue;
   AzaSignal *changed;
-  AzaSignal *gone;
   pthread_mutex_t lock;
   AzaBuf in;
   size_t taken;    // of `in`
@@ -20,6 +23,20 @@ struct StreamWire {
 
 // How much may wait to be read before the other side is held up.
 enum { MOST_WAITING = 1 << 17 };
+
+static void hold(StreamWire *wire) {
+  atomic_fetch_add(&wire->holds, 1);
+}
+
+static void drop(StreamWire *wire) {
+  if (atomic_fetch_sub(&wire->holds, 1) != 1) return;
+  nw_release(wire->connection);
+  dispatch_release(wire->queue);
+  aza_signal_free(wire->changed);
+  pthread_mutex_destroy(&wire->lock);
+  aza_free(&wire->in);
+  free(wire);
+}
 
 static void end(StreamWire *wire, nw_error_t why) {
   pthread_mutex_lock(&wire->lock);
@@ -62,10 +79,12 @@ static void ask_for_more(StreamWire *wire) {
   if (ask) wire->asking = true;
   pthread_mutex_unlock(&wire->lock);
   if (!ask) return;
+  hold(wire);
   nw_connection_receive(wire->connection, 1, 1 << 16, ^(dispatch_data_t data, nw_content_context_t context, bool complete, nw_error_t why) {
     // The stream's end is the end of its last message.
     bool last = complete && (!context || nw_content_context_get_is_final(context));
     take(wire, data, last, why);
+    drop(wire);
   });
 }
 
@@ -80,7 +99,7 @@ static void state_changed(StreamWire *wire, nw_connection_state_t state, nw_erro
     // It would wait for another network; whoever asked goes on to another server instead.
     case nw_connection_state_waiting:
     case nw_connection_state_failed: return end(wire, why);
-    case nw_connection_state_cancelled: return aza_raise(wire->gone);
+    case nw_connection_state_cancelled: return drop(wire);  // the last there is of these
     default: return;
   }
 }
@@ -110,11 +129,11 @@ StreamWire *stream_wire_open(const char *host, uint16_t port, uint64_t until, Az
     return NULL;
   }
   StreamWire *wire = AZA_NEW(StreamWire);
+  wire->holds = 2;  // the caller's, and that of news of its state
   pthread_mutex_init(&wire->lock, NULL);
   // Its queue's threads look at this only with the lock.
   pthread_mutex_lock(&wire->lock);
   wire->changed = aza_signal_new();
-  wire->gone = aza_signal_new();
   wire->queue = dispatch_queue_create("wire", DISPATCH_QUEUE_SERIAL);
   wire->connection = connection_to(host, port);
   nw_connection_set_queue(wire->connection, wire->queue);
@@ -141,8 +160,10 @@ StreamWire *stream_wire_open(const char *host, uint16_t port, uint64_t until, Az
 
 void stream_wire_send(StreamWire *wire, AzaStr bytes) {
   dispatch_data_t data = dispatch_data_create(bytes.at, bytes.length, wire->queue, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  hold(wire);
   nw_connection_send(wire->connection, data, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t why) {
     if (why) end(wire, why);
+    drop(wire);
   });
   dispatch_release(data);
 }
@@ -177,16 +198,5 @@ void stream_wire_why(StreamWire *wire, AzaError *error) {
 void stream_wire_close(StreamWire *wire) {
   if (!wire) return;
   nw_connection_cancel(wire->connection);
-  while (!aza_wait(wire->gone, NULL, AZA_FOREVER)) {
-  }
-  // What was on its way to the queue is through after this.
-  dispatch_sync(wire->queue, ^{
-  });
-  nw_release(wire->connection);
-  dispatch_release(wire->queue);
-  aza_signal_free(wire->changed);
-  aza_signal_free(wire->gone);
-  pthread_mutex_destroy(&wire->lock);
-  aza_free(&wire->in);
-  free(wire);
+  drop(wire);
 }
