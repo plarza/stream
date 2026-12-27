@@ -104,13 +104,13 @@ final class Stage {
     }
 
     private nonisolated static func picture(_ art: String, _ layer: Int32) {
-        let large = layer < AZ_SMALL.rawValue
+        let large = layer < AZ_SMALL
         let show = { @Sendable (image: CGImage?) in
             guard let image else { return done(art, layer, nil) }
             az_gpu_picture(gpu, layer, image) { color in done(art, layer, color) }
         }
         if art == "me", let mine { return DispatchQueue.global(qos: .userInitiated).async { show(mine) } }
-        az_picture_get(places(art, large: large), Int32(large ? AZ_COVER.rawValue : AZ_THUMB.rawValue)) { show($0) }
+        az_picture_get(places(art, large: large), Int32(large ? AZ_COVER : AZ_THUMB)) { show($0) }
     }
 
     private nonisolated static func done(_ art: String, _ layer: Int32, _ color: AzColor?) {
