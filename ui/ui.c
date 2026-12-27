@@ -61,6 +61,20 @@ static void draw_said(void) {
   on.moving = true;
 }
 
+// Nothing yet: where music can come from.
+static void way_in(const char *name, float y, float a, int what) {
+  float w = az_text_width(name, type(16.5f, 620, 1)) + 56;
+  Rect r = {on.w / 2 - w / 2, y, w, 48};
+  bool first = what == H_CONNECT;
+  az_fill(r, 24, fade(WHITE, (first ? pressed(what, 0) ? .75f : 1 : pressed(what, 0) || over(r) ? .20f : .12f) * a));
+  az_text(on.w / 2, y + 30, name, in_middle((TextStyle){.size = 16.5f, .weight = 620, .color = fade(first ? BLACK : WHITE, a)}));
+  if (a > .9f) az_hot(r, what, 0, name);
+}
+static void draw_empty(float a) {
+  way_in("Connect Spotify", on.h / 2 - 54, a, H_CONNECT);
+  if (on.wide) way_in("Add a music folder", on.h / 2 + 8, a, H_FOLDERS);
+}
+
 static void draw(float w, float h, float scale, double now, Rect safe) {
   (void)scale;
   on.w = w;
@@ -81,6 +95,8 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   bool covered = player_covers || (pages_open() && page_in(from) >= .985f);
   float away = fmaxf(opened, player * .9f);
   library_frame(covered || search_on());
+  int things;
+  shelf(&things);
 
   if (!covered) {
     // One of the two is under the other: only what can be seen is drawn.
@@ -91,11 +107,13 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     if (search_in() > .003f) search_draw(away);
     else az_scene_skip();
     float a = 1 - ease(away, 0, .35f);
+    if (!things && library_known() && !search_on()) draw_empty(a);
     if (a > 0) {
       Rect strip = {0, 0, w, head_height() + (search_on() ? 38 : 0) + (on.wide ? 0 : 16)};
       if (!on.wide || search_on()) {
         az_behind(strip);
         az_edge(strip, 14, fade(BLACK, .95f * a), 0, -1);
+        az_gradient((Rect){0, 0, w, head_height()}, 0, fade(BLACK, .8f * a), fade(BLACK, 0), 0, 1);
       }
       if (search_in() > .3f) search_chips_draw(away);
       az_behind((Rect){0, 0, w, head_height()});
@@ -260,6 +278,14 @@ static void act(AzHot h, float y) {
   case H_SORT:
     if (f) sort_feed(f, (StreamSort)h.n);
     break;
+  case H_CONNECT: settings_open("Spotify"); break;
+  case H_FOLDERS: settings_open("Music folders"); break;
+  case H_SONG_OUT:
+    if (f && f->rows && h.n < (int)f->rows->count) stream_remove_songs(core, f->id, &f->rows->rows[h.n].key, 1);
+    break;
+  case H_DONE:
+    if (f) f->editing = false;
+    break;
   case H_BACK: page_back(); break;
   case H_CLOSE: player_close(); break;
   case H_CHOICE: choices_pick(h.n); break;
@@ -317,12 +343,14 @@ static void touch(AzPhase phase, float x, float y, double t) {
     if (finger.on.what == H_SCRUB && (player_is_open() || on.wide)) finger.scrub = true;
     if (finger.scrub) scrub(phase, x, finger.on);
     if (finger.on.what == H_GRIP) queue_grip(phase, finger.on.n, y);
+    if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y);
     return;
   }
   if (!finger.down) return;
   float dx = x - finger.x, dy = y - finger.y, dt = fmaxf((float)(t - finger.last), 1 / 1000.f);
-  if (finger.scrub || finger.on.what == H_GRIP) {
+  if (finger.scrub || finger.on.what == H_GRIP || finger.on.what == H_SONG_GRIP) {
     if (finger.scrub) scrub(phase, x, finger.on);
+    else if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y);
     else queue_grip(phase, finger.on.n, y);
     finger.x = x;
     if (phase >= AZ_UP) finger.down = finger.scrub = false;
@@ -440,7 +468,7 @@ AzApp ui_open(StreamCore *c, UiHost h, bool wide) {
   host = h;
   on.wide = wide;
   az_on_text = typed;
-  return (AzApp){.step = step, .draw = draw, .touch = touch, .pinch = pinch, .wheel = wheel, .pointer = pointer, .secondary = secondary, .key = key, .sway = sway};
+  return (AzApp){.forgot = covers_forget, .step = step, .draw = draw, .touch = touch, .pinch = pinch, .wheel = wheel, .pointer = pointer, .secondary = secondary, .key = key, .sway = sway};
 }
 void ui_close(void) {
   search_close();

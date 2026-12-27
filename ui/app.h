@@ -76,6 +76,7 @@ enum {
   H_NONE, H_ITEM, H_FLOW, H_FOUND, H_RELEASE, H_ROW, H_ROW_MORE, H_SEARCH, H_CLEAR, H_ME, H_SHORTCUT,
   H_BAR, H_SCRUB, H_TOGGLE, H_NEXT, H_PREVIOUS, H_SHUFFLE, H_REPEAT, H_LYRICS, H_QUEUE, H_ADD, H_WHO, H_COVER, H_LINE, H_VOLUME,
   H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_BACK, H_CLOSE, H_CHOICE, H_AWAY,
+  H_CONNECT, H_FOLDERS, H_SONG_GRIP, H_SONG_OUT, H_DONE,
 };
 bool over(Rect r);                                            // the mouse is on it
 bool pressed(int what, int n);                                // the finger is
@@ -96,6 +97,7 @@ typedef struct Feed {
   const StreamRows *rows;
   StreamSort sort;
   bool reversed;
+  bool editing;                                               // a playlist of yours: its songs can be moved and taken out
 } Feed;
 Feed *feed(StreamId id);                                      // looks at it: good until the frame ends, or longer if kept
 void feed_keep(Feed *f);
@@ -114,12 +116,14 @@ float row_height(RowLook look);
 void song_row(Feed *f, int i, float x, float w, float middle, float alpha, RowLook look);
 RowLook row_look(const Feed *f, float w);
 void play_row(Feed *f, int i);
+void song_grip(Feed *f, AzPhase phase, int n, float y);
 
 // ---- the library: covers of everything, playlists among albums
 const StreamItem *shelf(int *count);
 const char *const *newest_in(StreamId playlist);              // covers of the last albums added to it; NULL-ended
 void library_frame(bool hidden);
 void library_close(void);
+bool library_known(void);                                     // it was read, even if it is empty
 int shelf_place(StreamId id);                                 // -1: not there
 
 // ---- screens

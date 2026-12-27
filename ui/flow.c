@@ -113,6 +113,12 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   bool playing;
   plays_from(f->id, &playing);
   Rect play = {x, y - 22, 104, 44};
+  if (f->editing) {
+    az_fill(play, 22, fade(WHITE, (pressed(H_DONE, 0) ? .75f : .94f) * alpha));
+    az_text(x + 52, y + 5.5f, "Done", in_middle((TextStyle){.size = 15.5f, .weight = 640, .color = fade(BLACK, alpha)}));
+    if (alpha > .5f) az_hot(play, H_DONE, 0, "Done");
+    return;
+  }
   bool lit = over(play), down = pressed(H_PLAY, 0);
   az_fill(play, 22, fade(WHITE, (down ? .75f : lit ? 1 : .94f) * alpha));
   az_icon(playing ? AZ_PAUSE : AZ_PLAY, x + 28, y, 15, fade(BLACK, alpha));

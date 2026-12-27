@@ -89,12 +89,13 @@ static int index_of(StreamId id) {
 
 // ---- topics
 
-uint64_t stream_generation(const StreamCore *c, StreamTopic t) { return (void)c, (void)t, gen; }
+uint64_t stream_generation(const StreamCore *c, StreamTopic t) { return (void)c, (void)t, gen * 64 + fake_playlists; }
 static StreamItem home_items[40];
 const StreamHome *stream_home(const StreamCore *c) {
   static StreamHome h;
   (void)c;
   int n = 0;
+  if (fake_playlists < 0) return h = (StreamHome){}, SNAP(&h);
   home_items[n++] = playlist_items[1];
   home_items[n++] = album_items[9];
   for (int i = 0; i < 12; i++) home_items[n++] = i % 3 == 2 && i / 3 < fake_playlists ? playlist_items[i / 3] : album_items[(i * 7 + 2) % ALBUMS];
@@ -338,6 +339,7 @@ ANSWERS(stream_refresh_library, StreamCore *c, bool force)
 ANSWERS(stream_set_saved, StreamCore *c, StreamId id, bool on)
 ANSWERS(stream_spotify_sign_in, StreamCore *c)
 ANSWERS(stream_lastfm_sign_in, StreamCore *c)
+void stream_move_song(StreamCore *c, StreamId p, StreamId k, StreamId b) {}
 void stream_rename_playlist(StreamCore *c, StreamId p, const char *n) {}
 void stream_delete_playlist(StreamCore *c, StreamId p) {}
 void stream_remove_songs(StreamCore *c, StreamId p, const StreamId *k, uint32_t n) {}

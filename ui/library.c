@@ -3,6 +3,8 @@
 
 const char LIST_UPLOADS[] = "list:uploads", LIST_DOWNLOADED[] = "list:downloaded", LIST_HISTORY[] = "list:history";
 
+static const StreamPage *podcast(const Feed *f) { return f->page && f->page->item.kind == STREAM_SHOW ? f->page : NULL; }
+
 // ---- pages and their songs. Lately opened ones stay open, so that going back to one shows it whole.
 
 enum { FEEDS = 64 };
@@ -74,7 +76,6 @@ void feeds_close(void) {
   for (Feed *f = feeds; f < feeds + FEEDS; f++) feed_close(f);
 }
 
-static const StreamPage *podcast(const Feed *f) { return f->page && f->page->item.kind == STREAM_SHOW ? f->page : NULL; }
 int feed_count(const Feed *f) {
   if (podcast(f)) return f->page->episode_count;
   return f->rows ? (int)f->rows->count : f->page ? (int)f->page->songs : 0;
@@ -102,7 +103,7 @@ float row_height(RowLook look) { return look == ROW_COVER ? 60 : look == ROW_TAB
 
 RowLook row_look(const Feed *f, float w) {
   if (f->page && f->page->item.kind == STREAM_ALBUM) return ROW_NUMBER;
-  return on.wide && w > 620 ? ROW_TABLE : ROW_COVER;
+  return on.wide && w > 620 && !podcast(f) ? ROW_TABLE : ROW_COVER;
 }
 
 // Three bars that dance while it plays, and lie still while it doesn't.
@@ -120,12 +121,35 @@ static const char *guests(const char *all, const char *owner) {
   return !strncmp(all, owner, n) && !strncmp(all + n, ", ", 2) ? all + n + 2 : all;
 }
 
+// A song that is carried to another place in its playlist. The others make way.
+static struct { StreamId list; int n, to; float y, from; bool on; } carried;
+void song_grip(Feed *f, AzPhase phase, int n, float y) {
+  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .n = n, .to = n, .y = y, .from = y, .on = true};
+  carried.y = y;
+  if (phase < AZ_UP || !carried.on) return;
+  carried.on = false;
+  if (phase != AZ_UP || !f || f->id != carried.list || !f->rows || carried.to == carried.n) return;
+  int count = (int)f->rows->count, before = carried.to > carried.n ? carried.to + 1 : carried.to;
+  if (carried.n < count) stream_move_song(core, f->id, f->rows->rows[carried.n].key, before < count ? f->rows->rows[before].key : 0);
+}
+
 void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook look) {
   const StreamTrack *t = feed_track(f, i);
   float h = row_height(look);
   Rect r = {x, mid - h / 2, w, h};
   if (!t) return;
-  az_hot(r, H_ROW, i, t->title);
+  bool editing = f->editing && f->rows;
+  if (carried.on && carried.list == f->id) {
+    int by = (int)roundf((carried.y - carried.from) / h), to = (int)clampf(carried.n + by, 0, feed_count(f) - 1);
+    carried.to = to;
+    if (i == carried.n) mid += carried.y - carried.from;
+    else if (i > carried.n && i <= to) mid -= h;
+    else if (i < carried.n && i >= to) mid += h;
+    r.y = mid - h / 2;
+    if (i == carried.n) az_fill((Rect){x + 4, r.y, w - 8, h}, 12, (Color){.20f, .20f, .22f, alpha});
+    on.moving = true;
+  }
+  if (!editing) az_hot(r, H_ROW, i, t->title);
   const StreamPlayer *p = stream_player(core);
   bool heard = p && p->track && p->track->id == t->id, playing = heard && p->status == STREAM_PLAYING;
   stream_release(p);
@@ -156,7 +180,13 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
 
   // What is on the right: how long it is, and whether it is on this device.
   clock_text(text, t->duration_ms / 1000.f);
-  if (on.wide && lit) {
+  if (editing) {
+    az_icon(AZ_GRIP, right - 6, mid, 15, fade(WHITE, .5f * alpha));
+    az_icon(AZ_CLEAR, right - 46, mid, 11, fade(WHITE, .5f * alpha));
+    az_hot((Rect){right - 24, r.y, 44, h}, H_SONG_GRIP, i, "Move");
+    az_hot((Rect){right - 66, r.y, 40, h}, H_SONG_OUT, i, "Remove from playlist");
+    right -= 24;
+  } else if (on.wide && lit) {
     Rect more = {right - 34, mid - 16, 40, 32};
     az_icon(AZ_MORE, right - 12, mid, 15, fade(WHITE, (over(more) ? 1 : .6f) * alpha));
     az_hot(more, H_ROW_MORE, i, "More");
@@ -184,7 +214,15 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
     az_text(left + a + b, mid + 5, t->album, within(type(14, 430, .56f * alpha), right - left - a - b - 8));
   } else if (look == ROW_COVER || (guest && !on.wide)) {
     az_text(left, mid - 3, t->title, within(name, right - left));
-    az_text(left, mid + 15, look == ROW_NUMBER ? guests(t->artist, owner) : t->artist, within(type(13.5f, 430, .52f * alpha), right - left));
+    char left_off[96];
+    const StreamPage *show = podcast(f);
+    if (show) {                                               // an episode: when, and how much of it is left
+      const StreamEpisode *e = show->episodes + i;
+      if (e->played) snprintf(left_off, sizeof left_off, "%s · Played", e->released);
+      else if (e->resume_ms) snprintf(left_off, sizeof left_off, "%s · %u min left", e->released, (t->duration_ms - e->resume_ms) / 60000 + 1);
+      else snprintf(left_off, sizeof left_off, "%s", e->released);
+      az_text(left, mid + 15, left_off, within(type(13.5f, 430, .52f * alpha), right - left));
+    } else az_text(left, mid + 15, look == ROW_NUMBER ? guests(t->artist, owner) : t->artist, within(type(13.5f, 430, .52f * alpha), right - left));
   } else {
     float wide = az_text(left, mid + 5.5f, t->title, within(name, right - left));
     if (guest && right - left - wide > 90) az_text(left + wide + 10, mid + 5.5f, guests(t->artist, owner), within(type(13.5f, 420, .40f * alpha), right - left - wide - 10));
@@ -213,6 +251,7 @@ const StreamItem *shelf(int *n) {
   *n = count;
   return all;
 }
+bool library_known(void) { return lists[0] && lists[1]; }
 int shelf_place(StreamId id) {
   for (int i = 0; i < count; i++)
     if (all[i].id == id) return i;

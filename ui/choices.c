@@ -1,7 +1,7 @@
 // What can be done with a song or an album: a short list, from the foot on the iPhone, by the pointer on the Mac.
 #include "app.h"
 
-typedef enum { DO_NOTHING, DO_PLAY, DO_SHUFFLE, DO_NEXT, DO_LATER, DO_ADD, DO_NEW, DO_ADD_TO, DO_OPEN, DO_DOWNLOAD, DO_REMOVE_DOWNLOAD, DO_SHOW_FILE, DO_TAKE_OUT, DO_PIN, DO_UNPIN, DO_SAVE, DO_UNSAVE, DO_RENAME, DO_ASK_DELETE, DO_DELETE, DO_SORT, DO_SORTED } What;
+typedef enum { DO_NOTHING, DO_PLAY, DO_SHUFFLE, DO_NEXT, DO_LATER, DO_ADD, DO_NEW, DO_ADD_TO, DO_OPEN, DO_DOWNLOAD, DO_REMOVE_DOWNLOAD, DO_SHOW_FILE, DO_TAKE_OUT, DO_PIN, DO_UNPIN, DO_SAVE, DO_UNSAVE, DO_RENAME, DO_ASK_DELETE, DO_DELETE, DO_SORT, DO_SORTED, DO_EDIT } What;
 typedef struct {
   What what;
   AzIcon icon;
@@ -101,6 +101,7 @@ void choices_for_item(const StreamItem *it) {
   add(pinned ? DO_UNPIN : DO_PIN, AZ_PIN, pinned ? "Unpin" : "Pin");
   if (p && !own(it->id) && it->source != STREAM_LOCAL) add(p->saved ? DO_UNSAVE : DO_SAVE, p->saved ? AZ_CHECK : AZ_PLUS, p->saved ? "Remove from library" : "Add to library");
   if (own(it->id)) {
+    add(DO_EDIT, AZ_GRIP, "Edit songs");
     add(DO_RENAME, AZ_NOTE, "Rename");
     add(DO_ASK_DELETE, AZ_CLEAR, "Delete playlist")->red = true;
   }
@@ -186,6 +187,16 @@ void choices_pick(int n) {
     break;
   case DO_DELETE: stream_delete_playlist(core, subject.id); break;
   case DO_SORT: choose_sort(feed(subject.id)); break;
+  case DO_EDIT: {
+    Feed *f = feed(subject.id);
+    if (f->sort != STREAM_OWN_ORDER || f->reversed) {
+      f->sort = STREAM_BY_TITLE;                              // so that this puts it back in its own order
+      sort_feed(f, STREAM_OWN_ORDER);
+    }
+    f->editing = true;
+    if (!pages_open() && !on.wide) open_thing(&subject);
+    break;
+  }
   case DO_SORTED: sort_feed(sorted, (StreamSort)c.id); break;
   }
 }

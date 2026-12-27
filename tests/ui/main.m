@@ -90,6 +90,21 @@ static void tap(float x, float y) {
   app.touch(AZ_TOUCH, x, y, now);
   app.touch(AZ_UP, x, y, now + .05);
 }
+static void touch_named(const char *name) {
+  look();
+  int n;
+  const AzHot *all = az_hots(&n);
+  for (int i = n; i--;)
+    if (all[i].label && !strcmp(all[i].label, name)) return tap(all[i].r.x + all[i].r.w / 2, all[i].r.y + all[i].r.h / 2);
+  printf("nothing here is called %s\n", name);
+}
+static const StreamItem *playlist(int i) {
+  StreamShelf *s = stream_shelf_open(NULL, STREAM_PLAYLISTS, NULL);
+  const StreamItems *all = stream_shelf(s);
+  stream_release(all);
+  stream_shelf_close(s);
+  return all->items + i;
+}
 static void drag(float x, float y, float dx, float dy, bool let_go) {
   app.touch(AZ_TOUCH, x, y, now);
   for (int i = 1; i <= 16; i++) {
@@ -202,6 +217,20 @@ static void shots(void) {
   settled(@"p19-choices");
   app.key(27, false);
   run(1);
+
+  ui_show(playlist(1));
+  settled(@"p20-playlist");
+  touch_named("More");
+  run(1);
+  touch_named("Edit songs");
+  settled(@"p21-editing");
+  ui_player(-1);
+  app.key(27, false);
+  run(1);
+  int had = fake_playlists;
+  fake_playlists = -1;
+  settled(@"p22-nothing");
+  fake_playlists = had;
 
   screen(true, 1440, 900, 2);
   settled(@"m01-flow");
