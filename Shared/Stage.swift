@@ -39,10 +39,10 @@ final class Stage {
         #else
         let wide = true
         #endif
-        let app = ui_open(core, UiHost(wish: { wish, text in
+        let app = ui_open(core, UiHost(wish: { @Sendable wish, text in
             let text = text.map { String(cString: $0) }
             Task { @MainActor in Stage.shared.do_(wish, text ?? "") }
-        }, picture: { art, layer in Stage.picture(String(cString: art!), layer) }), wide)
+        }, picture: { @Sendable art, layer in Stage.picture(String(cString: art!), layer) }), wide)
         if view == nil, let v = AzView(app: app, gpu: Self.gpu, device: device) {
             view = v
             host.fill(with: v)
@@ -107,10 +107,10 @@ final class Stage {
         let large = layer < AZ_SMALL
         let show = { @Sendable (image: CGImage?) in
             guard let image else { return done(art, layer, nil) }
-            az_gpu_picture(gpu, layer, image) { color in done(art, layer, color) }
+            az_gpu_picture(gpu, layer, image) { @Sendable color in done(art, layer, color) }
         }
         if art == "me", let mine { return DispatchQueue.global(qos: .userInitiated).async { show(mine) } }
-        az_picture_get(places(art, large: large), Int32(large ? AZ_COVER : AZ_THUMB)) { show($0) }
+        az_picture_get(places(art, large: large), Int32(large ? AZ_COVER : AZ_THUMB)) { @Sendable in show($0) }
     }
 
     private nonisolated static func done(_ art: String, _ layer: Int32, _ color: AzColor?) {
