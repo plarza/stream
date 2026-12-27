@@ -27,7 +27,7 @@ For Spotify, make an app at developer.spotify.com with the redirect URI
 
 ## How a song gets to the speaker
 
-1. **Find.** The [Rust core](core/) keeps one library in SQLite: Spotify, SoundCloud and your
+1. **Find.** The [core](c/), in C, keeps one library in SQLite: Spotify, SoundCloud and your
    music folders, read in place. A song on several services plays from its best copy.
 2. **Decode.** One decoder for every source fills an eleven-second ring that the audio device
    empties: gapless on the frame, at the quality the file has, with ReplayGain or Spotify's
@@ -41,7 +41,7 @@ What Stream leaves out, and why, is in [SPEC.md](SPEC.md).
 
 ## Build and test
 
-Needs Xcode 27, Rust, uv, XcodeGen and CMake.
+Needs Xcode 27 and XcodeGen; Rust only to hold the core against the one before it (`c/oracle`).
 
 ```sh
 scripts/test.sh core    # the core: put most tests here
