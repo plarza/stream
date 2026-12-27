@@ -8,7 +8,7 @@ options:
 packages:
   # Unpacked by deps.sh until they're published.
   AzaUI: { path: .deps/ui }
-  AzaMedia: { path: .deps/media }
+  AzaMedia: { path: .deps/ui/media }
   # `cargo xtask apple`: the core, with aza-store, aza-sync and AzaKit in one library. The folder's name makes it AzaUI's AzaKit too.
   Core: { path: Apple/protocol }
 settings:

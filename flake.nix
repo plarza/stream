@@ -41,14 +41,13 @@
           let
             p = lib.splitString " " line;
             name = builtins.head p;
-            to = if name == "store" || name == "protocol" then "server/.deps/${name}" else name;
             from = builtins.fetchGit {
               url = "https://git.aza.network/aza/${name}";
               rev = builtins.elemAt p 1;
               allRefs = true;
             };
           in
-          "mkdir -p $out/${to}; cp -r --no-preserve=mode ${from}/. $out/${to}/\n"
+          "mkdir -p $out/${name}; cp -r --no-preserve=mode ${from}/. $out/${name}/\n"
         ) (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./server/deps.lock)))
       );
       stream-server = platform.buildRustPackage {
