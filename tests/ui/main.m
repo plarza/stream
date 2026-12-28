@@ -64,6 +64,7 @@ static void picture_now(const char *art, int layer) {
 static void wish(UiWish w, const char *text) { (void)w, (void)text; }
 
 static void screen(bool wide, float w, float h, float k) {
+  az_still |= getenv("STILL") != NULL;                      // as with less motion
   ui_close();
   W = w;
   H = h;
@@ -489,6 +490,19 @@ static void flows(void) {
   drag(200, 200, 0, 300, true), film(@"t-settings-back", T, EACH), run(1), look();
 }
 
+static void large(void) {                                     // the largest text, on the screens that hold the most
+  screen(false, 320, 695, 3);
+  fake_play(22, 4, 75000);
+  settled(@"1-wall");
+  ui_show(playlist(1)), settled(@"2-list");
+  ui_player(0), settled(@"3-player");
+  ui_player(1), settled(@"4-lyrics");
+  ui_player(2), settled(@"5-queue");
+  ui_player(-1), run(1), ui_settings(""), settled(@"6-settings");
+  ui_settings("Spotify"), settled(@"7-spotify");
+  app.key(27, false), run(1), app.key(27, false), run(1), look();
+  app.secondary(150, 420), settled(@"8-choices");
+}
 static void window_ways(void) {                               // what only a window has
   screen(true, 1280, 800, 2);
   fake_play(9, 2, 63000);
@@ -1651,7 +1665,30 @@ static void the_end_of_a_list_gives_way(void) {
   SO(!page_is_open());
 }
 
+static void with_less_motion_nothing_flies(void) {
+  az_still = true;
+  for (int wide = 0; wide < 2; wide++) {
+    anew(wide, wide ? 1280 : 402, wide ? 800 : 874), go(.5);
+    press("IGOR");
+    for (int i = 0; i < 40; i++) {
+      run(1 / 60.0), frame();
+      SO(page_over(0) == 0);                                  // what is under it stays where it is
+    }
+    SO(page_is_open() && page_in(0) > .99f);
+    page_back(), go(1);
+    ui_player(0), go(1);
+    SO(player_in() > .99f);
+    float turn_ = record_turn();
+    go(.5);
+    SO(record_turn() == turn_);
+    ui_player(-1), go(1);
+    ui_settings(""), go(1), app.key(27, false), go(1);
+  }
+  az_still = false;
+}
+
 static int check(void) {
+  with_less_motion_nothing_flies();
   two_clicks_mean_one();
   a_click_is_where_it_ends();
   a_song_is_dragged_to_its_place_and_to_the_queue();
@@ -1811,6 +1848,9 @@ int main(int argc, char **argv) {
     } else if (argc > 2 && !strcmp(argv[1], "window-flows")) {
       out = @(argv[2]);
       window_flows();
+    } else if (argc > 2 && !strcmp(argv[1], "large")) {
+      out = @(argv[2]);
+      large();
     } else if (argc > 2 && !strcmp(argv[1], "window-ways")) {
       out = @(argv[2]);
       window_ways();

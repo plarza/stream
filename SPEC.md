@@ -123,6 +123,11 @@ If the connection to Spotify's servers drops (sleep, a network change, the phone
 background), the song playing picks up where it got to on a new session, and the next time the
 app comes back a dead session is replaced rather than kept.
 
+## For whoever needs it
+
+- **Reduce Motion** (iPhone and Mac): screens fade through black instead of flying, the record stands still, the colours don't move and the light doesn't follow the phone.
+- **Text size** on the iPhone makes everything larger or smaller together, up to where a screen is as narrow as the smallest phone's.
+
 ## In the window
 
 - A click counts where it is let go of; two mean one. Songs are dragged to another place in a playlist of yours, into the open queue, or (records too)

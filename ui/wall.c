@@ -58,7 +58,7 @@ Spot wall_spot(int i) {
 
 static Pose stands(int i, Spot s, float back, float t) {
   float up = i < SHELF ? raised[i] : 0, away = away_at(s.y);
-  float jump = sinf(t * PI) * s.size * .22f * (float)((i * 7) % 3);   // on their way to another size some pass before others
+  float jump = az_still ? 0 : sinf(t * PI) * s.size * .22f * (float)((i * 7) % 3);   // on their way to another size some pass before others
   float in = i == pressed_at ? press.at : 0;
   Pose p = {.at = {s.x - on.w / 2, on.h / 2 - s.y, back + jump - away * (on.wide ? 40 : 90) - in * (on.wide ? s.size * .10f : 84) + up * s.size * .16f}, .pitch = s.pitch, .yaw = s.yaw};
   if (up > .001f && on.px >= 0) {
@@ -102,7 +102,7 @@ static int first_seen(int n) {
 void wall_draw(float leaving) {
   int n;
   const StreamItem *all = shelf(&n);
-  float back = -340 * leaving, t = columns.at - floorf(columns.at), size = place(0).size;
+  float back = az_still ? 0 : -340 * leaving, t = columns.at - floorf(columns.at), size = place(0).size;
   bool still = leaving < .01f, touched_ = leaving < .985f;     // what is over it takes what it gets; on its way out that is nothing
   float distance = on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100;
   struct { Vec2 at; float size, light; } stickers[16];
@@ -321,7 +321,7 @@ bool wall_step(float dt) {
   float speed = dt > 0 ? (scroll.at - seen) / dt : 0;
   seen = scroll.at;
   drawn_speed = toward(drawn_speed, clampf(speed, -4000, 4000), dt, 18);
-  lean.to = on.wide ? 0 : -drawn_speed / 4000 * .30f;
+  lean.to = on.wide || az_still ? 0 : -drawn_speed / 4000 * .30f;
   moving |= az_spring(&lean, dt, .30f, .25f);
   int n, down = -1, up = chosen;
   shelf(&n);

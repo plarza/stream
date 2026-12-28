@@ -298,7 +298,8 @@ final class Stage {
             view.addSubview(p)
         }
         #if os(iOS)
-        p.frame = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+        let k = view.zoom
+        p.frame = CGRect(x: r[0] * k, y: r[1] * k, width: r[2] * k, height: r[3] * k)
         (p.tintColor, p.activeTintColor) = (.clear, .clear)
         p.layoutIfNeeded()
         func press(_ v: UIView) -> Bool {

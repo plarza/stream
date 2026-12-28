@@ -354,7 +354,7 @@ void choices_draw(void) {
   if (q <= .002f) return;
   float w = on.wide ? 300 : on.w - 20, h = tall(), foot = fmaxf(on.foot - 8, 12);
   float x = on.wide ? clampf(at_x < 0 ? on.w / 2 - w / 2 : at_x, 12, on.w - w - 12) : 10;
-  float y = on.wide ? clampf(at_y < 0 ? on.h / 2 - h / 2 : at_y, 12, on.h - h - 12) : mix(on.h, on.h - foot - h, in_.at), a = on.wide ? ease(q, 0, 1) : 1;
+  float y = on.wide ? clampf(at_y < 0 ? on.h / 2 - h / 2 : at_y, 12, on.h - h - 12) : mix(on.h, on.h - foot - h, az_still && !pulled ? 1 : in_.at), a = on.wide || az_still ? ease(q, 0, 1) : 1;
   Rect box = {x, y, w, h};
   float round = on.wide ? 20 : 34;
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, (on.wide ? .18f : .45f) * q));

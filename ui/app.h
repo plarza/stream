@@ -262,6 +262,7 @@ void page_drag(float dx, float dy, float x0, float y0, float speed);
 float page_over(int i);                                       // how much it is over what is under it
 void page_pull(float dx, float dy, float x0, float y0);        // it goes with the finger, wherever it is scrolled to
 void page_drop(float across, float speed, bool gone);
+bool fades(float in);                                         // less motion was asked for: into black and out of it, in place of a flight. In front of what is drawn as if it were there
 bool page_is_out(StreamId id);                                // its cover is away from where it stands
 Scroll *page_scroll(void);
 void page_top(void);

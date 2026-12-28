@@ -780,6 +780,7 @@ static void pointer(float x, float y) {
   if (x >= 0 && on.w > 0) on.sway = (Vec2){(x / on.w - .5f) * .5f, (.5f - y / on.h) * .3f};   // the light leans after the pointer
 }
 static void sway(float x, float y) {
+  if (az_still) return;
   Vec2 to = {clampf(x * 1.6f, -.5f, .5f), clampf(y * 1.2f, -.4f, .4f)};
   if (hypotf(to.x - on.sway.x, to.y - on.sway.y) < .02f || az_menu_is_open()) return;   // a hand is never quite still
   on.sway = (Vec2){mix(on.sway.x, to.x, .35f), mix(on.sway.y, to.y, .35f)};

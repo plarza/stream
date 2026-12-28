@@ -24,8 +24,10 @@ static Page *staying(void) {                                  // the uppermost t
 bool page_is_open(void) { return staying(); }
 Feed *page_keyed(void) { return page_is_open() ? staying()->feed : NULL; }
 float page_in(int i) { return i >= deep ? 0 : on.wide || held_far(&pages[i].held) < .001f ? pages[i].in.at : fminf(pages[i].in.at, .98f); }
-float page_over(int i) { return i < deep ? clampf(pages[i].in.at, 0, 1) * (1 - held_far(&pages[i].held)) : 0; }
+static bool in_hand(const Page *p) { return held_far(&p->held) > .001f; }
+float page_over(int i) { return i < deep && !(az_still && !in_hand(pages + i)) ? clampf(pages[i].in.at, 0, 1) * (1 - held_far(&pages[i].held)) : 0; }
 bool page_is_out(StreamId id) {
+  if (az_still) return false;
   for (int i = 0; i < deep; i++)
     if (pages[i].it.id == id && pages[i].in.at > .002f) return true;
   return false;
@@ -644,7 +646,24 @@ static const char *picture_of(const Page *p) {
   return t ? t->art : NULL;
 }
 
+static void page_draw_there(int i);
 void page_draw(int i) {
+  Page *p = pages + i;
+  float in = p->in.at;
+  if (!az_still || in > .998f || in_hand(p)) return page_draw_there(i);
+  if (in < .5f) {
+    az_scene_skip();
+    az_scene_skip();
+    fades(in);
+    if (p->in.to > 0) az_hot((Rect){0, 0, on.w, on.h}, H_NONE, 0, NULL);
+    return;
+  }
+  p->in.at = 1;
+  page_draw_there(i);
+  p->in.at = in;
+  fades(in);
+}
+static void page_draw_there(int i) {
   Page *p = pages + i;
   feed(p->it.id);                                             // looks whether anything changed
   const StreamPage *page = p->feed->page;
@@ -775,8 +794,9 @@ bool seen_cover_step(float dt) {
   return moving;
 }
 void seen_cover_draw(void) {
-  float in = seen.in.at, q = clampf(in, 0, 1);
+  float in = seen.in.at, q = clampf(in, 0, 1), there = az_still ? q : 1;
   if (in < .002f) return;
+  if (az_still) in = 1;
   float size = fminf(on.w * (on.wide ? .8f : .90f), on.h * .86f), s = mix(seen.from.size, size, in), lean_x = 0, lean_y = 0;
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .96f * ease(q, 0, .8f)));
   if (seen.in.to > 0) az_hot((Rect){0, 0, on.w, on.h}, H_COVER_AWAY, 0, "Close");
@@ -784,7 +804,7 @@ void seen_cover_draw(void) {
   int scene = az_scene_begin(on.w, on.h, room(fmaxf(on.w, on.h) * 1.3f));
   sleeve(seen.art, (Pose){.at = {mix(seen.from.x, on.w / 2, in) - on.w / 2, on.h / 2 - mix(seen.from.y, on.h / 2, in), 0}, .yaw = seen.yaw.at + lean_x, .pitch = seen.pitch.at + lean_y}, s, 1);
   az_scene_end();
-  az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
+  az_scene_image((Rect){0, 0, on.w, on.h}, scene, there);
 }
 
 // ---- moving

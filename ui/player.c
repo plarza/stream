@@ -25,7 +25,7 @@ static PlayerMode beside_has;
 static const float BESIDE = 340;
 
 float player_in(void) { return on.wide || fabsf(held.y.at) < .5f ? in_.at : fminf(in_.at, .98f); }
-float player_over(void) { return clampf(1 - fmaxf(sheet_top(), 0) / fmaxf(on.h - dock_height(), 1), 0, 1); }
+float player_over(void) { return az_still && !lifted && fabsf(held.y.at) < .5f ? 0 : clampf(1 - fmaxf(sheet_top(), 0) / fmaxf(on.h - dock_height(), 1), 0, 1); }
 bool player_is_open(void) { return in_.to > 0; }
 float record_turn(void) { return turn; }
 
@@ -442,7 +442,7 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
   if (p->after && in > .9f) cover_soon(art_of_song(p->after), size);
 }
 
-static bool colours(void) { return preference_on(on.wide ? "visualizerMac" : "visualizer", !on.wide); }
+static bool colours(void) { return !az_still && preference_on(on.wide ? "visualizerMac" : "visualizer", !on.wide); }
 static void draw_colours(const StreamPlayer *p, Cover c, float dark, Color how) {
   if (c.layer < 0) return;
   if (!colours()) return az_wash((Rect){0, 0, on.w, on.h}, c.layer, c.color, (float)fmod(song_at() * .035, 2 * PI), fade(how, dark * c.in), 0, NULL);
@@ -619,8 +619,15 @@ void player_draw(void) {
     int before;                                               // on its way back what is under it is touched again
     az_hots(&before);
     if (in_.to > 0) az_hot((Rect){0, 0, on.w, on.h}, H_NONE, 0, NULL);
-    if (on.wide) draw_window(p, dt);
-    else draw_phone(p, dt);
+    float in = in_.at;
+    bool still = az_still && in < .998f && !lifted && fabsf(held.y.at) < .5f;
+    if (still && in < .5f) az_scene_skip(), fades(in);
+    else {
+      if (still) in_.at = 1;
+      if (on.wide) draw_window(p, dt);
+      else draw_phone(p, dt);
+      if (still) in_.at = in, fades(in);
+    }
     if (in_.to <= 0) az_hots_keep(before);
   }
   stream_release(p);
@@ -635,6 +642,7 @@ bool player_step(float dt, bool finger) {
   stream_release(p);
   if (id != shown) {                                          // it came from where it stood: the right for the next, the left for the one before
     if (shown && id && (in_.at > .5f || (!on.wide && in_.at < .02f))) pull.at += id == was_before && id != was_after ? -1 : id == was_after || in_.at > .5f ? 1 : 0;   // one picked out of a list comes from nowhere
+    if (az_still && !pulls) pull.at = 0;
     if (fabsf(pull.at) > 1.2f) pull.at = copysignf(1.2f, pull.at);
     shown = id;
   }
@@ -652,7 +660,7 @@ bool player_step(float dt, bool finger) {
   // Eight turns a minute: a quarter of a real one's 33, which is restless to look at. It takes a moment to come up to speed, and to stop.
   static float speed;
   if (grabbed.on) speed = 0;
-  speed = toward(speed, playing && !grabbed.on ? .8727f : 0, dt, playing ? 3 : 5);
+  speed = toward(speed, playing && !grabbed.on && !az_still ? .8727f : 0, dt, playing ? 3 : 5);
   if (speed < .004f && !playing) speed = 0;
   turn = fmodf(turn - speed * dt, 2 * PI);
   bool words_seen = in_.at > .4f ? mode == PLAYER_LYRICS : beside.to > 0 && beside_has == PLAYER_LYRICS, queue_seen = in_.at > .4f ? mode == PLAYER_QUEUE : beside.to > 0 && beside_has == PLAYER_QUEUE;

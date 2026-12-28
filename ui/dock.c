@@ -156,8 +156,8 @@ void dock_draw(float away) {
     if (!u || (k && fabsf(pulled) < .001f) || fabsf(dx) >= go) continue;
     static Changing picture;
     float come = k || on.wide || fabsf(pulled) > .02f ? 1 : changes(&picture, art_of_song(u));
-    if (come < 1 && player_in() < .002f) cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, picture.was, 1, AZ_NOTE);
-    if (on.wide || k || player_in() < .002f) cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, art_of_song(u), come, AZ_NOTE);   // or it is on its way to the player
+    if (come < 1 && (az_still || player_in() < .002f)) cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, picture.was, 1, AZ_NOTE);
+    if (on.wide || k || (az_still || player_in() < .002f)) cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, art_of_song(u), come, AZ_NOTE);   // or it is on its way to the player
     if (!k && !on.wide) {                                     // another song takes this one's place
       static Turning name;
       float now = turns(&name, u->id, u->title, who(u)), gone = 1 - ease(now, 0, .5f), come = ease(now, .3f, 1);

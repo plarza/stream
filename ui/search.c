@@ -303,7 +303,7 @@ static void draw_line(const StreamFoundLine *l, float x, float y, float room_, f
 }
 
 // They come up from below, one a little behind the other, and go down with the finger that takes them away.
-static float below(int k) { return on.wide ? 0 : (1 - clampf(in_.at, 0, 1)) * (on.h * .16f + 9 * fminf(k, 12)); }
+static float below(int k) { return on.wide || (az_still && !pulled) ? 0 : (1 - clampf(in_.at, 0, 1)) * (on.h * .16f + 9 * fminf(k, 12)); }
 
 static void draw_rows(float alpha) {
   float left = column_left(), w = column_width(), y0 = list_top() - list.at, h = ROW;

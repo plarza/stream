@@ -700,6 +700,12 @@ void card_end(int begun, const Card *c, float a) {
   az_card_end(begun, c->cut, c->round, c->scale, c->move);
   if (c->off > .01f) az_stroke(c->cut, c->round, .75f, fade(WHITE, .20f * c->off * a));
 }
+// The first half goes into the dark. True: there is nothing else to draw.
+bool fades(float in) {
+  in = clampf(in, 0, 1);
+  az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, in < .5f ? in * 2 : (1 - in) * 2));
+  return in < .5f;
+}
 void steps_back(int begun, float by) {
   if (by < .001f) return az_card_keep(begun);
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .52f * by));
