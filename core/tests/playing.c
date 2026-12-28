@@ -109,7 +109,6 @@ static uint64_t drums_length(StreamBytes *bytes) {
 }
 
 static void drums_close(StreamBytes *bytes) {
-  free(((Drums *)bytes)->all);
   free(bytes);
 }
 
@@ -117,16 +116,28 @@ static StreamBytes *drums_open(const char *title) {
   double bpm;
   double pitch;
   sscanf(title, "drums %lf %lf", &bpm, &pitch);
+  static struct { char title[32]; uint8_t *all; } made[8];
+  static pthread_mutex_t making = PTHREAD_MUTEX_INITIALIZER;
   Drums *drums = AZA_NEW(Drums);
   drums->bytes = (StreamBytes){drums_read, drums_seek, drums_length, drums_close, NULL};
   drums->length = 44 + DRUMS * 4;
-  drums->all = aza_alloc(drums->length);
+  pthread_mutex_lock(&making);
+  size_t place = 0;
+  while (made[place].all && strcmp(made[place].title, title) != 0) place++;
+  drums->all = made[place].all;
+  if (drums->all) {
+    pthread_mutex_unlock(&making);
+    return &drums->bytes;
+  }
+  strlcpy(made[place].title, title, sizeof made[place].title);
+  drums->all = made[place].all = aza_alloc(drums->length);
   uint32_t head[11] = {0x46464952, 36 + DRUMS * 4, 0x45564157, 0x20746d66, 16, 1 << 16 | 3, 44100, 44100 * 4, 32 << 16 | 4, 0x61746164, DRUMS * 4};
   memcpy(drums->all, head, 44);
   for (size_t i = 0; i < DRUMS; i++) {
     float x = drum(i, bpm, pitch);
     memcpy(drums->all + 44 + i * 4, &x, 4);
   }
+  pthread_mutex_unlock(&making);
   return &drums->bytes;
 }
 
@@ -1183,6 +1194,68 @@ static void whatever_is_asked_at_once_it_plays_on(void) {
   fake_free(fake);
 }
 
+// The same with songs that go into each other, always near the end of one.
+static void mixing_thread(void *context) {
+  Crowd *crowd = context;
+  float left[2048];
+  float right[2048];
+  while (!atomic_load(&crowd->over)) {
+    stream_playing_render(crowd->fake->playing, left, right, 2048);
+    stream_playing_hurry(crowd->fake->playing);
+    aza_sleep(NULL, 1);
+  }
+}
+
+static void whatever_is_asked_while_songs_are_mixed_it_plays_on(void) {
+  Fake *fake = fake_new();
+  static const char *const TITLES[] = {"drums 100 900", "drums 104 2300", "drums 98 3100", "drums 118 4100"};
+  const StreamTrack *songs[4];
+  for (uint16_t i = 0; i < 4; i++) songs[i] = drums_of(TITLES[i], TITLES[i], i);
+  Crowd crowd = {.fake = fake, .songs = songs};
+  StreamPlaying *playing = fake->playing;
+  stream_playing_set_device(playing, 44100, 0);
+  stream_playing_set_mixing(playing, true);
+  stream_playing_play(playing, songs, 4, 0, NULL, 0, false);
+  AzaThread *device = aza_thread_new("device", AZA_PLAYING, mixing_thread, &crowd);
+  uint64_t until = aza_ticks_ms() + 3072;
+  while (aza_ticks_ms() < until) {
+    uint64_t key = aza_random_below(64);
+    switch (aza_random_below(14)) {
+      case 0: stream_playing_seek(playing, DRUMS_MS - 60000 + (uint32_t)aza_random_below(60000)); break;
+      case 1: case 2: stream_playing_play_next(playing, songs + aza_random_below(4), 1); break;
+      case 3: stream_playing_play_later(playing, songs + aza_random_below(4), 1); break;
+      case 4: stream_playing_remove(playing, &key, 1); break;
+      case 5: stream_playing_move(playing, key, aza_random_below(64)); break;
+      case 6: stream_playing_set_repeat(playing, key & 1); break;
+      case 7: stream_playing_set_shuffle(playing, key & 1); break;
+      case 8: stream_playing_sleep_in(playing, key & 1 ? STREAM_AFTER_SONG : (uint32_t)key * 8); break;
+      case 9: stream_playing_toggle(playing); break;
+      case 10: stream_playing_clear_added(playing); break;
+      case 11: stream_playing_set_mixing(playing, key & 3); break;
+      case 12: if (key < 8) stream_playing_next(playing); break;
+      default: stream_playing_resume(playing); break;
+    }
+    aza_sleep(NULL, (uint32_t)aza_random_below(48));
+  }
+  atomic_store(&crowd.over, true);
+  aza_thread_join(device);
+  // After all that two songs go into each other as ever.
+  Ear ear = {0};
+  stream_playing_set_repeat(playing, false);
+  stream_playing_set_shuffle(playing, false);
+  stream_playing_set_mixing(playing, true);
+  stream_playing_sleep_in(playing, 0);
+  play(fake, songs, 2);
+  stream_playing_seek(playing, DRUMS_MS - 50000);
+  aza_sleep(NULL, 32);
+  while (!plays(fake, TITLES[1]) && ear.count < 44100 * 60) hear_slowly(fake, &ear, 8192);
+  CHECK(plays(fake, TITLES[1]));
+  CHECK(ear.count < 44100 * 50);
+  free(ear.items);
+  let_go(songs, 4);
+  fake_free(fake);
+}
+
 #include "tests/aside.h"
 
 int main(int count, char **arguments) {
@@ -1212,6 +1285,7 @@ int main(int count, char **arguments) {
       ASIDE(sleep_is_forgotten_when_it_should_be),
       ASIDE(a_queue_of_a_hundred_thousand_songs_never_keeps_anyone_waiting),
       ASIDE(whatever_is_asked_at_once_it_plays_on),
+      ASIDE(whatever_is_asked_while_songs_are_mixed_it_plays_on),
   };
   return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, arguments);
 }
