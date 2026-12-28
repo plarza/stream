@@ -178,6 +178,7 @@ static void everything_is_there_and_nothing_downloaded_is_fetched_again(void) {
   // One in Spotify's cache only waits for Spotify to be made a file.
   until(d, 4, "it to wait", waits_for_spotify, NULL);
   // A song streamed before plays from the cache: there's no account to get it from.
+  device_ends(d);
   Ear ear = ear_on(d, 44100);
   play(d, these(d, "Neon Lights"), 0);
   stream_set_repeat(d->core, false);

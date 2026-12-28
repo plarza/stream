@@ -741,15 +741,16 @@ bool stream_playing_last(StreamPlaying *playing, StreamLast *last) {
   if (!now->autoplay && stream_source_of(queue->context) == STREAM_SPOTIFY) last->context = queue->context;
   Reading reading = queue_read(queue);
   leave(playing);
-  for (size_t i = reading.current + 1; i-- > 0 && last->recent_count < 20;) {
+  for (size_t i = reading.current + 1; i-- > 0 && last->heard_count < 20;) {
     const StreamTrack *track = reading.songs->items[i].track;
+    last->heard[last->heard_count++] = track->id;
     if (track->source == STREAM_SPOTIFY) last->recent[last->recent_count++] = track->id;
   }
   enter(playing);
   queue_read_done(queue, &reading);
   leave(playing);
   if (!last->context && last->recent_count) last->context = last->recent[0];
-  return last->context != 0;
+  return last->heard_count > 0;
 }
 
 // ---- telling --------------------------------------------------------------------------------------

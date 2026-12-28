@@ -731,6 +731,21 @@ void play(Device *d, StreamList list, StreamId key) {
 
 // ---- an ear ---------------------------------------------------------------------------------------
 
+void device_ends(Device *d) {
+  const StreamPreferences *now = stream_preferences(d->core);
+  StreamPreferences p = *now;
+  p.autoplay = false;
+  stream_set_preferences(d->core, &p);
+  aza_snap_drop(now);
+  for (int i = 0; i < 2048; i++) {
+    const StreamPreferences *is = stream_preferences(d->core);
+    bool off = !is->autoplay;
+    aza_snap_drop(is);
+    if (off) break;
+    aza_sleep(NULL, 2);
+  }
+}
+
 Ear ear_on(Device *d, uint32_t rate) {
   stream_set_device(d->core, rate, 0);
   return (Ear){.device = d};

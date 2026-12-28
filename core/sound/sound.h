@@ -136,6 +136,8 @@ typedef struct {
   StreamId context;
   StreamId recent[20];
   size_t recent_count;
+  StreamId heard[20];  // the last songs of any kind
+  size_t heard_count;
 } StreamLast;
 bool stream_playing_last(StreamPlaying *playing, StreamLast *last);
 

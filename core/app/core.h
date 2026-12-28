@@ -286,6 +286,7 @@ typedef struct StreamSinging StreamSinging;
 StreamSinging *stream_singing_new(void);
 void stream_singing_free(StreamSinging *singing);
 uint64_t stream_lyrics_generation(const StreamSinging *singing);
+void stream_alike(StreamCore *core, const StreamLast *last, bool all, StreamIds *out);  // what goes with those songs, from what is here (alike.c)
 struct Verses *stream_verses(StreamCore *core);  // the words of all songs that are known
 void stream_lyrics_ahead(StreamCore *core);
 void stream_look_for_lyrics(StreamCore *core, const StreamTrack *track);

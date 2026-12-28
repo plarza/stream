@@ -48,6 +48,7 @@ static float seam_off(const Ear *ear, size_t at, double off) {
 static void an_album_cut_from_one_recording_is_heard_as_the_recording(void) {
   StreamId ids[3];
   Device *d = recording("flac", ids);
+  device_ends(d);
   Ear ear = ear_on(d, 44100);
   play(d, stream_these(ids, 3), 0);
   ear_hear_out(&ear);
@@ -373,6 +374,26 @@ static void autoplay_follows_on_from_the_last_song_without_a_gap(void) {
   device_free(d);
 }
 
+static bool has_some_more(Device *d, void *context) {
+  (void)context;
+  char titles[1024];
+  return queue_titles(d, 'a', titles, sizeof titles) >= 3;
+}
+
+static void what_goes_with_a_song_of_your_own_follows_it(void) {
+  Device *d = device_mac();                     // with nobody to ask
+  StreamId song = song_named(d, "Tunnel").id;
+  Ear ear = ear_on(d, 44100);
+  FINE(d, stream_play_item(d->core, song, false, got_it, &got));
+  ear_hear(&ear, 8192);
+  until(d, 4, "songs like it", has_some_more, NULL);
+  const StreamQueue *queue = stream_queue(d->core);
+  for (uint32_t i = 0; i < queue->autoplay_count; i++) CHECK(queue->autoplay[i].track->id != song);
+  aza_snap_drop(queue);
+  ear_free(&ear);
+  device_free(d);
+}
+
 static bool home_has_a_song(Device *d, void *context) {
   (void)context;
   const StreamHome *home = stream_home(d->core);
@@ -426,5 +447,5 @@ static void without_a_network_a_page_says_so_in_words(void) {
       TEST(a_seek_is_heard_from_that_frame_and_pausing_loses_nothing), TEST(a_device_with_another_rate_goes_on_from_the_same_place),                       \
       TEST(a_song_that_cant_play_says_why_and_the_next_one_does), TEST(a_connection_that_breaks_mid_song_isnt_heard),                                      \
       TEST(your_files_play_without_spotify_and_its_downloads_without_a_connection), TEST(it_opens_where_it_was_left),                                      \
-      TEST(an_episode_goes_on_where_it_was_and_counts_as_heard_at_its_end), TEST(autoplay_follows_on_from_the_last_song_without_a_gap),                    \
+      TEST(an_episode_goes_on_where_it_was_and_counts_as_heard_at_its_end), TEST(autoplay_follows_on_from_the_last_song_without_a_gap), TEST(what_goes_with_a_song_of_your_own_follows_it),                    \
       TEST(a_song_is_in_history_once_it_was_heard), TEST(without_a_network_a_page_says_so_in_words)

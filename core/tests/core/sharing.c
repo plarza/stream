@@ -252,6 +252,8 @@ static void a_song_from_another_device_shows_streams_and_downloads(void) {
   Pair p = mac_and_phone();
   StreamTrack song = song_named(p.phone, "Tunnel");
   CHECK(song.remote && !song.downloaded);
+  device_ends(p.phone);
+  device_ends(p.mac);
   Ear ear = ear_on(p.phone, 44100);
   play(p.phone, stream_these(&song.id, 1), 0);
   ear_hear_out(&ear);

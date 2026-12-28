@@ -58,6 +58,7 @@ Device *device_mac(void);               // with the test library as its music fo
 Device *device_phone(void);
 Device *device_online(World *world);    // the same Mac, signed in to the invented Spotify
 void device_scan(Device *d);
+void device_ends(Device *d);            // the music ends with the last song: autoplay is off
 void device_again(Device *d);           // the app is gone and started again
 void device_free(Device *d);
 void device_join(Device *d, FakeNode *node, uint8_t id);

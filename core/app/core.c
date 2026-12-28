@@ -276,24 +276,30 @@ static bool scrobble(StreamAsk *ask, AzaError *error) {
   return true;
 }
 
-// Asks Spotify what follows on from the queue's last song, as its own apps do.
+// Asks Spotify what follows on from the queue's last song, as its own apps do. Where it can't be asked, or doesn't know the song: what stands with it here.
 static bool follow_on(StreamAsk *ask, AzaError *error) {
+  (void)error;
   StreamCore *core = ask->core;
   StreamLast *last = STREAM_WITH(StreamLast, ask);
   StreamSession *session = stream_session_held(core);
   StreamStreamedList rows = {0};
-  if (!session) return true;
-  bool good = session->follow_on(session, &ask->arena, last->context, last->recent, last->recent_count, &rows, ask->cancel, error);
-  session->drop(session);
-  if (!good || !rows.count) return good;
-  stream_library_streamed(core->lib, rows.items, rows.count);
+  bool its = last->recent_count && last->recent[0] == last->heard[0];
+  if (session && its) session->follow_on(session, &ask->arena, last->context, last->recent, last->recent_count, &rows, ask->cancel, NULL);
   StreamIds ids = {0};
+  if (rows.count) {
+    stream_library_streamed(core->lib, rows.items, rows.count);
+    for (size_t i = 0; i < rows.count; i++) AZA_PUSH(&ids, rows.items[i].id);
+  } else {
+    stream_alike(core, last, session != NULL, &ids);
+  }
+  if (session) session->drop(session);
   StreamTrackList songs = {0};
   StreamLast now;
   StreamPlaying *playing = atomic_load(&core->playing);
-  for (size_t i = 0; i < rows.count; i++) AZA_PUSH(&ids, rows.items[i].id);
   stream_library_tracks(core->lib, ids.items, ids.count, &songs);
   if (songs.count && stream_playing_last(playing, &now) && now.key == last->key) stream_playing_add_autoplay(playing, songs.items, songs.count);
+  // Nothing yet: it may be the network, and is asked again when the song is taken up again.
+  if (!songs.count) atomic_store(&core->autoplay_after, 0);
   stream_drop_tracks(&songs);
   free(ids.items);
   return true;
@@ -303,9 +309,6 @@ static void autoplay_if_last(StreamCore *core) {
   StreamLast last;
   if (!stream_switch_autoplay(core) || !stream_playing_last(atomic_load(&core->playing), &last)) return;
   if (!aza_starts(stream_str(last.context), AZA_STR("spotify:"))) last.context = last.recent_count ? last.recent[0] : 0;
-  StreamSession *session = last.context && last.recent_count ? stream_session_held(core) : NULL;
-  if (!session) return;
-  session->drop(session);
   if (atomic_exchange(&core->autoplay_after, last.key) == last.key) return;
   StreamAsk *ask = stream_ask_new(core, NULL, NULL, sizeof last);
   *STREAM_WITH(StreamLast, ask) = last;
