@@ -10,6 +10,7 @@ struct StreamApp: App {
         WindowGroup {
             StageScreen().ignoresSafeArea()
                 .sheet(isPresented: $model.soundCloudAsks) { SoundCloudWeb { model.soundCloudAsks = false; model.signInToSoundCloud(token: $0) } }
+                .alert("Your library can’t be opened", isPresented: Binding { model.cannotOpen != nil } set: { _ in }) { Button("Try Again") { model.tryAgain() } } message: { Text(model.cannotOpen ?? "") }
                 .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
                 .preferredColorScheme(.dark)
                 .onContinueUserActivity("network.aza.stream.playing") { model.continueActivity($0) }

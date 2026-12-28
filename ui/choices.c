@@ -16,7 +16,7 @@ static int count;
 static char title[256], subtitle[256], art[512];
 static StreamItem subject;                                    // its words are `title`, `subtitle` and `art`
 static StreamId row_key, in_list;
-static StreamId many[4096];                                   // what it is about, when that is more than one song
+static StreamId *many;                                        // what it is about, when that is more than one song
 static uint32_t many_n;
 static Feed *sorted;
 static Spring in_;
@@ -76,7 +76,8 @@ void choices_for_picked(Feed *f, StreamList songs) {
   snprintf(name, sizeof name, "%u songs", songs.count);
   StreamItem head = {.title = name, .subtitle = "", .art = "", .kind = STREAM_TRACK};
   begin(&head);
-  many_n = songs.count < 4096 ? songs.count : 4096;
+  many_n = songs.count;
+  many = realloc(many, (many_n + 1) * sizeof *many);
   memcpy(many, songs.ids, many_n * sizeof *many);
   in_list = f->id;
   add(DO_NEXT, AZ_FIRST, "Play next");
@@ -156,12 +157,12 @@ void choices_for_item(const StreamItem *it) {
   }
 }
 
-static StreamId adding[4096];
+static StreamId *adding;
 static StreamList added;
 static void remember(StreamList songs) {                      // the list outlives what it was made of
   added = songs;
   if (songs.kind != STREAM_THESE) return;
-  added.count = songs.count < 4096 ? songs.count : 4096;
+  adding = realloc(adding, (songs.count + 1) * sizeof *adding);
   memcpy(adding, songs.ids, added.count * sizeof *adding);
   added.ids = adding;
 }
@@ -221,7 +222,7 @@ static void file_found(void *context, const StreamAnswer *a) {
 }
 
 void choices_pick(int n) {
-  if (n < 0 || n >= count) return;
+  if (n < 0 || n >= count || !choices_open()) return;         // one was chosen: it only fades
   Choice c = choices[n];
   StreamList songs = many_n ? stream_these(many, many_n) : subject.kind == STREAM_TRACK ? stream_these(&subject.id, 1) : stream_songs_of(subject.id);
   in_.to = 0;
@@ -303,12 +304,13 @@ void choices_draw(void) {
   Rect box = {x, y, w, h};
   float round = on.wide ? 20 : 34;
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, (on.wide ? .18f : .45f) * q));
-  az_hot((Rect){0, 0, on.w, on.h}, H_AWAY, 0, "Close");
+  bool live = choices_open();                                 // what fades out isn't there to be touched any more
+  if (live) az_hot((Rect){0, 0, on.w, on.h}, H_AWAY, 0, "Close");
   if (on.wide) az_shadow((Rect){x, y + 14, w, h}, round, 40, fade(BLACK, .55f * a));
   az_behind(box);
   if (a > .4f) az_panel(box, round, a);
   else az_fill(box, round, fade(RGB(0x161618), .8f * a));
-  az_hot(box, H_NONE, 0, NULL);
+  az_hot(box, H_NONE, 0, NULL);                               // but nothing is touched through it while it can be seen
   if (*title && *art) {
     cover_flat((Rect){x + 16, y + 14, 48, 48}, 5, art, a, AZ_NOTE);
     az_text(x + 78, y + 35, title, within(type(15.5f, 640, a), w - 96));
@@ -325,7 +327,7 @@ void choices_draw(void) {
     else if (over(r)) az_fill(r, 12, fade(WHITE, .08f * a));
     az_icon(c->icon, x + 34, m, 16, fade(ink, (c->ticked || c->what != DO_SORTED ? .9f : .3f) * a));
     az_text(x + 62, m + 5.5f, c->title, within((TextStyle){.size = 16, .weight = c->ticked ? 640 : 500, .color = fade(ink, a)}, w - 80));
-    az_hot(r, H_CHOICE, i, c->title);
+    if (live) az_hot(r, H_CHOICE, i, c->title);
   }
   az_unclip();
 }

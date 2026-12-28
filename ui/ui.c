@@ -53,13 +53,14 @@ void open_artist(StreamId id, const char *name) {
 // ---- the clipboard
 
 static char *copied;
-static StreamId copied_ids[8192];
+static StreamId *copied_ids;
 static uint32_t copied_n;
 StreamId pasting;
 void copied_songs(const char *text, StreamList songs) {
   free(copied);
   copied = strdup(text);
-  copied_n = songs.count < 8192 ? songs.count : 8192;
+  copied_n = songs.count;
+  copied_ids = realloc(copied_ids, (copied_n + 1) * sizeof *copied_ids);
   memcpy(copied_ids, songs.ids, copied_n * sizeof *copied_ids);
 }
 void ui_pasted(const char *text) {
@@ -69,9 +70,11 @@ void ui_pasted(const char *text) {
   pasting = 0;
   if (!copied || strcmp(copied, text)) {                      // not ours: links to songs on Spotify are songs too
     copied_n = 0;
-    for (const char *at = text; (at = strstr(at, "track")) && copied_n < 8192;) {
+    copied_ids = realloc(copied_ids, (strlen(text) / 5 + 1) * sizeof *copied_ids);
+    for (const char *at = text; (at = strstr(at, "track"));) {
       char id[40] = "spotify:track:";
-      at += 6;
+      at += 5;
+      if (*at) at++;                                          // the ":" or "/"
       size_t n = strspn(at, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
       if (n != 22) continue;
       memcpy(id + 14, at, n);
@@ -354,6 +357,9 @@ static void act(AzHot h, float y) {
   }
   case H_MUTE: volume_mute(); break;
   case H_BESIDE_AWAY: beside_close(); break;
+  case H_SCRUB:                                               // the top edge of the bar on a phone: touched, not moved
+    if (on.wide || player_is_open()) break;
+    [[fallthrough]];
   case H_BAR: player_open(PLAYER_COVER); break;
   case H_TOGGLE: stream_toggle(core); break;
   case H_NEXT: stream_next(core); break;
@@ -541,6 +547,7 @@ static void touch(AzPhase phase, float x, float y, double t) {
 
 static void pinch(AzPhase phase, float scale, float x, float y) {
   if (!core) return;
+  if (finger.down) touch(AZ_GONE, finger.x, finger.y, finger.last);   // two fingers: the one before let go
   finger.down = false;
   if (!pages_open() && !player_is_open() && !search_on() && !az_menu_is_open()) wall_pinch(phase, scale, x, y);
 }
@@ -597,21 +604,19 @@ static bool key(int k, bool command) {
   if (az_menu_is_open() || choices_open()) return false;
   if (k == '?') {                                             // a letter typed with no field open
     if (player_is_open()) return false;
-    while (pages_open() && page_in(pages_open() - 1) > .5f && page_feed()) {
-      page_back();
-      break;
-    }
+    see_cover_end();
+    pages_back();                                             // the search is under them
     search_begin(search_on() ? NULL : "");
     return true;
   }
-  if (search_on() && !pages_open()) return search_key(k);
-  if (az_typing() || !on.wide) return false;
   if (player_is_open()) {                                     // five seconds on or back
-    if (k != 'l' && k != 'r') return false;
+    if (!on.wide || (k != 'l' && k != 'r')) return false;
     float to = song_at() + (k == 'r' ? 5 : -5);
     stream_seek(core, (uint32_t)(fmaxf(to, 0) * 1000));
     return true;
   }
+  if (search_on() && !pages_open()) return search_key(k);
+  if (az_typing() || !on.wide) return false;
   return pages_open() ? page_key(k) : wall_key(k);
 }
 
@@ -656,6 +661,10 @@ void ui_show(const StreamItem *item) {
 void ui_search(const char *q) {
   if (!core) return;
   player_close();
+  choices_close();
+  az_menu_close();
+  see_cover_end();
+  pages_back();
   search_begin(q);
 }
 void ui_settings(const char *page) {

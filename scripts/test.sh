@@ -61,6 +61,7 @@ if [[ $MODE != ui ]]; then
   for i in {1..$#pids}; do wait $pids[$i] || failed+=($names[$i]); done
   for name in $failed; do grep -vE '^ok ' $T/core-$name.log | head -40; done
   grep -hE 'checks, ' $T/core-plain.log || true
+  budget 64 "interface" $T/interface.log tests/ui/run.sh check || { tail -20 $T/interface.log; failed+=(interface); }
   (( $#failed == 0 )) || { echo "✗ core: $failed" >&2; exit 1; }
 fi
 [[ $MODE == core ]] && exit 0

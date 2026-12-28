@@ -145,6 +145,7 @@ typedef struct {
   SlotState state;
   uint32_t seen;
   double asked, born;
+  int tries;               // how often it was not there
   bool stale;              // the one on its way isn't it any more
   bool soon;                                                  // it was here before, and comes within a frame
   Color color;
@@ -164,6 +165,14 @@ static Slot *slot_for(const char *art, uint64_t key, Size size, bool ask, int *l
     if (all[i].key == key) {
       all[i].seen = frame_no;
       *layer = i + first_layer(size);
+      if (all[i].state == NONE) {                             // the network may be back: again after 4 s, 8, and so on up to a minute
+        double left = all[i].asked + (4 << (all[i].tries < 4 ? all[i].tries : 4)) - on.now;
+        if (left > 0) az_wake_in((float)left);
+        else {
+          all[i].state = ASKED, all[i].asked = on.now, all[i].tries++;
+          host.picture(art, *layer);
+        }
+      }
       return all + i;
     }
     // One on its way keeps its place, and so does what was on the last frame.

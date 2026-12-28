@@ -59,12 +59,29 @@ final class AppModel {
         await opened()
     }
 
+    /// After it couldn't be opened.
+    func tryAgain() {
+        guard core == nil, cannotOpen != nil else { return }
+        cannotOpen = nil
+        let failed = opens
+        opens = nil
+        opening = Task {
+            if let failed { await close(failed) }
+            begin()
+            await open()
+        }
+    }
+
     private func close() async {
         guard let core else { return }
         stream_pause(core)
         Stage.shared.closing()
         audio.stop()
         self.core = nil
+        await close(core)
+    }
+
+    private func close(_ core: Core) async {
         await withCheckedContinuation { (closed: CheckedContinuation<Void, Never>) in
             let held = Unmanaged.passRetained(Closed(closed)).toOpaque()
             // On a thread of the core's.
@@ -109,7 +126,20 @@ final class AppModel {
     }
 
     private func finish() {
-        if let refused = said ?? nil { return cannotOpen = refused }
+        guard core == nil, cannotOpen == nil else { return }
+        if let refused = said ?? nil {
+            az_tell("refused")
+            #if DEBUG
+            // A test puts it right, and tries again as a person would.
+            if Self.isTesting, let cure = Self.argument("-cure"), cannotOpen == nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    try? FileManager.default.removeItem(atPath: cure)
+                    self.tryAgain()
+                }
+            }
+            #endif
+            return cannotOpen = refused
+        }
         guard let core = opens else { return }
         opens = nil
         self.core = core

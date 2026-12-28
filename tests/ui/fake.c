@@ -1,5 +1,13 @@
 // Stream's core for the interface's tests: a made-up library, and a player that only keeps time.
+#include <stdio.h>
+#include <string.h>
 #include "fake.h"
+char fake_did[256];
+uint64_t fake_moved;
+static void fake_note(const char *what) {
+  size_t n = strlen(fake_did);
+  if (n + strlen(what) + 2 < sizeof fake_did) snprintf(fake_did + n, sizeof fake_did - n, "%s ", what);
+}
 #include "library.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -154,7 +162,7 @@ static void skip(int by) {
 }
 void stream_next(StreamCore *c) { (void)c, skip(1); }
 void stream_previous(StreamCore *c) { (void)c, skip(-1); }
-void stream_seek(StreamCore *c, uint32_t ms) {
+void stream_seek(StreamCore *c, uint32_t ms) {fake_note("seek"); 
   (void)c;
   now_playing.position_ms = ms;
   played_at = fake_now;
@@ -181,7 +189,7 @@ void stream_queue_remove(StreamCore *c, const uint64_t *k, uint32_t n) {
       return;
     }
 }
-void stream_queue_move(StreamCore *c, uint64_t k, uint64_t before) {
+void stream_queue_move(StreamCore *c, uint64_t k, uint64_t before) { fake_moved = k;
   StreamQueued q = {};
   for (int i = 0; i < queued_n; i++)
     if (queued[i].key == k) q = queued[i];
@@ -311,7 +319,7 @@ void stream_pick(StreamCore *c, const StreamItem *i) { (void)c, (void)i; }
 // ---- asking
 
 StreamItem stream_item_of(const StreamTrack *t) { return (StreamItem){t->id, STREAM_TRACK, t->source, t->downloaded, t->title, t->artist, t->art}; }
-StreamTicket stream_play(StreamCore *c, StreamList l, StreamOrder o, StreamId key, const StreamItem *from, bool sh, StreamDone d, void *x) {
+StreamTicket stream_play(StreamCore *c, StreamList l, StreamOrder o, StreamId key, const StreamItem *from, bool sh, StreamDone d, void *x) {fake_note("play"); 
   (void)c, (void)o, (void)d, (void)x, (void)sh;
   StreamRows r = rows_of[l.kind == STREAM_SONGS_OF ? index_of(l.of) : ALBUMS + PLAYLISTS];
   uint32_t i = 0;
@@ -319,7 +327,7 @@ StreamTicket stream_play(StreamCore *c, StreamList l, StreamOrder o, StreamId ke
   start(r.rows[key ? i : 0].track, from ? from->id : l.of, "A list", 0);
   return 1;
 }
-StreamTicket stream_play_item(StreamCore *c, StreamId id, bool sh, StreamDone d, void *x) {
+StreamTicket stream_play_item(StreamCore *c, StreamId id, bool sh, StreamDone d, void *x) {fake_note("play"); 
   (void)c, (void)d, (void)x;
   now_playing.shuffle = sh;
   for (int i = 0; i < track_n; i++)
@@ -367,9 +375,9 @@ const StreamDownloads *stream_downloads(const StreamCore *c) {
   return SNAP(&d);
 }
 StreamSource stream_source_of(StreamId id) { return STREAM_SPOTIFY; }
-ANSWERS(stream_play_next, StreamCore *c, StreamList l)
+StreamTicket stream_play_next(StreamCore *c, StreamList l, StreamDone d, void *x) { fake_note("next"); return 1; }
 ANSWERS(stream_play_later, StreamCore *c, StreamList l)
-ANSWERS(stream_add_songs, StreamCore *c, StreamId p, StreamList l)
+StreamTicket stream_add_songs(StreamCore *c, StreamId p, StreamList l, StreamDone d, void *x) { fake_note("add"); return 1; }
 ANSWERS(stream_create_playlist, StreamCore *c, const char *n, uint32_t k, const StreamList *l)
 ANSWERS(stream_import_link, StreamCore *c, const char *n, uint32_t k)
 ANSWERS(stream_download, StreamCore *c, StreamList l)

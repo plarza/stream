@@ -4,6 +4,13 @@
 static Spring here, grown;
 static bool scrubs;
 static float scrub_to, seek_from = -1;
+static StreamId scrub_of;                                    // the song that is moved through; 0 once another plays: then the finger has nothing
+static StreamId playing_now(void) {
+  const StreamPlayer *p = stream_player(core);
+  StreamId id = p && p->track ? p->track->id : 0;
+  stream_release(p);
+  return id;
+}
 static double sought;
 
 float dock_height(void) { return ((on.wide ? 76 : 70) + (on.wide ? 0 : fmaxf(on.foot - 6, 10))) * clampf(here.at, 0, 1); }
@@ -23,6 +30,8 @@ void scrub(AzPhase phase, float x, AzHot h) {
   const StreamPlayer *p = stream_player(core);
   float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
   stream_release(p);
+  if (phase == AZ_TOUCH) scrub_of = playing_now();
+  if (!scrub_of || scrub_of != playing_now()) return (void)(scrubs = false, scrub_of = 0);
   scrub_to = clampf((x - h.r.x) / fmaxf(h.r.w, 1), 0, 1);
   scrubs = phase < AZ_UP;
   if (phase != AZ_UP || total <= 0) return;
@@ -31,12 +40,16 @@ void scrub(AzPhase phase, float x, AzHot h) {
   stream_seek(core, (uint32_t)(seek_from * 1000));
 }
 
+static bool scrub_lost;
 void scrub_by(AzPhase phase, float seconds) {
+  if (phase == AZ_TOUCH) return (void)(scrub_lost = false);
   const StreamPlayer *p = stream_player(core);
   float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
   stream_release(p);
   if (total <= 0) return;
-  if (!scrubs) scrub_to = song_at() / total;
+  if (!scrubs && phase == AZ_MOVE && !scrub_lost) scrub_to = song_at() / total, scrub_of = playing_now();
+  if (scrub_of != playing_now()) scrub_lost = true, scrubs = false;
+  if (scrub_lost) return (void)(scrub_lost = phase < AZ_UP);
   scrubs = phase < AZ_UP;
   scrub_to = clampf(scrub_to + seconds / total, 0, 1);
   if (phase != AZ_UP) return;
@@ -77,6 +90,7 @@ bool dock_step(float dt) {
   here.to = p && p->track;
   bool playing = p && p->status == STREAM_PLAYING;
   stream_release(p);
+  if (scrubs && scrub_of != playing_now()) scrubs = false, scrub_lost = true;
   grown.to = scrubs && !player_is_open();
   if (on.wide && dock_height() > 0) grown.to = grown.to || (on.py > on.h - dock_height() - 10 && on.py < on.h - dock_height() + 12);
   bool moving = az_spring(&here, dt, .45f, .05f);

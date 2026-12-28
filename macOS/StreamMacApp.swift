@@ -42,6 +42,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
             window.setFrameAutosaveName("main")
         }
         az_tell("window")
+        followTrouble()
         if AppModel.isTesting { window.orderFront(nil) } else { window.makeKeyAndOrderFront(nil) }
     }
 
@@ -53,7 +54,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
                 MainActor.assumeIsolated { Stage.shared.zoom(1) }
                 return nil
             }
-            guard e.keyCode == 49, held.isEmpty, !(NSApp.keyWindow?.firstResponder is NSText) else { return e }
+            guard e.keyCode == 49, held.isEmpty, NSApp.keyWindow === MacApp.shared.window, !(NSApp.keyWindow?.firstResponder is NSText) else { return e }
             MainActor.assumeIsolated { AppModel.shared.toggle() }
             return nil
         }
@@ -71,6 +72,22 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         card.behavior = .transient
         card.delegate = self
         card.appearance = NSAppearance(named: .darkAqua)
+    }
+
+    /// The library can't be opened: why, and another try.
+    private func followTrouble() {
+        let why = withObservationTracking { model.cannotOpen } onChange: { Task { @MainActor in MacApp.shared.followTrouble() } }
+        guard let why, !AppModel.isTesting else { return }
+        DispatchQueue.main.async { [self] in
+            let alert = NSAlert()
+            alert.messageText = "Your library can’t be opened"
+            alert.informativeText = why
+            alert.addButton(withTitle: "Try Again")
+            alert.addButton(withTitle: "Quit")
+            alert.beginSheetModal(for: window) { [self] answer in
+                if answer == .alertFirstButtonReturn { model.tryAgain() } else { NSApp.terminate(nil) }
+            }
+        }
     }
 
     func show() {

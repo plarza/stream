@@ -17,6 +17,7 @@ int pages_open(void) { return deep; }
 float page_in(int i) { return i < deep ? pages[i].in.at : 0; }
 StreamId page_id(int i) { return i < deep ? pages[i].it.id : 0; }
 Feed *page_feed(void) { return deep ? pages[deep - 1].feed : NULL; }
+static void drop(Page *p);
 static Page *top(void) { return deep ? pages + deep - 1 : NULL; }
 
 static StreamItem copied(const StreamItem *it, char **words) {
@@ -34,14 +35,26 @@ void page_open(const StreamItem *it, Spot from) {
   az_type_end();
   Page *t = top();
   if (t && t->it.id == it->id && t->in.to > 0) return;
-  if (deep == DEEP) return;
+  if (deep == DEEP) {                                         // the one opened first is let go of
+    drop(pages);
+    memmove(pages, pages + 1, (DEEP - 1) * sizeof *pages);
+    pages[--deep] = (Page){};
+  }
   Page *p = pages + deep++;
   *p = (Page){.from = from, .in = {.to = 1}, .feed = feed(it->id)};
   p->it = copied(it, &p->words);
   feed_keep(p->feed);
 }
 
+static void find_end(void) {                                  // the keyboard goes with the page it was for
+  if (az_typing_is("find")) az_type_end();
+}
+void pages_back(void) {
+  find_end();
+  for (int i = deep; i--;) pages[i].in.to = 0;
+}
 void page_back(void) {
+  find_end();
   for (int i = deep; i--;)
     if (pages[i].in.to > 0) {
       pages[i].in.to = 0;
@@ -737,6 +750,7 @@ void page_drop(float v) {
   if (p && pulled) {
     p->in.speed = -v / (on.h * .62f);
     p->in.to = p->in.at > .80f && v < 500 ? 1 : v < -300 ? 1 : 0;
+    if (!p->in.to) find_end();
   }
   pulled = false;
 }
@@ -776,7 +790,7 @@ Spot page_cover_spot(void) {
 const char *page_art(void) {
   const StreamPage *g = top() ? top()->feed->page : NULL;
   if (g && g->artist && g->artist->header && *g->artist->header) return g->artist->header;
-  return g && g->item.art && *g->item.art ? g->item.art : top() ? top()->it.art : NULL;
+  return g ? art_of(&g->item) : top() ? art_of(&top()->it) : NULL;
 }
 void page_release(int n) {
   Page *p = top();

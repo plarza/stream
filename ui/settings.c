@@ -358,6 +358,7 @@ void settings_link(const char *text) {
   dirty = true;
 }
 void settings_open(const char *p) {
+  az_type_end();
   az_menu_open("", "Settings");
   if (p && *p) az_menu_open(p, p);
 }

@@ -11,7 +11,7 @@ static struct { bool on, moved; float angle; } grabbed;
 static double words_left;        // when the finger last had the words
 static bool pulled;
 static StreamId words_of;
-static struct { int n; float y, start; bool on; } grip;
+static struct { int n; uint64_t key; float y, start; bool on; } grip;
 static Spring pull;              // to the side, in widths: the next song comes in from the right
 static bool pulls;
 static StreamId shown, was_before, was_after;
@@ -208,6 +208,17 @@ static void queue_head(Rect r, float y, const char *text, bool clears, float alp
   if (alpha > .9f) az_hot(away, H_QUEUE_CLEAR, 0, "Clear");
 }
 
+// The row in the hand is where its song is now: others may have gone, or come, since it was taken.
+static void grip_find(const StreamQueue *q) {
+  if (!grip.on) return;
+  const StreamQueued *s = queued(q, grip.n);
+  if (s && s->key == grip.key) return;
+  int n = queue_count(q);
+  for (int i = 0; i < n; i++)
+    if (queued(q, i)->key == grip.key) return (void)(grip.n = i);
+  grip.on = false;
+}
+
 static void draw_queue(Rect r, float alpha) {
   const StreamQueue *q = stream_queue(core);
   int n = queue_count(q);
@@ -227,6 +238,7 @@ static void draw_queue(Rect r, float alpha) {
     queue_head(r, r.y + queue_y(q, a_) - HEADED - queue_.at, from, false, alpha);
   }
   if (q->autoplay_count) queue_head(r, r.y + queue_y(q, a_ + b_) - HEADED - queue_.at, "Autoplay", false, alpha);
+  grip_find(q);
   int to = grip.on ? queue_at(q, grip.y - r.y + queue_.at) : -1;
   if (grip.on) {                                              // carried to an end, the list comes along
     float near = grip.y < r.y + 40 ? grip.y - r.y - 40 : grip.y > r.y + r.h - 60 ? grip.y - r.y - r.h + 60 : 0;
@@ -285,12 +297,16 @@ void queue_take_out(int n) {
   stream_release(q);
 }
 void queue_grip(AzPhase phase, int n, float y) {
-  if (phase == AZ_TOUCH) grip = (typeof(grip)){.n = n, .on = true, .start = y};
-  grip.y = y;
-  if (phase < AZ_UP) return;
   const StreamQueue *q = stream_queue(core);
+  if (phase == AZ_TOUCH) {
+    const StreamQueued *s = q ? queued(q, n) : NULL;
+    grip = (typeof(grip)){.n = n, .key = s ? s->key : 0, .on = s != NULL, .start = y};
+  }
+  grip.y = y;
+  if (phase < AZ_UP) return stream_release(q);
+  if (q) grip_find(q);
   int count = queue_count(q), to = count ? queue_at(q, y - queue_top + queue_.at) : 0;
-  if (phase == AZ_UP && q && to != grip.n && grip.n < count) {
+  if (phase == AZ_UP && q && grip.on && to != grip.n && grip.n < count) {
     const StreamQueued *before = queued(q, to > grip.n ? to + 1 : to);
     stream_queue_move(core, queued(q, grip.n)->key, before ? before->key : 0);
   }
@@ -579,6 +595,7 @@ bool disc_touch(AzPhase phase, float x, float y) {
   float angle = atan2f(y - disc_at.y, x - disc_at.x);
   if (phase == AZ_TOUCH) {
     grabbed = (typeof(grabbed)){.on = true, .angle = angle};
+    scrub_by(phase, 0);
     return true;
   }
   if (!grabbed.on) return false;

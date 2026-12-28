@@ -210,6 +210,7 @@ bool page_step(float dt, bool held);
 void pages_close(void);
 void page_draw(int i);
 void page_back(void);
+void pages_back(void);                                        // all of them
 int pages_open(void);
 float page_in(int i);                                         // how far in, 0 to 1
 StreamId page_id(int i);

@@ -3,6 +3,7 @@
 //   main films OUT        what moves, picture by picture
 //   main bench            what a frame costs while things move, on a 4K screen and on an iPhone's
 //   main window           how steadily frames come in a window, which nobody sees
+//   main check            what went wrong once
 //   main play N           N random things a person could do, for the sanitizers to watch
 #import "view.h"
 #import "pictures.h"
@@ -536,6 +537,171 @@ static void window(void) {
   tell("only playing");
 }
 
+// ---- what went wrong once
+
+int pages_open(void);
+bool search_on(void), choices_open(void), player_is_open(void);
+extern StreamId pasting;
+static int wrong;
+#define SO(what) ((what) ? (void)0 : (void)(wrong++, printf("%s:%d: %s: not so (did: %s)\n", __func__, __LINE__, #what, fake_did)))
+static void anew(bool wide, float w, float h) {
+  screen(wide, w, h, wide ? 2 : 3);
+  fake_play(9, 2, 63000);
+  fake_did[0] = 0;
+  frame();
+  run(1);
+  frame();
+}
+static const AzHot *named(const char *name) {
+  frame();
+  int n;
+  const AzHot *all = az_hots(&n);
+  for (int i = n; i--;)
+    if (all[i].label && !strcmp(all[i].label, name)) return all + i;
+  printf("nothing here is called %s\n", name);
+  wrong++;
+  return all;
+}
+static void press(const char *name) {
+  AzRect r = named(name)->r;
+  tap(r.x + r.w / 2, r.y + r.h / 2);
+}
+static void what_is_out_of_sight_cant_be_touched(void) {
+  anew(true, 900, 600);
+  press("IGOR");
+  run(1);
+  AzRect row = named("EARFQUAKE")->r;
+  app.secondary(row.x + 40, row.y + 10);
+  run(1);
+  press("Add to playlist");
+  run(1);
+  int n;
+  frame();
+  const AzHot *all = az_hots(&n), *last = NULL, *first = NULL;
+  for (int i = 0; i < n; i++)
+    if (all[i].what == all[n - 1].what) first = first ?: all + i, last = all + i;
+  float foot = last->r.y + last->r.h, x = first->r.x + 40;
+  tap(x, foot + 20);                                         // under the box
+  run(1);
+  SO(!strstr(fake_did, "add"));
+  SO(!choices_open());
+}
+static void a_choice_is_made_once(void) {
+  anew(true, 1280, 800);
+  press("IGOR");
+  run(1);
+  AzRect row = named("EARFQUAKE")->r;
+  app.secondary(row.x + 40, row.y + 10);
+  run(1);
+  fake_did[0] = 0;
+  AzRect r = named("Play next")->r;
+  tap(r.x + 40, r.y + 10);
+  run(.05);
+  frame();
+  tap(r.x + 40, r.y + 10);
+  run(.5);
+  SO(!strcmp(fake_did, "next "));
+}
+static void a_row_in_the_hand_stays_its_own_song(void) {
+  anew(true, 1280, 800);
+  ui_player(2);
+  run(1);
+  const StreamQueue *q = stream_queue(NULL);
+  uint64_t key = q->context[0].key;
+  uint32_t before = q->up_next_count;
+  stream_release(q);
+  int n, seen = 0;
+  frame();
+  const AzHot *all = az_hots(&n);
+  AzRect r = {};
+  for (int i = 0; i < n; i++)
+    if (all[i].label && !strcmp(all[i].label, "Move") && seen++ == (int)before) r = all[i].r;
+  float x = r.x + r.w / 2, y = r.y + r.h / 2;
+  app.touch(AZ_TOUCH, x, y, now);
+  run(.1);
+  app.touch(AZ_MOVE, x, y + 90, now);
+  frame();
+  stream_next(NULL);                                         // the song before it is over
+  run(.1);
+  frame();
+  app.touch(AZ_MOVE, x, y + 130, now);
+  frame();
+  fake_moved = key;
+  app.touch(AZ_UP, x, y + 130, now);
+  SO(fake_moved == key);
+}
+static void a_record_in_the_hand_leaves_the_next_song_alone(void) {
+  anew(true, 1280, 800);
+  ui_player(0);
+  run(1);
+  AzRect r = named("Record")->r;
+  float x = r.x + r.w * .7f, y = r.y + r.h / 2;
+  app.touch(AZ_TOUCH, x, y, now);
+  for (int i = 1; i < 6; i++) app.touch(AZ_MOVE, x - i * 6, y + i * 18, now), run(.02);
+  stream_next(NULL);
+  run(.1);
+  frame();
+  fake_did[0] = 0;
+  app.touch(AZ_MOVE, x - 50, y + 120, now);
+  app.touch(AZ_UP, x - 50, y + 120, now);
+  SO(!strstr(fake_did, "seek"));
+  run(1);
+  frame();
+  app.touch(AZ_TOUCH, x, y, now);                            // and the next time it can be turned again
+  for (int i = 1; i < 6; i++) app.touch(AZ_MOVE, x - i * 6, y + i * 18, now), run(.02);
+  app.touch(AZ_UP, x - 30, y + 90, now);
+  SO(!strcmp(fake_did, "seek "));
+}
+static void a_search_is_seen_when_it_is_typed_in(void) {
+  anew(true, 1280, 800);
+  press("IGOR");
+  run(1);
+  press("Tyler, The Creator");
+  run(1);
+  SO(pages_open() == 2);
+  app.key('?', false);
+  run(1);
+  SO(pages_open() == 0 && search_on());
+  typed("ty");
+  run(.2);
+  ui_player(0);
+  run(1);
+  fake_did[0] = 0;
+  app.key('\n', false);
+  app.key('r', false);
+  SO(!strcmp(fake_did, "seek ") && player_is_open());
+}
+static void the_bar_opens_wherever_it_is_touched(void) {
+  anew(false, 402, 874);
+  AzRect r = named("Position")->r;
+  tap(200, r.y + r.h / 2 + 6);
+  run(.5);
+  SO(player_is_open());
+}
+static void any_text_can_be_pasted(void) {
+  anew(true, 1280, 800);
+  pasting = stream_id("stream:playlist:1");
+  char *text = strdup("soundtrack");
+  ui_pasted(text);
+  free(text);
+  pasting = stream_id("stream:playlist:1");
+  fake_did[0] = 0;
+  ui_pasted("https://open.spotify.com/track/0123456789012345678901 spotify:track:0123456789012345678902");
+  SO(!strcmp(fake_did, "add "));
+}
+static int check(void) {
+  what_is_out_of_sight_cant_be_touched();
+  a_choice_is_made_once();
+  a_row_in_the_hand_stays_its_own_song();
+  a_record_in_the_hand_leaves_the_next_song_alone();
+  a_search_is_seen_when_it_is_typed_in();
+  the_bar_opens_wherever_it_is_touched();
+  any_text_can_be_pasted();
+  ui_close();
+  printf("the interface: %s, %ld snapshots left over\n", wrong ? "wrong" : "all is as it should be", fake_held);
+  return wrong != 0;
+}
+
 // ---- anything at all
 
 static void play(int n, int seed) {
@@ -623,6 +789,7 @@ int main(int argc, char **argv) {
     az_init(font.bytes, font.length);
     az_system_letters();
     fake_open();
+    if (argc > 1 && !strcmp(argv[1], "check")) return check();
     if (argc > 2 && !strcmp(argv[1], "play")) return play(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 7), 0;
     dev = MTLCreateSystemDefaultDevice();
     queue = [dev newCommandQueue];

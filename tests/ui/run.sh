@@ -1,11 +1,11 @@
 #!/bin/sh
 # The interface without the app: `shots OUT` draws its screens, `records OUT` coloured pressings, `bench` times frames, `window` paces them on this screen, `web` builds it for Chrome into build/web,
-# `play N [SEED]` does N random things under the sanitizers.
+# `check` does what went wrong once; `play N [SEED]` does N random things under the sanitizers.
 set -e
 cd "$(dirname "$0")/../.."
 export ENGINE="${ENGINE:-$PWD/.deps/ui/engine}"
 if [ "$1" = web ]; then exec "$ENGINE/web.sh" build/web "$ENGINE/assets/covers" -Iui -Icore -Itests/ui ui/*.c tests/ui/fake.c tests/ui/web.c; fi
-B=build/ui; S=-O2; [ "$1" = play ] && B=build/ui-play && S="-O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+B=build/ui; S=-O2; case "$1" in play | check) B=build/ui-play && S="-O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined";; esac
 mkdir -p $B; "$ENGINE/build.sh"
 I="-I$ENGINE/src -I$ENGINE/hosts -Iui -Icore -Itests/ui"
 for f in ui/*.c tests/ui/fake.c "$ENGINE"/src/*.c; do o=$B/$(basename "$f").o; all="$all $o"; [ "$o" -nt "$f" ] && [ -z "$(find ui core/stream_core.h "$ENGINE/src" -name '*.h' -newer "$o")" ] || clang -std=gnu23 -g $S -Wall -Wextra $I -c "$f" -o "$o" & jobs="$jobs $!"; done

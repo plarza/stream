@@ -89,6 +89,31 @@ static void feed_close(Feed *f) {
   *f = (Feed){};
 }
 
+static struct { StreamId list; uint64_t key; int n, to; float y, from; bool on; } carried;   // a song on its way to another place in its playlist
+static void pick(Feed *f, int i, bool on_);
+static int place_of(const StreamRows *rows, uint64_t key, int near) {
+  if (rows && near >= 0 && near < (int)rows->count && rows->rows[near].key == key) return near;   // most often nothing moved
+  for (uint32_t i = 0; rows && i < rows->count; i++)
+    if (rows->rows[i].key == key) return (int)i;
+  return -1;
+}
+// The list is another: what was picked still is, wherever it stands now, and so is what is in the hand.
+static void rows_moved(Feed *f, const StreamRows *was) {
+  int n = 0, anchor = was && f->anchor >= 0 && f->anchor < (int)was->count ? place_of(f->rows, was->rows[f->anchor].key, f->anchor) : -1;
+  int *places = f->picked_n ? malloc(sizeof *places * (f->picked_n + 1)) : NULL;
+  for (int i = 0; places && was && i < f->picked_room && i < (int)was->count && n < f->picked_n; i++) {
+    int now = f->picked[i] ? place_of(f->rows, was->rows[i].key, i) : -1;
+    if (now >= 0) places[n++] = now;
+  }
+  picked_clear(f);
+  for (int i = 0; i < n; i++) pick(f, places[i], true);
+  free(places);
+  f->anchor = anchor;
+  if (!carried.on || carried.list != f->id) return;
+  carried.n = place_of(f->rows, carried.key, carried.n);
+  if (carried.n < 0) carried.on = false;
+}
+
 static void feed_look(Feed *f) {
   if (f->head_feed) {
     uint64_t at = stream_page_generation(f->head_feed);
@@ -101,9 +126,10 @@ static void feed_look(Feed *f) {
   uint64_t at = stream_songs_generation(f->songs_feed);
   if (at != f->songs_at || !f->rows) {
     f->songs_at = at;
-    stream_release(f->rows);
+    const StreamRows *was = f->rows;
     f->rows = stream_songs(f->songs_feed);
-    picked_clear(f);
+    rows_moved(f, was);
+    stream_release(was);
   }
 }
 
@@ -360,9 +386,8 @@ static const char *guests(const char *all, const char *owner) {
 }
 
 // A song that is carried to another place in its playlist. The others make way.
-static struct { StreamId list; int n, to; float y, from; bool on; } carried;
 void song_grip(Feed *f, AzPhase phase, int n, float y) {
-  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .n = n, .to = n, .y = y, .from = y, .on = true};
+  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .on = true};
   carried.y = y;
   if (phase < AZ_UP || !carried.on) return;
   carried.on = false;
