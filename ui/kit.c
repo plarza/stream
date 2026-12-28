@@ -141,7 +141,7 @@ float crawl(float x, float y, float w, const char *s, TextStyle t) {
     if (long_ >= rest + go) all[at].from = on.now - rest + .3;
   } else if (long_ >= rest + go) return az_text(x, y, s, within(t, w));
   float by = now < rest ? 0 : (now - rest) * 32;
-  if (by > 0) on.moving = true;
+  if (by > 0) on.slow = true;
   else az_wake_in(rest - now);
   t.flags &= ~(TEXT_CENTER | TEXT_RIGHT);
   if (middle) x -= w / 2;

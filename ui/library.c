@@ -239,7 +239,7 @@ void dancing(float x, float y, Color c, bool playing) {
     float high = 13 * k;
     az_fill((Rect){x - 7 + i * 5.5f, y + 6 - high, 3, high}, 1.5f, c);
   }
-  if (playing) on.moving = true;
+  if (playing) on.slow = true;
 }
 
 // ---- picking rows, in a window

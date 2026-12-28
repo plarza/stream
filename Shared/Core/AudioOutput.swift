@@ -27,6 +27,8 @@ final class AudioOutput {
         self.muted = muted
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
+        // Large pieces, asked for seldom: a twelfth of a second is soon enough for a button.
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(4096.0 / 48000)
         #endif
         listen()
         connect()

@@ -555,7 +555,7 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
     bool here = plays_from(p->it.id, &now);
     Disc d = {p->it.kind == STREAM_ALBUM ? p->it.id : 0, art_of(it), it->title, p->feed->page && p->feed->page->by.name ? p->feed->page->by.name : it->subtitle, feed_count(p->feed)};
     record(front.front, &d, .47f * out, here ? record_turn() : -1.1f * out);
-    if (now) on.moving = true;
+    if (now) on.slow = true;
   }
   az_scene_end();
   float k = ease(in, .3f, 1);

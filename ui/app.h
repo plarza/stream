@@ -30,6 +30,7 @@ typedef struct {
   float px, py;          // the mouse, or -1
   Vec2 sway;             // where the light has moved to
   bool moving;           // something said that it wants another frame
+  bool slow;             // the same, and by itself: a record that turns, colours that drift
   bool covered;          // what is drawn now lies under something else: the mouse isn't on it
 } Screen;
 extern Screen on;

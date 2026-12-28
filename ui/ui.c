@@ -265,8 +265,8 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
 static bool step(float dt, double now) {
   if (!core) return false;
   on.now = now;
-  bool was = on.moving;
-  on.moving = false;
+  bool was = on.moving, slow = on.slow;
+  on.moving = on.slow = false;
   library_frame(false);
   settings_frame();
   bool pull = finger.down && finger.moved, moving = was;
@@ -292,7 +292,9 @@ static bool step(float dt, double now) {
   const StreamPlayer *p = stream_player(core);
   hear_step(dt, p && p->status == STREAM_PLAYING);
   stream_release(p);
-  return moving || on.moving || finger.scrub;
+  moving = moving || on.moving || finger.scrub;
+  az_calm = !moving && !finger.down;
+  return moving || slow || on.slow;
 }
 
 // ---- a finger

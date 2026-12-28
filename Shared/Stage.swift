@@ -2,6 +2,7 @@ import AVKit
 import AzaUI
 import QuartzCore
 import SwiftUI
+import os
 
 /// The interface is C (`ui/`). This makes the view it draws in, and does what only an app can: sheets, folders, sign-ins, covers from the web.
 @MainActor
@@ -16,7 +17,9 @@ final class Stage {
         #else
         let room = AzRoom(great: 4, large: 64, small: 128)
         #endif
-        az_pictures_open(URL.cachesDirectory.appending(path: "network.aza.stream/covers").path, 1 << 30)
+        // A test has covers of its own: what it does is nothing to the ones that are looked at.
+        let caches = AppModel.isTesting ? AppModel.argument("-dataFolder").map { URL(filePath: $0) } : nil
+        az_pictures_open((caches ?? URL.cachesDirectory).appending(path: "network.aza.stream/covers").path, 1 << 30)
         let font = NSData(contentsOf: Bundle.main.url(forResource: "SF", withExtension: "ttf")!)!
         _ = Unmanaged.passRetained(font)   // read for as long as the app runs
         az_init(font.bytes, font.length)
@@ -182,12 +185,15 @@ final class Stage {
         }
     }
 
+    /// The network or the battery is to be spared, or nobody is looking: then covers are only fetched as they are seen.
+    private nonisolated static let spares = OSAllocatedUnfairLock(initialState: false)
+    nonisolated static func spare(_ on: Bool) { spares.withLock { $0 = on } }
     /// Every cover of the library, made ready while nothing else is to be done: so that none is waited for the first time it comes into sight.
     private nonisolated static func ahead(after seconds: Double) {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
             // The first of them only: more would be most of what the disk may keep, and push out what is looked at.
             var art = [CChar](repeating: 0, count: 512), i: Int32 = 0
-            while i < 128 {
+            while i < 128, !spares.withLock({ $0 }) {
                 az_lock()
                 let more = ui_cover_at(i, &art)
                 az_unlock()

@@ -139,7 +139,7 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
     words.at = arriving || fabsf(to - words.at) > r.h * 2 ? to : toward(words.at, to, dt, 7);   // it opens on the line that is sung
   }
   if (playing && l->sync != STREAM_UNSYNCED) {
-    if (now >= 0 && l->lines[now].word_count) on.moving = true;
+    if (now >= 0 && l->lines[now].word_count) on.slow = true;
     else if (now + 1 < lines_n) az_wake_in(fmaxf(.01f, (l->lines[now + 1].start_ms - ms) / 1000.f));
   }
   static float glow[MOST_LINES];
@@ -449,7 +449,7 @@ static void draw_colours(const StreamPlayer *p, Cover c, float dark, Color how) 
   for (int i = 0; i < HEARD_BANDS; i++) loud[i / 12] += h->band[i] / 12;
   loud[4] = h->kick;
   az_wash((Rect){0, 0, on.w, on.h}, c.layer, c.color, fmodf(h->flow * .25f, 2 * PI), fade(how, dark * c.in), 0, loud);
-  if (p->status == STREAM_PLAYING) on.moving = true;
+  if (p->status == STREAM_PLAYING) on.slow = true;
 }
 
 static void feet(float x0, float x1, float y, float size, float v) {   // the row under the controls
@@ -654,7 +654,7 @@ bool player_step(float dt, bool finger) {
   if (speed < .004f && !playing) speed = 0;
   turn = fmodf(turn - speed * dt, 2 * PI);
   bool words_seen = in_.at > .4f ? mode == PLAYER_LYRICS : beside.to > 0 && beside_has == PLAYER_LYRICS, queue_seen = in_.at > .4f ? mode == PLAYER_QUEUE : beside.to > 0 && beside_has == PLAYER_QUEUE;
-  if (in_.at > .4f) moving |= speed > 0;
+  if (in_.at > .4f) on.slow |= speed > 0;
   if (words_seen) moving |= on.now - words_left < 4 && scroll_step(&words, words_end, dt);
   if (queue_seen) moving |= scroll_step(&queue_, queue_end(), dt);
   return moving || grip.on;

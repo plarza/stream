@@ -29,12 +29,18 @@ final class Life {
                 self.costs = metered
                 guard online, let core = self.model.core else { return }
                 stream_set_metered(core, self.spares)
+                Stage.spare(self.spares)
                 self.sayBattery()
                 self.awake()
             }
         }
         #if os(iOS)
         UIDevice.current.isBatteryMonitoringEnabled = true
+        for (name, away) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                Task { @MainActor in Stage.spare(away || self.spares) }
+            }
+        }
         NotificationCenter.default.addObserver(forName: UIDevice.batteryStateDidChangeNotification, object: nil, queue: nil) { _ in
             Task { @MainActor in self.sayBattery() }
         }
@@ -43,6 +49,7 @@ final class Life {
         NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: nil) { _ in
             Task { @MainActor in
                 if let core = self.model.core { stream_set_metered(core, self.spares) }
+                Stage.spare(self.spares)
             }
         }
         network.start(queue: .global(qos: .utility))
