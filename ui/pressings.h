@@ -39,29 +39,30 @@
   {"spotify:album:21xp7NdU1ajmO1CX0w2Egd", VINYL_MARBLE, 0x1b4d7c, 0x0b1e36, 0x2f73a8, "@051"},  // Black Country, Ants From Up There
   {"spotify:album:2QRedhP5RmKJiJ1i8VgDGR", VINYL_SOLID, 0x0b0b0c, 0, 0, "@052"},  // Playboi Carti, Whole Lotta Red
   {"spotify:album:6idVoBWP2mt1qoMtASm3gc", VINYL_CLEAR, 0xb3121c, 0, 0, NULL},  // Denzel Curry, TA13OO
-  {"spotify:album:21b4cDNse2AMpj94ykfuON", VINYL_SPLATTER, 0xe85d1a, 0x0b0b0c, 0x0b0b0c, NULL},  // Jane Remover, Revengeseekerz
+  {"spotify:album:0fSfkmx0tdPqFYkJuNX74a", VINYL_SOLID, 0xf3f2ee, 0, 0, NULL},  // Playboi Carti, MUSIC
+  {"spotify:album:21b4cDNse2AMpj94ykfuON", VINYL_SPLATTER, 0xc9d613, 0x14110c, 0xa3142a, "@057"},  // Jane Remover, Revengeseekerz
   {"spotify:album:1qSS0T6Ffrb3rFVpizzOuk", VINYL_CLEAR, 0xe6eef2, 0, 0, NULL},  // underscores, U
-  {"spotify:album:6dVIqQ8qmQ5GBnJ9shOYGE", VINYL_SOLID, 0x1f4fa3, 0, 0, NULL},  // Radiohead, OK Computer
+  {"spotify:album:6dVIqQ8qmQ5GBnJ9shOYGE", VINYL_SOLID, 0x1f4fa3, 0, 0, "@062"},  // Radiohead, OK Computer
   {"spotify:album:5b9hPhc9GlIEI3uAe81Rkr", VINYL_SOLID, 0xb3121b, 0, 0, NULL},  // Internet Girl, ROLE MODEL (DELUXE VERSION)
   {"spotify:album:3u20OXh03DjCUzbf8XcGTq", VINYL_SOLID, 0xf5f5f0, 0, 0, NULL},  // JPEGMAFIA, SCARING THE HOES
   {"spotify:album:5n1GSzC1Reao29ScnpLYqp", VINYL_CLEAR, 0xe6eef2, 0, 0, NULL},  // Kodak Black, Dying to Live
   {"spotify:album:6MH3CAXp8AN8ELrbex18dM", VINYL_CLEAR, 0x3b6fd1, 0, 0, NULL},  // Have A Nice Life, Deathconsciousness
   {"spotify:album:1SP3FfoB74hoginJJAom6J", VINYL_CLEAR, 0x3b6fd1, 0, 0, NULL},  // Have A Nice Life, Deathconsciousness
-  {"spotify:album:4eLPsYPBmXABThSJ821sqY", VINYL_CLEAR, 0x228b22, 0, 0, NULL},  // Kendrick Lamar, DAMN.
+  {"spotify:album:4eLPsYPBmXABThSJ821sqY", VINYL_SOLID, 0x0b0b0c, 0, 0, "@068"},  // Kendrick Lamar, DAMN.
   {"spotify:album:3SpBlxme9WbeQdI9kx7KAV", VINYL_SOLID, 0xf2a7c3, 0, 0, NULL},  // Drake, Certified Lover Boy
   {"spotify:album:4inXqcdjG79gV4m2mU8dQh", VINYL_SOLID, 0xf2c200, 0, 0, NULL},  // JPEGMAFIA, LP!
   {"spotify:album:6cwZdsIawCaF4Ukh7KV24l", VINYL_SOLID, 0xc8102e, 0, 0, NULL},  // Lucy Bedroque, c
   {"spotify:album:3OxfaVgvTxUTy7276t7SPU", VINYL_CLEAR, 0xe8eef2, 0, 0, NULL},  // The Weeknd, Hurry Up Tomorrow
   {"spotify:album:4oGLasNzQCSK6V3A8ssVKY", VINYL_SOLID, 0xf5d000, 0, 0, NULL},  // bbno$, bag or die
-  {"spotify:album:7aPolrSqVawIhC7iTo2b5F", VINYL_MARBLE, 0xc2185b, 0x2e8b57, 0x7e0f3b, NULL},  // Grimes, Visions
-  {"spotify:album:3HED2IUaNSnbOe88a7ZdwM", VINYL_MARBLE, 0xc2185b, 0x2e8b57, 0x7e0f3b, NULL},  // Grimes, Visions
-  {"spotify:album:5B6XfyHHYawyLkEvNvhSPh", VINYL_CLEAR, 0xb5371f, 0, 0, NULL},  // Empire Of The Sun, Walking On A Dream (10th Anniversary Edition)
+  {"spotify:album:7aPolrSqVawIhC7iTo2b5F", VINYL_MARBLE, 0xc2185b, 0x2e8b57, 0x7e0f3b, "@080"},  // Grimes, Visions
+  {"spotify:album:3HED2IUaNSnbOe88a7ZdwM", VINYL_MARBLE, 0xc2185b, 0x2e8b57, 0x7e0f3b, "@080"},  // Grimes, Visions
+  {"spotify:album:5B6XfyHHYawyLkEvNvhSPh", VINYL_RING, 0xf0b429, 0xc2260f, 0, "@081"},  // Empire Of The Sun, Walking On A Dream (10th Anniversary Edition)
   {"spotify:album:14GQWg82zeDJgF5ODC2vcu", VINYL_CLEAR, 0xe8eef2, 0, 0, NULL},  // Edward Skeletrix, Body of Work
   {"spotify:album:59pGTYofVrG2K6Q12h7gm0", VINYL_SOLID, 0x9b1b30, 0, 0, NULL},  // Kevin Abstract, Blush
   {"spotify:album:1aUFNUsjLeUwhJZjBZpoKa", VINYL_SOLID, 0x9b1b30, 0, 0, NULL},  // Kevin Abstract, Blush
   {"spotify:album:4FftCsAcXXD1nFO9RFUNFO", VINYL_SOLID, 0x1f4e8c, 0, 0, NULL},  // Bad Bunny, nadie sabe lo que va a pasar mañana
   {"spotify:album:4HTy9WFTYooRjE9giTmzAF", VINYL_MARBLE, 0x2a8fb5, 0x7fd6e0, 0x1b5c75, NULL},  // Magdalena Bay, Imaginal Disk
-  {"spotify:album:0U28P0QVB1QRxpqp5IHOlH", VINYL_SOLID, 0xf5f5f0, 0, 0, NULL},  // Tyler, CHROMAKOPIA
+  {"spotify:album:0U28P0QVB1QRxpqp5IHOlH", VINYL_SOLID, 0x0b6b57, 0, 0, "@092"},  // Tyler, CHROMAKOPIA
   {"spotify:album:1Uwd64LlYKeBEVpZ4civSQ", VINYL_SOLID, 0xc0c0c0, 0, 0, NULL},  // fakemink, Terrified .
   {"spotify:album:1jXYc5gip5tqCTDOotfY5L", VINYL_SOLID, 0x7ddc3c, 0, 0, NULL},  // Yeat, 2093
   {"spotify:album:0RXsRwX4iMCKkSFPoSs8Go", VINYL_SOLID, 0xff5f1f, 0, 0, NULL},  // McKinley Dixon, Magic, Alive!
@@ -70,11 +71,11 @@
   {"spotify:album:7J84ixPVFehy6FcLk8rhk3", VINYL_SPLIT, 0xc0202a, 0x2a4fb5, 0, NULL},  // Grimes, Art Angels
   {"spotify:album:6Y6XreGMhHRm3FIqHYjGXF", VINYL_SPLATTER, 0x6a2c91, 0xf2f2f2, 0xf2f2f2, NULL},  // Feng, Weekend Rockstar
   {"spotify:album:5Zcfw8EsPjQBJZhA0EbcyM", VINYL_MARBLE, 0xf0f0f0, 0xf6f6f6, 0x9c9c9c, NULL},  // Calvin Harris, Ready For The Weekend
-  {"spotify:album:7Et3bSTLLqdABO1qCxUplS", VINYL_SPLIT, 0xc0c0c0, 0xe8eef2, 0, NULL},  // ScHoolboy Q, Oxymoron (Deluxe)
-  {"spotify:album:6trNtQUgC8cgbWcqoMYkOR", VINYL_SOLID, 0xf2c94c, 0, 0, NULL},  // Post Malone, beerbongs & bentleys
-  {"spotify:album:733e1ZfktLSwj96X5rsMeE", VINYL_SOLID, 0xb5121b, 0, 0, NULL},  // Lil Uzi Vert, Luv Is Rage 2
-  {"spotify:album:0zicd2mBV8HTzSubByj4vP", VINYL_SOLID, 0xb5121b, 0, 0, NULL},  // Lil Uzi Vert, Luv Is Rage 2
-  {"spotify:album:3aCgwe5qLgEK6S3N5FAVym", VINYL_SPLIT, 0xd7263d, 0xff7eb6, 0, NULL},  // Slayyyter, STARFUCKER (Deluxe)
+  {"spotify:album:7Et3bSTLLqdABO1qCxUplS", VINYL_SPLATTER, 0xe9ebea, 0x15110f, 0x15110f, "@122"},  // ScHoolboy Q, Oxymoron (Deluxe)
+  {"spotify:album:6trNtQUgC8cgbWcqoMYkOR", VINYL_SOLID, 0xe3d400, 0, 0, "@124"},  // Post Malone, beerbongs & bentleys
+  {"spotify:album:733e1ZfktLSwj96X5rsMeE", VINYL_CLEAR, 0xd5d9dd, 0, 0, "@127"},  // Lil Uzi Vert, Luv Is Rage 2
+  {"spotify:album:0zicd2mBV8HTzSubByj4vP", VINYL_CLEAR, 0xd5d9dd, 0, 0, "@127"},  // Lil Uzi Vert, Luv Is Rage 2
+  {"spotify:album:3aCgwe5qLgEK6S3N5FAVym", VINYL_SPLIT, 0xd7263d, 0xff7eb6, 0, "@129"},  // Slayyyter, STARFUCKER (Deluxe)
   {"spotify:album:478zqPLfhIqeaB91EEnHLa", VINYL_MARBLE, 0x9fd3f0, 0x2b4c8c, 0x67899c, NULL},  // Rochelle Jordan, 1021
   {"spotify:album:7fd7SEK25VS3gJAUgSwL6y", VINYL_SOLID, 0xb3202a, 0, 0, NULL},  // Migos, Culture II
   {"spotify:album:3uyOwJu4r3yroAkFywNFM3", VINYL_SOLID, 0xf4f4f2, 0, 0, NULL},  // Migos, Culture III
@@ -85,13 +86,14 @@
   {"spotify:album:1jkEEeWKAJiR0LQyOvtM7b", VINYL_SOLID, 0xff69b4, 0x8a2be2, 0x2e8b57, NULL},  // North West, N0rth4evr
   {"spotify:album:11sziv4CtA3MrrMv5Q1TTA", VINYL_SOLID, 0xf5f5f5, 0, 0, NULL},  // PARTYNEXTDOOR, PARTYNEXTDOOR TWO
   {"spotify:album:1xwhNJCfTwuRia7Cpo7IbJ", VINYL_SOLID, 0xf5f5f5, 0, 0, NULL},  // PARTYNEXTDOOR, PARTYNEXTDOOR TWO
-  {"spotify:album:4DM34NuOlqu5S8PZAje4iF", VINYL_SOLID, 0x6b3fa0, 0, 0, NULL},  // Fetty Wap, Fetty Wap (Deluxe)
+  {"spotify:album:4DM34NuOlqu5S8PZAje4iF", VINYL_SOLID, 0x6b3fa0, 0, 0, "@155"},  // Fetty Wap, Fetty Wap (Deluxe)
   {"spotify:album:6deiaArbeoqp1xPEGdEKp1", VINYL_SOLID, 0x6a2c91, 0, 0, NULL},  // Red Hot Chili Peppers, By the Way (Deluxe Edition)
-  {"spotify:album:0e35TENSTAVVkaHlVEsTtz", VINYL_SPLATTER, 0xe8f1f2, 0xff4fa3, 0xff4fa3, NULL},  // Slayyyter, Slayyyter
+  {"spotify:album:0e35TENSTAVVkaHlVEsTtz", VINYL_SPLATTER, 0xe9ecec, 0xf2607a, 0xf2607a, "@161"},  // Slayyyter, Slayyyter
   {"spotify:album:4xIUXkQHnrtQN2x1C7Ls1V", VINYL_CLEAR, 0xc8102e, 0, 0, NULL},  // Ledbyher, WHAT’S THE REASON?
-  {"spotify:album:6GjwtEZcfenmOf6l18N7T7", VINYL_SOLID, 0xb01e23, 0, 0, NULL},  // Radiohead, Kid A
-  {"spotify:album:4zyqNfmTrnvUejh8M1IEh9", VINYL_SOLID, 0xf5f5f5, 0, 0, NULL},  // Grimes, Miss Anthropocene (Deluxe Edition)
-  {"spotify:album:5lOFvOWAdy9G6p44noRILU", VINYL_CLEAR, 0x7ed957, 0, 0, NULL},  // Slipknot, Slipknot
-  {"spotify:album:2dL9Q5AtIv4Rw1L6lKcIUc", VINYL_CLEAR, 0x7ed957, 0, 0, NULL},  // Slipknot, Slipknot
+  {"spotify:album:1ay9Z4R5ZYI2TY7WiDhNYQ", VINYL_SOLID, 0x0b0b0c, 0, 0, "@165"},  // David Bowie, David Bowie (aka Space Oddity) [2015 Remaster]
+  {"spotify:album:6GjwtEZcfenmOf6l18N7T7", VINYL_SOLID, 0xb01e23, 0, 0, "@166"},  // Radiohead, Kid A
+  {"spotify:album:4zyqNfmTrnvUejh8M1IEh9", VINYL_SOLID, 0xcf1f3a, 0, 0, "@169"},  // Grimes, Miss Anthropocene (Deluxe Edition)
+  {"spotify:album:5lOFvOWAdy9G6p44noRILU", VINYL_SOLID, 0xf2ec74, 0, 0, "@170"},  // Slipknot, Slipknot
+  {"spotify:album:2dL9Q5AtIv4Rw1L6lKcIUc", VINYL_SOLID, 0xf2ec74, 0, 0, "@170"},  // Slipknot, Slipknot
   {"spotify:album:1qeXFTaqknEjieQD8my4Hr", VINYL_CLEAR, 0x3a7bd5, 0, 0, "ffffff 111111"},  // Clams Casino, Instrumentals
   {NULL, VINYL_SOLID, 0, 0, 0, NULL},
