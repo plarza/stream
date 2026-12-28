@@ -470,6 +470,7 @@ void scroll_to(Scroll *s, float to) {
 }
 
 void scroll_wheel(Scroll *s, AzWheel how, float dy, float end) {
+  if (dy) on.moving = true;                                   // by a hand: all the frames there are
   s->goes = false;
   if (how == AZ_NOTCH) {                                      // a wheel that clicks: each click a push
     s->speed = clampf(s->speed + dy * 90, -6000, 6000);

@@ -361,11 +361,13 @@ void settings_link(const char *text) {
   dirty = true;
 }
 void settings_open(const char *p) {
+  finger_ends();
   az_type_end();
   az_menu_open("", "Settings");
   if (p && *p) az_menu_open(p, p);
 }
 void name_playlist(StreamId rename, const StreamList *songs, bool import) {
+  finger_ends();
   if (import) {
     az_menu_open("import", "Import playlist");
     return;

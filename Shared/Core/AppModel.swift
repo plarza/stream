@@ -168,6 +168,7 @@ final class AppModel {
             nowPlaying?.update(player)
         }
         if !Self.isTesting, life == nil { life = Life(self) }
+        life?.tellAll()
         watchFolders()
         if !launched {
             launched = true

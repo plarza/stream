@@ -293,7 +293,9 @@ static bool step(float dt, double now) {
   hear_step(dt, p && p->status == STREAM_PLAYING);
   stream_release(p);
   moving = moving || on.moving || finger.scrub;
-  az_calm = !moving && !finger.down;
+  static double lively;                                       // between two pushes of a wheel nothing moves, and it isn't over
+  if (moving || finger.down || now < lively) lively = now;
+  az_calm = now - lively > .25;
   return moving || slow || on.slow;
 }
 
@@ -576,6 +578,7 @@ static bool can_drop(StreamId playlist) { return !strncmp(stream_text(playlist),
 static void lift_load(void) {
   AzHot h = finger.on;
   Feed *f = page_feed();
+  if (thing_key(h.what, h.n) != finger.key) return;           // another stands there by now
   int n;
   const StreamItem *all = shelf(&n), *it = h.what == H_ITEM && h.n < n ? all + h.n : h.what == H_FOUND ? search_item(h.n) : h.what == H_RELEASE ? page_release_item(h.n) : NULL;
   const StreamTrack *t = h.what == H_ROW && f ? feed_track(f, h.n) : NULL;
@@ -650,6 +653,7 @@ static void touch(AzPhase phase, float x, float y, double t) {
   if (on.wide && !seeing_cover() && finger.on.what != H_GRIP && finger.on.what != H_SONG_GRIP && finger.on.what != H_VOLUME && !finger.scrub) {
     // A click is where it is let go of, however long and shaky it was.
     if (!finger.carries && phase == AZ_MOVE && hypotf(x - finger.x0, y - finger.y0) > SLACK && !finger.slid) finger.slid = true, lift_load();
+    bool goes_ = finger.carries == 2 && song_goes_to() >= 0 && song_goes_to() != finger.on.n;
     if (finger.carries == 2) song_grip(open_feed(), phase == AZ_UP && x > on.page ? AZ_GONE : phase, finger.on.n, x > on.page ? finger.y0 : y, finger.on.r.h);
     finger.x = x;
     finger.y = y;
@@ -659,7 +663,7 @@ static void touch(AzPhase phase, float x, float y, double t) {
     finger.carries = 0;
     const AzHot *there = az_hot_at(x, y);
     bool same = there && there->what == finger.on.what && there->n == finger.on.n && thing_key(there->what, there->n) == finger.key;
-    if (phase == AZ_UP && same && !(carried_ == 2 && fabsf(y - finger.y0) > finger.on.r.h)) did_last = there->what, act(*there, y);
+    if (phase == AZ_UP && same && !goes_) did_last = there->what, act(*there, y);
     else if (phase == AZ_UP && carried_) drop_load(x, y);
     return;
   }
@@ -729,6 +733,10 @@ static void touch(AzPhase phase, float x, float y, double t) {
   if (h && h->what == finger.on.what && h->n == finger.on.n) act(*h, y);
 }
 
+void finger_ends(void) {
+  if (finger.down) touch(AZ_GONE, finger.x, finger.y, finger.last);
+}
+
 static void pinch(AzPhase phase, float scale, float x, float y) {
   if (!core) return;
   if (finger.down) touch(AZ_GONE, finger.x, finger.y, finger.last);   // two fingers: the one before let go
@@ -738,12 +746,14 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
 
 // Two fingers to the right go back.
 static bool goes_back(AzWheel how, float dx, float dy) {
-  static float side;
+  static float side, down;
   static bool other;                                          // up or down, or done already
-  if (how == AZ_LIFTED || how == AZ_STILL) return side = 0, other = false;
+  if (how == AZ_LIFTED || how == AZ_STILL) return side = down = 0, other = false;
   if (how != AZ_FINGERS || other) return false;
-  if (!side && fabsf(dy) >= fabsf(dx)) return other = dy != 0, false;
   side += dx;
+  down += dy;
+  if (fabsf(side) + fabsf(down) < 8) return false;            // not to be told yet
+  if (fabsf(side) < fabsf(down) * 1.5f) return other = true, false;
   if (side > -72) return true;
   other = true;
   if (page_is_open() || player_is_open()) key(27, false);

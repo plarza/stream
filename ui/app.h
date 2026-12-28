@@ -117,6 +117,7 @@ enum {
 bool over(Rect r);                                            // the mouse is on it
 void about_to(StreamId song, bool touched);                   // it is under the mouse, or under a finger: so that it plays at once
 bool under_mouse(int what, int n);                            // it is what a click would find
+void finger_ends(void);                                       // whatever it was doing: something else takes the screen
 bool pressed(int what, int n);                                // the finger is
 // ---- a phone's screens are cards. One comes out of what was touched, goes with the finger that pulls it, and goes back there; what is under it steps back.
 typedef struct { Spring x, y; float fx, fy; } Held;           // by a finger that came down at fx, fy

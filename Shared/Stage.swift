@@ -65,6 +65,9 @@ final class Stage {
             }
             #endif
             host.fill(with: v)
+            #if os(macOS)
+            fit()
+            #endif
         }
         ui_volume(Float(AppModel.shared.volume))
         Self.ahead(after: 4)
@@ -333,6 +336,12 @@ final class Stage {
         window.contentMinSize = least
         let size = window.contentView?.frame.size ?? now
         if size.width < least.width || size.height < least.height { window.setContentSize(CGSize(width: max(size.width, least.width), height: max(size.height, least.height))) }
+        // It grows to the right and down: back onto the screen with it.
+        guard let seen = window.screen?.visibleFrame, !window.styleMask.contains(.fullScreen) else { return }
+        var frame = window.frame
+        frame.origin.x = max(min(frame.minX, seen.maxX - frame.width), seen.minX)
+        frame.origin.y = min(max(frame.minY, seen.minY), seen.maxY - frame.height)
+        if size.width < least.width || size.height < least.height, frame.origin != window.frame.origin { window.setFrame(frame, display: true) }
     }
 
     private func pick(several: Bool, _ then: @escaping ([String]) -> Void) {

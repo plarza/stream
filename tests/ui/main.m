@@ -1421,6 +1421,13 @@ static void the_player_comes_up_with_the_finger(void) {
   app.touch(AZ_TOUCH, 150, 820, now), moves(150, 820, 0, -16, 12), app.touch(AZ_UP, 150, 628, now), go(1);
   SO(player_is_open() && player_in() > .99f);
 }
+static void what_opens_ends_what_the_finger_did(void) {
+  phone();
+  app.touch(AZ_TOUCH, 150, 820, now), moves(150, 820, 0, -8, 30);
+  ui_settings(""), go(1);
+  app.touch(AZ_UP, 150, 580, now), app.key(27, false), go(1.5);
+  SO(player_in() < .01f || player_in() > .99f);
+}
 static void a_song_is_only_moved_through_on_purpose(void) {
   phone();
   ui_player(0), go(1.5);
@@ -1532,6 +1539,10 @@ static void a_song_is_dragged_to_its_place_and_to_the_queue(void) {
   *fake_did = 0;
   app.touch(AZ_TOUCH, r.x + 200, r.y + 20, now), moves(r.x + 200, r.y + 20, 0, 10, 13), go(.1), app.touch(AZ_UP, r.x + 200, r.y + 150, now), go(.4);
   SO(strstr(fake_did, "move") && !strstr(fake_did, "play"));
+  r = nth(H_ROW, 2).r;                                        // a little way is a move too, and no click
+  *fake_did = 0;
+  app.touch(AZ_TOUCH, r.x + 200, r.y + 20, now), moves(r.x + 200, r.y + 20, 0, 3, 10), go(.1), app.touch(AZ_UP, r.x + 200, r.y + 50, now), go(.4);
+  SO(strstr(fake_did, "move") && !strstr(fake_did, "play"));
   ui_beside(2), go(1);
   r = nth(H_ROW, 2).r;
   *fake_did = 0;
@@ -1631,6 +1642,10 @@ static void the_end_of_a_list_gives_way(void) {
   SO(page_scroll()->at < -20);
   app.wheel(AZ_LIFTED, 0, 0, 900, 400), go(1);
   SO(fabsf(page_scroll()->at) < 1);
+  app.wheel(AZ_FINGERS, -1, 0, 900, 400), run(1 / 60.0);      // a little to the side at first, and then down
+  for (int i = 0; i < 10; i++) app.wheel(AZ_FINGERS, 0, 20, 900, 400), run(1 / 60.0);
+  SO(page_scroll()->at > 150 && !az_calm);
+  app.wheel(AZ_LIFTED, 0, 0, 900, 400), app.key('H', false), go(1);
   for (int i = 0; i < 10; i++) app.wheel(AZ_FINGERS, -12, 0, 900, 400), run(1 / 60.0);   // two fingers to the right
   app.wheel(AZ_LIFTED, 0, 0, 900, 400), go(1);
   SO(!page_is_open());
@@ -1651,6 +1666,7 @@ static int check(void) {
   a_touch_that_is_taken_away_lets_go_of_nothing();
   the_side_of_the_screen_leads_back();
   the_player_comes_up_with_the_finger();
+  what_opens_ends_what_the_finger_did();
   a_song_is_only_moved_through_on_purpose();
   words_stay_where_they_are_touched();
   what_is_looked_for_stays_above_the_keys();

@@ -56,6 +56,11 @@ final class Life {
         watchAccount()
     }
 
+    /// To a core that was just opened: it begins knowing nothing of this.
+    func tellAll() {
+        if let core = model.core { stream_set_metered(core, spares) }
+        sayBattery()
+    }
     private func sayBattery() {
         #if os(iOS)
         if let core = model.core { stream_set_on_battery(core, UIDevice.current.batteryState != .charging && UIDevice.current.batteryState != .full) }

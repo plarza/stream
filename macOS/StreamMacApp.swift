@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The Mac's window, menus and menu bar card. All plain AppKit, so that the window is there, whole, a tenth of a second after the app is opened.
 @main @MainActor
-final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSPopoverDelegate {
+final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation, NSPopoverDelegate {
     static let shared = MacApp()
     static func main() {
         // The library and the GPU open while the system says hello to its window server, which takes longer than both.
@@ -227,7 +227,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         playback.submenu?.delegate = self
         let named = Dictionary(uniqueKeysWithValues: (playback.submenu?.items ?? []).map { ($0.title, $0) }.filter { !$0.0.isEmpty })
         (shuffle, again, lyrics, queue) = (named["Shuffle"], named["Repeat"], named["Lyrics"], named["Queue"])
-        ofWhatPlays = Set(["Play", "Next", "Previous", "Shuffle", "Repeat", "Now Playing"].compactMap { named[$0]?.tag })
+        ofWhatPlays = Set(["Next", "Previous", "Shuffle", "Repeat", "Now Playing"].compactMap { named[$0]?.tag })
         bar.items = [
             submenu("Stream", [
                 its("About Stream", "orderFrontStandardAboutPanel:"), .separator(), item("Settings…", ",") { stage.tell { ui_settings("") } }, .separator(), services, .separator(),
