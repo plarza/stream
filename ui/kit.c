@@ -145,6 +145,7 @@ typedef struct {
   SlotState state;
   uint32_t seen;
   double asked, born;
+  bool stale;              // the one on its way isn't it any more
   bool soon;                                                  // it was here before, and comes within a frame
   Color color;
 } Slot;
@@ -213,6 +214,7 @@ void cover_soon(const char *art, float points) {
 void ui_pictured(int layer, const char *art, const Color *color) {
   Slot *s = slot_at(layer);
   if (s->key != stream_id(art)) return;
+  if (s->stale) return (void)(*s = (Slot){});
   s->state = color ? HERE : NONE;
   // What comes as soon as it is wanted is simply there.
   s->born = frame_no < 4 || on.now - s->asked < 1 / 24.0 ? 0 : on.now;
@@ -229,7 +231,8 @@ void cover_again(const char *art) {
   uint64_t key = stream_id(art);
   for (int s = 0; s < SIZES; s++)
     for (int i = 0; i < MOST; i++)
-      if (slots[s][i].key == key) slots[s][i] = (Slot){};
+      if (slots[s][i].key == key && slots[s][i].state == ASKED) slots[s][i].stale = true;   // it comes first, and is asked for again then
+      else if (slots[s][i].key == key) slots[s][i] = (Slot){};
 }
 void covers_frame(void) { frame_no++; }
 

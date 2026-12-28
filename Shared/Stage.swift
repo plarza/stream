@@ -180,8 +180,9 @@ final class Stage {
     /// Every cover of the library, made ready while nothing else is to be done: so that none is waited for the first time it comes into sight.
     private nonisolated static func ahead(after seconds: Double) {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+            // The first of them only: more would be most of what the disk may keep, and push out what is looked at.
             var art = [CChar](repeating: 0, count: 512), i: Int32 = 0
-            while true {
+            while i < 128 {
                 az_lock()
                 let more = ui_cover_at(i, &art)
                 az_unlock()

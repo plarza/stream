@@ -413,7 +413,10 @@ void search_wheel(AzWheel how, float dy) { scroll_wheel(&list, how, dy, end()); 
 void search_open(int n) {
   const StreamItem *it = search_item(n);
   if (!it) return;
-  stream_pick(core, it);
+  StreamItem picks = *it;
+  const char *by = !*query && place == MOST_PLAYED ? strstr(it->subtitle, "  ·  ") : NULL;   // how often it was played is of today
+  if (!*query && place == MOST_PLAYED) picks.subtitle = by ? by + strlen("  ·  ") : "";
+  stream_pick(core, &picks);
   if (it->kind == STREAM_TRACK) {
     stream_play_item(core, it->id, false, answered, NULL);
     return;

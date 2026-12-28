@@ -866,6 +866,116 @@ static void a_song_kept_back_for_one_it_doesnt_go_with_loses_nothing(void) {
   changed_often(44100, "drums 118 2300", "drums 98 3100", 1);
 }
 
+// What it was changed to and back from leaves no trace: what is heard is what is shown, and is next in the queue.
+static void a_song_taken_out_again_isnt_heard(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[4] = {drums_of("drums 100 900", "One", 1), drums_of("drums 118 2300", "Other", 5), drums_of("drums 98 3100", "Third", 7), drums_of("drums 111 4100", "Fourth", 9)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, songs, 2);                                      // not mixed: one straight after the other
+  stream_playing_seek(fake->playing, DRUMS_MS - 4000);
+  aza_sleep(NULL, 256);
+  hear_slowly(fake, &ear, 44100);
+  stream_playing_play_next(fake->playing, &songs[2], 1);
+  aza_sleep(NULL, 128);
+  const StreamQueue *queue = aza_look(stream_playing_queue(fake->playing));
+  uint64_t key = 0;
+  for (uint32_t i = 0; i < queue->up_next_count; i++) key = queue->up_next[i].key;
+  aza_snap_drop(queue);
+  CHECK(key);
+  stream_playing_remove(fake->playing, &key, 1);
+  stream_playing_play_next(fake->playing, &songs[3], 1);
+  hear_slowly(fake, &ear, 44100 * 5);
+  UNTIL(plays(fake, "drums 111 4100"));
+  CHECK(much_of(&ear, 3100, 0) < 0.002);
+  CHECK(much_of(&ear, 4100, 44100 * 4) > 0.005);
+  free(ear.items);
+  let_go(songs, 4);
+  fake_free(fake);
+}
+
+static void a_queue_changed_while_two_play_together_changes_where_the_second_takes_over(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "Other", 5), drums_of("drums 98 3100", "Third", 7)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_set_mixing(fake->playing, true);
+  play(fake, songs, 2);
+  stream_playing_seek(fake->playing, DRUMS_MS - 50000);
+  aza_sleep(NULL, 32);
+  // Until the second can be heard under the first.
+  while (ear.count < 44100 * 30 || (much_of(&ear, 2300, ear.count - 8192) < 0.001 && ear.count < 44100 * 50)) hear_slowly(fake, &ear, 4096);
+  CHECK(plays(fake, "drums 100 900"));
+  size_t changed = ear.count;
+  stream_playing_play_next(fake->playing, &songs[2], 1);
+  while (!plays(fake, "drums 98 3100") && ear.count < changed + 44100 * 12) hear_slowly(fake, &ear, 2048);
+  CHECK(plays(fake, "drums 98 3100"));
+  // The first is there to that moment: two more of its beats at the least.
+  CHECK(much_of(&ear, 900, changed + 44100 / 2) > 0.004);
+  free(ear.items);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void sleep_is_forgotten_when_it_should_be(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[2] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "Other", 5)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_set_mixing(fake->playing, true);
+  play(fake, songs, 2);
+  hear_slowly(fake, &ear, 4096);
+  // It would have slept while it was paused: that's over.
+  stream_playing_sleep_in(fake->playing, 64);
+  stream_playing_pause(fake->playing);
+  aza_sleep(NULL, 128);
+  stream_playing_resume(fake->playing);
+  aza_sleep(NULL, 64);
+  CHECK_INT(state(fake).status, STREAM_PLAYING);
+  CHECK_INT(state(fake).sleeps_at, 0);
+  // Set when the mix was ready: the song is heard to its end after all, and alone.
+  stream_playing_seek(fake->playing, DRUMS_MS - 42000);
+  aza_sleep(NULL, 512);
+  ear.count = 0;
+  hear_slowly(fake, &ear, 44100 * 8);
+  stream_playing_sleep_in(fake->playing, STREAM_AFTER_SONG);
+  hear_slowly(fake, &ear, 44100 * 34 - 1024);
+  CHECK(plays(fake, "drums 100 900"));
+  CHECK(much_of(&ear, 2300, 0) < 0.002);
+  float off = 0;
+  // What played before the jump fades out for a moment first.
+  size_t late = 0;
+  float least = 1;
+  for (size_t shift = 0; shift <= 512; shift++) {
+    float apart = 0;
+    for (size_t i = 27000; i < 27512; i++) apart = fmaxf(apart, fabsf(ear.items[i] - drum((size_t)(DRUMS_MS - 42000) * 441 / 10 + i - shift, 100, 900)));
+    if (apart < least) least = apart, late = shift;
+  }
+  for (size_t i = 1024; i < 44100 * 41; i++) off = fmaxf(off, fabsf(ear.items[i] - drum((size_t)(DRUMS_MS - 42000) * 441 / 10 + i - late, 100, 900)));
+  CHECK(off < 1e-3f);
+  uint64_t until = aza_ticks_ms() + (8 << 10);
+  while (state(fake).status == STREAM_PLAYING && in_time(until)) {
+    pull(fake, &ear, 256);
+    stream_playing_hurry(fake->playing);
+  }
+  CHECK_INT(state(fake).status, STREAM_PAUSED);
+  // With the song on repeat it is over too, once it's over; and what is played after the last one isn't stopped.
+  stream_playing_set_repeat(fake->playing, true);
+  stream_playing_resume(fake->playing);
+  stream_playing_seek(fake->playing, DRUMS_MS - 1000);
+  stream_playing_sleep_in(fake->playing, STREAM_AFTER_SONG);
+  until = aza_ticks_ms() + (8 << 10);
+  while (state(fake).status == STREAM_PLAYING && in_time(until)) {
+    pull(fake, &ear, 256);
+    stream_playing_hurry(fake->playing);
+  }
+  CHECK_INT(state(fake).status, STREAM_PAUSED);
+  CHECK_INT(state(fake).sleeps_at, 0);
+  free(ear.items);
+  let_go(songs, 2);
+  fake_free(fake);
+}
+
 static void an_album_is_never_mixed(void) {
   Fake *fake = fake_new();
   const StreamTrack *songs[2] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "One", 2)};
@@ -1097,6 +1207,9 @@ int main(int count, char **arguments) {
       ASIDE(a_song_kept_back_for_one_it_doesnt_go_with_loses_nothing),
       ASIDE(an_album_is_never_mixed),
       ASIDE(it_sleeps_when_it_was_asked_to),
+      ASIDE(a_song_taken_out_again_isnt_heard),
+      ASIDE(a_queue_changed_while_two_play_together_changes_where_the_second_takes_over),
+      ASIDE(sleep_is_forgotten_when_it_should_be),
       ASIDE(a_queue_of_a_hundred_thousand_songs_never_keeps_anyone_waiting),
       ASIDE(whatever_is_asked_at_once_it_plays_on),
   };

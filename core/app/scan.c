@@ -271,7 +271,9 @@ static void named_by_file(AzaStr stem, AzaStr *title, AzaStr *artist) {
   }
   ptrdiff_t dash = aza_find(*title, AZA_STR(" - "));
   if (dash <= 0 || (size_t)dash + 3 >= title->length) return;
-  *artist = aza_trim(aza_upto(*title, (size_t)dash));
+  // "01 - Title" says which it is on its album, not whose.
+  bool number = dash <= 2 && isdigit((uint8_t)title->at[0]) && isdigit((uint8_t)title->at[dash - 1]);
+  if (!number) *artist = aza_trim(aza_upto(*title, (size_t)dash));
   *title = aza_trim(aza_from(*title, (size_t)dash + 3));
 }
 
