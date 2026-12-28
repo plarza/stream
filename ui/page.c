@@ -14,6 +14,7 @@ static Page pages[DEEP];
 static int deep;
 
 int pages_open(void) { return deep; }
+bool page_is_open(void) { return deep && pages[deep - 1].in.to > 0; }
 float page_in(int i) { return i < deep ? pages[i].in.at : 0; }
 StreamId page_id(int i) { return i < deep ? pages[i].it.id : 0; }
 Feed *page_feed(void) { return deep ? pages[deep - 1].feed : NULL; }
@@ -562,20 +563,23 @@ static void draw_nothing(const Page *p, float x, float w, float y, float alpha) 
   if (alpha > .9f) az_hot(r, f->no_spotify ? H_CONNECT : H_AGAIN, 0, name);
 }
 
+// An artist's wide photo is the better one. Without any: the first song's.
+static const char *picture_of(const Page *p) {
+  const StreamPage *page = p->feed->page;
+  if (page && page->artist && page->artist->header && *page->artist->header) return page->artist->header;
+  if (page && page->item.art && *page->item.art) return page->item.art;
+  if (p->it.art && *p->it.art) return p->it.art;
+  const StreamTrack *t = feed_track(p->feed, 0);
+  return t ? t->art : NULL;
+}
+
 void page_draw(int i) {
   Page *p = pages + i;
   feed(p->it.id);                                             // looks whether anything changed
   const StreamPage *page = p->feed->page;
   StreamItem it = p->it;
-  if (page) {
-    if (*page->item.title) it.title = page->item.title;
-    if (page->item.art && *page->item.art) it.art = page->item.art;
-    if (page->artist && page->artist->header && *page->artist->header) it.art = page->artist->header;   // the wide photo is the better one
-  }
-  if (!it.art || !*it.art) {
-    const StreamTrack *t = feed_track(p->feed, 0);
-    if (t) it.art = t->art;
-  }
+  if (page && *page->item.title) it.title = page->item.title;
+  it.art = picture_of(p);
   float in = p->in.at, dark = ease(in, .04f, .80f), v = ease(in, .42f, 1), up = -p->scroll.at, slide = 44 * (1 - v);
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
   az_hot((Rect){0, 0, on.w, on.h}, H_NONE, 0, NULL);
@@ -788,9 +792,11 @@ Spot page_cover_spot(void) {
   return (Spot){.x = left_edge() + s / 2, .y = cover_top(top()) + s / 2 - (on.wide ? 0 : top()->scroll.at), .size = s};
 }
 const char *page_art(void) {
-  const StreamPage *g = top() ? top()->feed->page : NULL;
-  if (g && g->artist && g->artist->header && *g->artist->header) return g->artist->header;
-  return g ? art_of(&g->item) : top() ? art_of(&top()->it) : NULL;
+  Page *p = top();
+  if (!p) return NULL;
+  StreamItem it = p->feed->page ? p->feed->page->item : p->it;
+  it.art = picture_of(p);
+  return art_of(&it);
 }
 void page_release(int n) {
   Page *p = top();

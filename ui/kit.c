@@ -22,34 +22,31 @@ TextStyle within(TextStyle t, float max) {
   return t;
 }
 
+void copy_text(char *to, size_t room, const char *s) {        // as much of it as there is room for, in whole letters
+  size_t n = strnlen(s, room);
+  if (n == room)
+    for (n--; n && (s[n] & 0xc0) == 0x80;) n--;
+  memmove(to, s, n);
+  to[n] = 0;
+}
+
 void clock_text(char out[16], float seconds) {
   int s = (int)fmaxf(0, seconds);
   if (s >= 3600) snprintf(out, 16, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
   else snprintf(out, 16, "%d:%02d", s / 60, s % 60);
 }
 
-// The next line of `*s`, broken at a space; a word longer than the line is cut short. Gives back how many bytes of it that is.
+// The next line of `*at`. A word longer than the line is cut short. Gives back how many bytes of it that is.
 static int next_line(const char **at, char line[512], float w, TextStyle t) {
   const char *s = *at;
   while (*s == ' ') s++;
-  int fits = 0, n = 0;
-  while (true) {
-    while (s[n] && s[n] != ' ' && s[n] != '\n') n++;
-    if (n >= 512) break;
-    memcpy(line, s, n);
-    line[n] = 0;
-    if (fits && az_text_width(line, t) > w) break;
-    fits = n;
-    if (!s[n] || s[n] == '\n') break;
-    n++;
-  }
-  if (!fits) fits = n < 512 ? n : 511;
-  memcpy(line, s, fits);
-  line[fits] = 0;
-  s += fits;
+  int n = az_text_line(s, w, t);
+  memcpy(line, s, n);
+  line[n] = 0;
+  s += n;
   if (*s == '\n') s++;
   *at = s;
-  return fits;
+  return n;
 }
 float paragraph(float x, float y, float w, const char *s, TextStyle t, float step, bool draw) {
   char line[512];
@@ -74,23 +71,23 @@ void paragraph_lit(float x, float y, float w, const char *s, TextStyle t, float 
     az_text(x, y + at, line, t);
     float in = bytes - begins;
     if (in > 0) {
-      float reach = w + 8;
+      bool right = az_text_from_right(line);                  // then the light comes from there
+      float wide = az_text_width(line, t), reach = wide + 8;
       if (in < n) {
         int k = (int)in;
         while (k && (line[k] & 0xc0) == 0x80) k--;
         int z = k + 1;
         while ((line[z] & 0xc0) == 0x80) z++;
-        char part[512];
-        memcpy(part, line, z);
-        part[z] = 0;
-        float b = az_text_width(part, t);
-        part[k] = 0;
-        float a = k ? az_text_width(part, t) : 0;
-        reach = mix(a, b, (in - k) / (z - k));
+        float a[2] = {}, b[2];
+        if (k) az_text_part(line, 0, k, t, a);
+        az_text_part(line, 0, z, t, b);
+        if (right) reach = mix(k ? wide - a[0] : 0, wide - b[0], (in - k) / (z - k));
+        else reach = mix(k ? a[1] : 0, b[1], (in - k) / (z - k));
       }
       t.color = fade(full, .30f);
       for (int i = 0; i < 4; i++) {                           // four thin steps make the front soft
-        az_clip((Rect){x - 4, y + at - t.size * 1.2f, 4 + reach + (1.5f - i) * t.size * .12f, t.size * 1.7f});
+        float lit_ = 4 + reach + (1.5f - i) * t.size * .12f;
+        az_clip((Rect){right ? x + wide + 4 - lit_ : x - 4, y + at - t.size * 1.2f, lit_, t.size * 1.7f});
         az_text(x, y + at, line, t);
         az_unclip();
       }

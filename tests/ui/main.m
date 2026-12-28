@@ -11,7 +11,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #define Rect AzRect
-#include "stream_ui.h"
+#include "app.h"
 #undef Rect
 #include "fake.h"
 
@@ -539,8 +539,6 @@ static void window(void) {
 
 // ---- what went wrong once
 
-int pages_open(void);
-bool search_on(void), choices_open(void), player_is_open(void);
 extern StreamId pasting;
 static int wrong;
 #define SO(what) ((what) ? (void)0 : (void)(wrong++, printf("%s:%d: %s: not so (did: %s)\n", __func__, __LINE__, #what, fake_did)))
@@ -689,7 +687,139 @@ static void any_text_can_be_pasted(void) {
   ui_pasted("https://open.spotify.com/track/0123456789012345678901 spotify:track:0123456789012345678902");
   SO(!strcmp(fake_did, "add "));
 }
+// The nth thing of its kind: `like` is one of them.
+static AzHot nth(int what, int k) {
+  frame();
+  int n;
+  const AzHot *all = az_hots(&n);
+  for (int i = 0; i < n; i++)
+    if (all[i].what == what && all[i].n == k) return all[i];
+  printf("there is no %d of %d\n", k, what);
+  wrong++;
+  return *all;
+}
+static void see(int playlist) {
+  StreamItem it = fake_playlist(playlist);
+  ui_show(&it);
+  run(1);
+}
+static void a_row_is_only_taken_out_by_letting_go(void) {
+  for (int how = 0; how < 3; how++) {
+    anew(false, 402, 874);
+    see(0);
+    AzHot row = nth(H_ROW, 2);
+    float x = row.r.x + row.r.w * .8f, y = row.r.y + row.r.h / 2;
+    fake_removed = 0;
+    app.touch(AZ_TOUCH, x, y, now);
+    for (int i = 1; i <= 16; i++) app.touch(AZ_MOVE, x - i * 12, y, now), run(.02);
+    if (how == 1) app.pinch(AZ_TOUCH, 1, x, y), app.pinch(AZ_UP, 1, x, y);
+    if (how == 2) fake_lose(0), run(.1), frame();                   // under the finger there is another song now
+    if (how != 1) app.touch(AZ_UP, x - 192, y, now);
+    run(1);
+    SO(fake_removed == (how == 0));
+  }
+}
+static void a_song_in_the_hand_stays_under_the_finger(void) {
+  anew(true, 1280, 900);
+  see(1);
+  page_feed()->editing = true;
+  AzHot grip = nth(H_SONG_GRIP, 4);
+  float x = grip.r.x + grip.r.w / 2, y = grip.r.y + grip.r.h / 2, h = nth(H_SONG_GRIP, 5).r.y - grip.r.y;
+  const StreamRows *rows = page_feed()->rows;
+  uint64_t key = rows->rows[4].key, after = rows->rows[8].key;   // two rows down it is where 6 was: before 7, and with the first gone one further
+  app.touch(AZ_TOUCH, x, y, now);
+  app.touch(AZ_MOVE, x, y + h * 2, now);
+  frame();
+  fake_lose(1);
+  run(.1);
+  frame();
+  app.touch(AZ_UP, x, y + h * 2, now);
+  SO(fake_moved == key);
+  SO(fake_before == after);
+}
+static void many_songs_stay_picked(void) {
+  anew(true, 1280, 900);
+  see(11);
+  app.key('a', true);
+  fake_lose(11);
+  run(.1);
+  frame();
+  SO(page_feed()->picked_n == 4192);
+  picked_clear(page_feed());
+}
+static void return_opens_what_was_just_typed(void) {
+  anew(true, 1280, 800);
+  press("IGOR");
+  run(1);
+  app.key('?', false);
+  typed("ty");
+  run(.1);
+  frame();
+  app.key('\n', false);
+  run(1);
+  SO(page_is_open() || strstr(fake_did, "play"));
+}
+static void the_cover_seen_large_is_the_one_on_the_page(void) {
+  anew(true, 1280, 800);
+  see(3);
+  SO(!strcmp(page_art(), page_feed()->rows->rows[0].track->art));
+}
+static void every_language_can_be_read(void) {
+  static const char *arabic[6] = {"نسم علينا الهوا من مفرق الوادي", "يا هوا دخل الهوا خدني على بلادي", "نسم علينا الهوا من مفرق الوادي يا هوا دخل الهوا خدني على بلادي", "يا هوا يا هوا ياللي طاير بالهوا", "", "في منتورة طاقة وصورة"};
+  const char *thai = "เพลงนี้มีชื่อยาวมากจนไม่มีที่พอให้เขียนทั้งหมดในบรรทัดเดียว", *japanese = "沈むように溶けてゆくように二人だけの空が広がる夜に";
+  TextStyle t = {.size = 28, .weight = 700, .color = WHITE};
+  anew(false, 402, 874);
+  fake_words = arabic;
+  ui_player(1);
+  run(2);
+  frame();
+  SO(frame().atlas_dirty_to == 0);                           // there is room for all of it, and it stays
+  named("Pause");
+  for (int i = 0; i < 2; i++) {
+    const char *s = i ? japanese : thai;
+    int n = az_text_line(s, 200, t), all = (int)strlen(s);
+    SO(n > 12 && n < all && (s[n] & 0xc0) != 0x80);
+    char line[256];
+    copy_text(line, n + 1, s);
+    SO(az_text_width(line, t) <= 200);
+    SO(az_text_width(s, within(t, 200)) > 120 && az_text_width(s, within(t, 200)) <= 201);
+  }
+  SO(az_text_from_right(arabic[0]) && !az_text_from_right("Oum Kalthoum") && !az_text_from_right(japanese));
+  float first[2], whole = az_text_width(arabic[0], t);
+  az_text_part(arabic[0], 0, 6, t, first);
+  SO(first[1] > whole - 2 && first[0] > whole / 2);
+  char cut[8];
+  copy_text(cut, 6, arabic[0]);
+  SO(strlen(cut) == 4);
+  fake_duet("فيروز, أم كلثوم", "فيروز", "أم كلثوم");
+  ui_player(0);
+  run(1);
+  SO(nth(H_WHO_ELSE, 0).r.x > nth(H_WHO_ELSE, 1).r.x);
+  fake_words = NULL;
+}
+// Songs in other writing, to look at.
+static void languages(void) {
+  static const char *arabic[6] = {"نسم علينا الهوا من مفرق الوادي", "يا هوا دخل الهوا خدني على بلادي", "نسم علينا الهوا من مفرق الوادي يا هوا دخل الهوا خدني على بلادي", "يا هوا يا هوا ياللي طاير بالهوا", "", "في منتورة طاقة وصورة"};
+  static const char *thai[6] = {"เพลงนี้มีชื่อยาวมากจนไม่มีที่พอให้เขียนทั้งหมดในบรรทัดเดียว", "沈むように溶けてゆくように二人だけの空が広がる夜に", "그대를 사랑하는 마음이 봄날처럼 따뜻하게 피어나요", "लग जा गले कि फिर ये हसीं रात हो न हो", "🔥 party 🇦🇺 mix 👩🏽‍🎤 2026", "Beyonce\u0301 & Björk"};
+  for (int i = 0; i < 2; i++) {
+    screen(false, 402, 874, 3);
+    fake_play(9, 2, 63000);
+    fake_words = i ? thai : arabic;
+    fake_duet("فيروز, أم كلثوم", "فيروز", "أم كلثوم");
+    ui_player(1);
+    settled(i ? @"l2-lyrics" : @"l1-lyrics");
+    ui_player(-1);
+    run(1);
+  }
+  fake_words = NULL;
+}
 static int check(void) {
+  a_row_is_only_taken_out_by_letting_go();
+  a_song_in_the_hand_stays_under_the_finger();
+  many_songs_stay_picked();
+  return_opens_what_was_just_typed();
+  the_cover_seen_large_is_the_one_on_the_page();
+  every_language_can_be_read();
   what_is_out_of_sight_cant_be_touched();
   a_choice_is_made_once();
   a_row_in_the_hand_stays_its_own_song();
@@ -801,6 +931,7 @@ int main(int argc, char **argv) {
     } else if (argc > 2 && !strcmp(argv[1], "shots")) {
       out = @(argv[2]);
       shots();
+      languages();
     } else if (argc > 2 && !strcmp(argv[1], "records")) {
       out = @(argv[2]);
       records();

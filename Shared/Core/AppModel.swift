@@ -67,6 +67,7 @@ final class AppModel {
         opens = nil
         opening = Task {
             if let failed { await close(failed) }
+            try? await Task.sleep(for: .milliseconds(512)) // what said so is gone from the screen by then, and can come again
             begin()
             await open()
         }

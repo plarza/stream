@@ -441,16 +441,17 @@ static void drag(float dx, float dy) {
     search_drag(dy, finger.speed_y);
   } else wall_drag(dy, finger.speed_y);
 }
-static void drop(void) {
+static void drop(bool gone) {                                 // `gone`: it was taken from us, and nothing was let go of
   float v = finger.speed_y;
-  if (on.now - finger.last > .08) v = 0;                      // it had come to rest
+  if (gone || on.now - finger.last > .08) v = 0;                    // it had come to rest
   choices_drop(v);
   player_drop(v);
   page_drop(v);
   search_drop(v);
   if (!pages_open() && !player_is_open() && !search_on() && !finger.across) wall_drop();
-  swipe_drop();
-  if (finger.across && swipe.n < 0) player_pull(AZ_UP, 0, on.now - finger.last > .08 ? 0 : finger.speed_x);
+  bool swipes = swipe.n >= 0 && swipe.what > 0;
+  swipe_drop(gone);
+  if (finger.across && !swipes) player_pull(gone ? AZ_GONE : AZ_UP, 0, on.now - finger.last > .08 ? 0 : finger.speed_x);
 }
 
 void swiped(int what, int n, bool right) {
@@ -537,7 +538,7 @@ static void touch(AzPhase phase, float x, float y, double t) {
   }
   finger.down = false;
   if (finger.moved) {
-    drop();
+    drop(phase == AZ_GONE);
     return;
   }
   if (finger.held || phase == AZ_GONE) return;
@@ -585,7 +586,7 @@ static void secondary(float x, float y) {
 static bool key(int k, bool command) {
   if (!core) return false;
   if (command) return az_menu_is_open() || choices_open() || player_is_open() ? false : edit_key(page_feed(), k);
-  if (k == 127 && !az_typing()) return page_feed() && !player_is_open() && edit_key(page_feed(), k);
+  if (k == 127 && !az_typing()) return page_is_open() && !player_is_open() && edit_key(page_feed(), k);
   if (k == 27) {
     if (choices_open()) choices_close();
     else if (az_menu_is_open()) az_menu_close();
@@ -615,9 +616,9 @@ static bool key(int k, bool command) {
     stream_seek(core, (uint32_t)(fmaxf(to, 0) * 1000));
     return true;
   }
-  if (search_on() && !pages_open()) return search_key(k);
+  if (search_on() && !page_is_open()) return search_key(k);
   if (az_typing() || !on.wide) return false;
-  return pages_open() ? page_key(k) : wall_key(k);
+  return page_is_open() ? page_key(k) : wall_key(k);
 }
 
 static void typed(const char *id, const char *text, bool done) {

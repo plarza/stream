@@ -32,21 +32,21 @@ void choices_close(void) { in_.to = 0; }
 static Choice *add(What what, AzIcon icon, const char *name) {
   Choice *c = choices + (count < MOST ? count++ : MOST - 1);
   *c = (Choice){.what = what, .icon = icon};
-  snprintf(c->title, sizeof c->title, "%s", name);
+  copy_text(c->title, sizeof c->title, name);
   return c;
 }
 
 static void to_open(Choice *c, StreamId id, const char *name, const char *picture) {
   c->id = id;
-  snprintf(c->by, sizeof c->by, "%s", name ? name : "");
-  snprintf(c->art, sizeof c->art, "%s", picture ? picture : "");
+  copy_text(c->by, sizeof c->by, name ? name : "");
+  copy_text(c->art, sizeof c->art, picture ? picture : "");
 }
 
 static void begin(const StreamItem *it) {
   char t[256], s[256], a[512];                                // `it` may be ours
-  snprintf(t, sizeof t, "%s", it->title);
-  snprintf(s, sizeof s, "%s", it->subtitle ? it->subtitle : "");
-  snprintf(a, sizeof a, "%s", it->art ? it->art : "");
+  copy_text(t, sizeof t, it->title);
+  copy_text(s, sizeof s, it->subtitle ? it->subtitle : "");
+  copy_text(a, sizeof a, it->art ? it->art : "");
   memcpy(title, t, sizeof t);
   memcpy(subtitle, s, sizeof s);
   memcpy(art, a, sizeof a);

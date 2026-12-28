@@ -3,7 +3,9 @@
 #include <string.h>
 #include "fake.h"
 char fake_did[256];
-uint64_t fake_moved;
+uint64_t fake_moved, fake_before;
+const char **fake_words;
+uint32_t fake_removed;
 static void fake_note(const char *what) {
   size_t n = strlen(fake_did);
   if (n + strlen(what) + 2 < sizeof fake_did) snprintf(fake_did + n, sizeof fake_did - n, "%s ", what);
@@ -59,7 +61,7 @@ static char *text(const char *format, ...) {
 
 static void fill(StreamRows *r, int n, int seed, bool in_order) {
   StreamRow *v = calloc(n, sizeof *v);
-  for (int i = 0; i < n; i++) v[i] = (StreamRow){stream_id(text("k%d.%d", seed, i % 4096)), tracks + (in_order ? seed + i : (i * 37 + seed * 11) % track_n)};
+  for (int i = 0; i < n; i++) v[i] = (StreamRow){stream_id(text("k%d.%d", seed, i % 8192)), tracks + (in_order ? seed + i : (i * 37 + seed * 11) % track_n)};
   *r = (StreamRows){(uint32_t)n, v};
 }
 
@@ -219,8 +221,17 @@ StreamSongs *stream_songs_open(StreamCore *c, StreamList l, StreamOrder o) {
   return s;
 }
 void stream_songs_reorder(StreamSongs *s, StreamOrder o) { s->order = o; }
-uint64_t stream_songs_generation(const StreamSongs *s) { return s->of < ALBUMS ? 1 : 1 + s->order.sort; }
-const StreamRows *stream_songs(const StreamSongs *s) { return SNAP(rows_of + s->of); }
+static StreamRows *later[ALBUMS + PLAYLISTS + 2];
+static int lost;
+StreamItem fake_playlist(int p) { return playlist_items[p]; }
+void fake_lose(int p) {
+  StreamRows *was = later[ALBUMS + p] ? later[ALBUMS + p] : rows_of + ALBUMS + p, *r = malloc(sizeof *r);
+  *r = (StreamRows){was->count - 1, was->rows + 1};
+  later[ALBUMS + p] = r;
+  lost++;
+}
+uint64_t stream_songs_generation(const StreamSongs *s) { return s->of < ALBUMS ? 1 : 1 + s->order.sort + lost * 16; }
+const StreamRows *stream_songs(const StreamSongs *s) { return SNAP(later[s->of] ? later[s->of] : rows_of + s->of); }
 void stream_songs_close(StreamSongs *s) { free(s); }
 
 struct StreamShelf { StreamShelfKind kind; };
@@ -386,10 +397,10 @@ ANSWERS(stream_refresh_library, StreamCore *c, bool force)
 ANSWERS(stream_set_saved, StreamCore *c, StreamId id, bool on)
 ANSWERS(stream_spotify_sign_in, StreamCore *c)
 ANSWERS(stream_lastfm_sign_in, StreamCore *c)
-void stream_move_song(StreamCore *c, StreamId p, StreamId k, StreamId b) {}
+void stream_move_song(StreamCore *c, StreamId p, StreamId k, StreamId b) { fake_moved = k, fake_before = b; }
 void stream_rename_playlist(StreamCore *c, StreamId p, const char *n) {}
 void stream_delete_playlist(StreamCore *c, StreamId p) {}
-void stream_remove_songs(StreamCore *c, StreamId p, const StreamId *k, uint32_t n) {}
+void stream_remove_songs(StreamCore *c, StreamId p, const StreamId *k, uint32_t n) { fake_removed += n; }
 void stream_remove_download(StreamCore *c, StreamList l) {}
 void stream_stop_downloads(StreamCore *c) {}
 void stream_spotify_cancel(StreamCore *c) {}
@@ -405,12 +416,21 @@ const StreamLyrics *stream_lyrics(StreamCore *c, const StreamTrack *t) {
   static StreamLyricWord w[] = {{0, "This "}, {0, "is "}, {0, "the "}, {0, "line "}, {0, "being "}, {0, "sung"}};
   static const char *words[] = {"First a short line", "and then one that is long enough to have to go on to a second line", "This is the line being sung", "with another after it", "", "and the last one of the verse"};
   static StreamLyrics v = {STREAM_LYRICS_FOUND, STREAM_WORDS, l, 40, "Test"};
-  for (int i = 0; i < 40; i++) l[i] = (StreamLyricLine){.start_ms = 4000 + i * 4200, .text = words[i % 6]};
+  for (int i = 0; i < 40; i++) l[i] = (StreamLyricLine){.start_ms = 4000 + i * 4200, .text = (fake_words ? fake_words : words)[i % 6]};
   uint32_t at = stream_position_ms(c);
   int k = ((int)at - 4000) / 4200;
   for (int i = 0; i < 6; i++) w[i].start_ms = 4000 + k * 4200 + i * 500;
   if (k >= 0 && k < 40 && k % 6 == 2) l[k].words = w, l[k].word_count = 6;
   return SNAP(&v);
+}
+void fake_duet(const char *all, const char *a, const char *b) {
+  static StreamCredit two[2];
+  static StreamTrack t;
+  two[0] = (StreamCredit){stream_id(a), a};
+  two[1] = (StreamCredit){stream_id(b), b};
+  t = *now_playing.track;
+  t.artist = all, t.artists = two, t.artist_count = 2;
+  now_playing.track = &t;
 }
 void stream_expect(StreamCore *c, StreamId t) { (void)c, (void)t; }
 void stream_sleep_in(StreamCore *c, uint32_t ms) { (void)c, (void)ms; }

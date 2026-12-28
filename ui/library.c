@@ -89,7 +89,7 @@ static void feed_close(Feed *f) {
   *f = (Feed){};
 }
 
-static struct { StreamId list; uint64_t key; int n, to; float y, from; bool on; } carried;   // a song on its way to another place in its playlist
+static struct { StreamId list; uint64_t key; int n, to; float y, from, h; bool on; } carried;   // a song on its way to another place in its playlist
 static void pick(Feed *f, int i, bool on_);
 static int place_of(const StreamRows *rows, uint64_t key, int near) {
   if (rows && near >= 0 && near < (int)rows->count && rows->rows[near].key == key) return near;   // most often nothing moved
@@ -100,17 +100,33 @@ static int place_of(const StreamRows *rows, uint64_t key, int near) {
 // The list is another: what was picked still is, wherever it stands now, and so is what is in the hand.
 static void rows_moved(Feed *f, const StreamRows *was) {
   int n = 0, anchor = was && f->anchor >= 0 && f->anchor < (int)was->count ? place_of(f->rows, was->rows[f->anchor].key, f->anchor) : -1;
-  int *places = f->picked_n ? malloc(sizeof *places * (f->picked_n + 1)) : NULL;
-  for (int i = 0; places && was && i < f->picked_room && i < (int)was->count && n < f->picked_n; i++) {
-    int now = f->picked[i] ? place_of(f->rows, was->rows[i].key, i) : -1;
-    if (now >= 0) places[n++] = now;
+  int *places = NULL;
+  if (f->picked_n && was && f->rows && f->rows->count) {      // each is looked up, not looked for: there can be very many
+    uint32_t room = 16;
+    while (room < f->rows->count * 2) room *= 2;
+    int *at = calloc(room, sizeof *at);                       // the place and one, by its key
+    places = malloc(sizeof *places * (f->picked_n + 1));
+    for (uint32_t i = 0; i < f->rows->count; i++) {
+      uint32_t k = (uint32_t)(f->rows->rows[i].key * 0x9E3779B97F4A7C15 >> 32) & (room - 1);
+      while (at[k]) k = (k + 1) & (room - 1);
+      at[k] = (int)i + 1;
+    }
+    for (int i = 0; i < f->picked_room && i < (int)was->count && n < f->picked_n; i++) {
+      if (!f->picked[i]) continue;
+      uint32_t k = (uint32_t)(was->rows[i].key * 0x9E3779B97F4A7C15 >> 32) & (room - 1);
+      while (at[k] && f->rows->rows[at[k] - 1].key != was->rows[i].key) k = (k + 1) & (room - 1);
+      if (at[k]) places[n++] = at[k] - 1;
+    }
+    free(at);
   }
   picked_clear(f);
   for (int i = 0; i < n; i++) pick(f, places[i], true);
   free(places);
   f->anchor = anchor;
   if (!carried.on || carried.list != f->id) return;
+  int was_at = carried.n;
   carried.n = place_of(f->rows, carried.key, carried.n);
+  carried.from += (carried.n - was_at) * carried.h;             // it stays under the finger
   if (carried.n < 0) carried.on = false;
 }
 
@@ -346,21 +362,36 @@ bool edit_key(Feed *f, int key) {
 struct Swipe swipe = {.n = -1};
 static Spring pulled = {};
 static const float FAR = 76;
+// Which song a row is. When it is another all at once, because the list changed, the finger has nothing on it any more.
+static uint64_t swipe_key(int what, int n) {
+  if (what == H_JUMP) return queue_key(n);
+  Feed *f = what == H_ROW ? page_feed() : NULL;
+  if (f && f->rows) return n < (int)f->rows->count ? f->rows->rows[n].key : 0;
+  const StreamItem *it = what == H_FOUND ? search_item(n) : NULL;
+  const StreamTrack *t = f ? feed_track(f, n) : NULL;
+  return it ? it->id : t ? t->id : 0;
+}
+static bool swipe_lost(void) {
+  if (!swipe.lost && swipe_key(swipe.what, swipe.n) != swipe.key) swipe.lost = true, swipe.at = 0;
+  return swipe.lost;
+}
 void swipe_drag(AzHot h, float dx, bool out) {
-  if (swipe.n != h.n || swipe.what != h.what) swipe = (struct Swipe){h.what, h.n, 0, out};
+  if (swipe.n != h.n || swipe.what != h.what) swipe = (struct Swipe){.what = h.what, .n = h.n, .out = out, .key = swipe_key(h.what, h.n)};
+  if (swipe_lost()) return;
   bool was = fabsf(swipe.at) > FAR;
   swipe.at += dx * (was && swipe.at * dx > 0 ? .4f : 1);
   if (!out) swipe.at = fmaxf(swipe.at, 0);
   if (was != (fabsf(swipe.at) > FAR)) host.wish(UI_FELT, NULL);
   pulled = (Spring){swipe.at, 0, 0};
 }
-void swipe_drop(void) {
-  if (swipe.n < 0) return;
-  if (fabsf(swipe.at) > FAR) swiped(swipe.what, swipe.n, swipe.at > 0);
+void swipe_drop(bool gone) {
+  if (swipe.n < 0 || swipe.what < 0) return;
+  if (!swipe_lost() && !gone && fabsf(swipe.at) > FAR) swiped(swipe.what, swipe.n, swipe.at > 0);
   pulled = (Spring){swipe.at, 0, 0};
   swipe.what = -swipe.what;                                   // let go
 }
 bool swipe_step(float dt) {
+  if (swipe.n >= 0 && swipe.what > 0) swipe_lost();
   if (swipe.n < 0 || swipe.what > 0) return swipe.n >= 0;
   bool moving = az_spring(&pulled, dt, .30f, 0);
   swipe.at = pulled.at;
@@ -387,7 +418,7 @@ static const char *guests(const char *all, const char *owner) {
 
 // A song that is carried to another place in its playlist. The others make way.
 void song_grip(Feed *f, AzPhase phase, int n, float y) {
-  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .on = true};
+  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = carried.h, .on = true};
   carried.y = y;
   if (phase < AZ_UP || !carried.on) return;
   carried.on = false;
@@ -454,6 +485,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   if (!t) return;
   bool editing = f->editing && f->rows;
   if (carried.on && carried.list == f->id) {
+    carried.h = h;
     int by = (int)roundf((carried.y - carried.from) / h), to = (int)clampf(carried.n + by, 0, feed_count(f) - 1);
     carried.to = to;
     if (i == carried.n) mid += carried.y - carried.from;

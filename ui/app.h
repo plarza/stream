@@ -43,6 +43,7 @@ TextStyle in_middle(TextStyle t);
 TextStyle at_right(TextStyle t);
 TextStyle numbers(TextStyle t);
 TextStyle within(TextStyle t, float max);
+void copy_text(char *to, size_t room, const char *s);
 void clock_text(char out[16], float seconds);
 float paragraph(float x, float y, float w, const char *s, TextStyle t, float step, bool draw);   // gives back its height
 float crawl(float x, float baseline, float w, const char *s, TextStyle t);   // one line; goes by if it is too long
@@ -163,9 +164,9 @@ bool edit_key(Feed *f, int key);                              // select all, cop
 void dancing(float x, float y, Color c, bool playing);        // the bars beside what plays
 
 // A row that is pulled to the side, on a phone: to the right it plays next, to the left it is taken out.
-extern struct Swipe { int what, n; float at; bool out; } swipe;
+extern struct Swipe { int what, n; float at; bool out, lost; uint64_t key; } swipe;
 void swipe_drag(AzHot on, float dx, bool out);
-void swipe_drop(void);
+void swipe_drop(bool gone);
 bool swipe_step(float dt);
 float swipe_draw(int what, int n, Rect r);                    // gives back how far the row is moved
 
@@ -211,7 +212,8 @@ void pages_close(void);
 void page_draw(int i);
 void page_back(void);
 void pages_back(void);                                        // all of them
-int pages_open(void);
+int pages_open(void);                                         // those that are sliding away too
+bool page_is_open(void);                                      // one that is there to stay
 float page_in(int i);                                         // how far in, 0 to 1
 StreamId page_id(int i);
 Feed *page_feed(void);                                        // the top one's
@@ -292,6 +294,7 @@ bool disc_touch(AzPhase phase, float x, float y);              // false: it was 
 float record_turn(void);                                      // the angle of the record on the platter
 void queue_jump(int n);
 void queue_take_out(int n);
+uint64_t queue_key(int n);
 const StreamTrack *queue_track(int n);
 void queue_grip(AzPhase phase, int n, float y);
 

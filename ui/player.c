@@ -97,20 +97,11 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
   look.wide = 104;
   float step = size * 1.2f, y = 0;
   lines_n = l->line_count < MOST_LINES ? (int)l->line_count : MOST_LINES;
-  static StreamId measured;
-  static float measured_w, measured_size;
-  static uint32_t measured_n;
-  if (measured != t->id || measured_w != r.w || measured_size != size || measured_n != l->line_count) {
-    for (int i = 0; i < lines_n; i++) {
-      line_y[i] = y;
-      y += (*l->lines[i].text ? paragraph(0, 0, r.w, l->lines[i].text, look, step, false) : step) + size * .62f;
-    }
-    line_y[lines_n] = y;
-    measured = t->id;
-    measured_w = r.w;
-    measured_size = size;
-    measured_n = l->line_count;
+  for (int i = 0; i < lines_n; i++) {
+    line_y[i] = y;
+    y += (*l->lines[i].text ? paragraph(0, 0, r.w, l->lines[i].text, look, step, false) : step) + size * .62f;
   }
+  line_y[lines_n] = y;
   if (words_of != t->id) {
     words = (Scroll){};
     words_of = t->id;
@@ -290,6 +281,13 @@ const StreamTrack *queue_track(int n) {                       // good while the 
   stream_release(q);
   return s ? s->track : NULL;
 }
+uint64_t queue_key(int n) {
+  const StreamQueue *q = stream_queue(core);
+  const StreamQueued *s = q ? queued(q, n) : NULL;
+  uint64_t key = s ? s->key : 0;
+  stream_release(q);
+  return key;
+}
 void queue_take_out(int n) {
   const StreamQueue *q = stream_queue(core);
   const StreamQueued *s = q ? queued(q, n) : NULL;
@@ -363,11 +361,10 @@ void names(const StreamTrack *t, float x, float y, float w, TextStyle s) {
   az_text(at, y, t->artist, s);
   for (uint32_t i = 0; i < t->artist_count; i++) {
     const char *in = strstr(t->artist, t->artists[i].name);
-    char before[256];
-    if (!in || in - t->artist >= (long)sizeof before) continue;
-    memcpy(before, t->artist, in - t->artist);
-    before[in - t->artist] = 0;
-    float bx = *before ? az_text_width(before, s) : 0, nw = az_text_width(t->artists[i].name, s);
+    if (!in) continue;
+    float part[2];
+    az_text_part(t->artist, (int)(in - t->artist), (int)(in - t->artist + strlen(t->artists[i].name)), s, part);
+    float bx = part[0], nw = part[1] - part[0];
     Rect r = {at + bx - 2, y - 20, nw + 4, 28};
     if (over(r)) az_fill((Rect){at + bx, y + 4, nw, 1}, 0, fade(WHITE, .6f * alpha));
     if (alpha > .5f) az_hot(r, H_WHO_ELSE, (int)i, t->artists[i].name);
