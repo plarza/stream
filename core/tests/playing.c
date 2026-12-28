@@ -68,6 +68,71 @@ static void breaking_close(StreamBytes *bytes) {
   free(breaking);
 }
 
+// ---- a song of drums, "drums 120 900": so many beats a minute, each with a sound of that pitch -----------------
+
+enum { DRUMS_MS = 96000, DRUMS = DRUMS_MS / 10 * 441 };
+typedef struct {
+  StreamBytes bytes;
+  uint8_t *all;
+  size_t length;
+  size_t at;
+} Drums;
+
+static float drum(size_t i, double bpm, double pitch) {
+  double t = (double)i / 44100;
+  double period = 60 / bpm;
+  double n = floor(t / period);
+  double in = t - n * period;
+  return (float)((fmod(n, 4) == 0 ? 0.5 : 0.25) * sin(2 * M_PI * 60 * in) * exp(-in * 14) + 0.25 * sin(2 * M_PI * pitch * in) * exp(-in * 30));
+}
+
+static ptrdiff_t drums_read(StreamBytes *bytes, void *out, size_t length, AzaError *error) {
+  (void)error;
+  Drums *drums = (Drums *)bytes;
+  size_t left = drums->at < drums->length ? drums->length - drums->at : 0;
+  if (length > left) length = left;
+  memcpy(out, drums->all + drums->at, length);
+  drums->at += length;
+  return (ptrdiff_t)length;
+}
+
+static bool drums_seek(StreamBytes *bytes, uint64_t to) {
+  ((Drums *)bytes)->at = to;
+  return true;
+}
+
+static uint64_t drums_length(StreamBytes *bytes) {
+  return ((Drums *)bytes)->length;
+}
+
+static void drums_close(StreamBytes *bytes) {
+  free(((Drums *)bytes)->all);
+  free(bytes);
+}
+
+static StreamBytes *drums_open(const char *title) {
+  double bpm;
+  double pitch;
+  sscanf(title, "drums %lf %lf", &bpm, &pitch);
+  Drums *drums = AZA_NEW(Drums);
+  drums->bytes = (StreamBytes){drums_read, drums_seek, drums_length, drums_close, NULL};
+  drums->length = 44 + DRUMS * 4;
+  drums->all = aza_alloc(drums->length);
+  uint32_t head[11] = {0x46464952, 36 + DRUMS * 4, 0x45564157, 0x20746d66, 16, 1 << 16 | 3, 44100, 44100 * 4, 32 << 16 | 4, 0x61746164, DRUMS * 4};
+  memcpy(drums->all, head, 44);
+  for (size_t i = 0; i < DRUMS; i++) {
+    float x = drum(i, bpm, pitch);
+    memcpy(drums->all + 44 + i * 4, &x, 4);
+  }
+  return &drums->bytes;
+}
+
+static bool fake_here(void *context, const StreamTrack *track) {
+  (void)context;
+  (void)track;
+  return true;
+}
+
 static bool fake_open(void *context, const StreamTrack *track, StreamOpened *opened, AzaCancel *cancel, AzaError *error) {
   Fake *fake = context;
   atomic_fetch_add(&fake->opened, 1);
@@ -77,12 +142,16 @@ static bool fake_open(void *context, const StreamTrack *track, StreamOpened *ope
     }
     return aza_fail(error, AZA_CANCELLED, "nobody waits");
   }
+  if (strncmp(track->title, "drums", 5) == 0) {
+    *opened = (StreamOpened){.bytes = drums_open(track->title), .extension = "wav", .gain = stream_gain_none};
+    return true;
+  }
   if (strcmp(track->title, "gone") == 0) return aza_fail(error, AZA_MISSING, "the file of “gone” isn't there");
   char path[256];
   const char *dot = strchr(track->title, '.');
   snprintf(path, sizeof path, "../tests/library/%s/%s", dot[1] == ' ' ? "Music" : "Gapless", track->title);
   Breaking *breaking = AZA_NEW(Breaking);
-  breaking->bytes = (StreamBytes){breaking_read, breaking_seek, breaking_length, breaking_close};
+  breaking->bytes = (StreamBytes){breaking_read, breaking_seek, breaking_length, breaking_close, NULL};
   breaking->file = stream_open_file(path, error);
   if (!breaking->file) {
     free(breaking);
@@ -129,7 +198,7 @@ static void fake_tell(void *context, const StreamEvent *event) {
 static Fake *fake_new(void) {
   Fake *fake = AZA_NEW(Fake);
   pthread_mutex_init(&fake->lock, NULL);
-  StreamSupply supply = {fake, fake_open, fake_prepare, fake_starts_at};
+  StreamSupply supply = {fake, fake_open, fake_prepare, fake_starts_at, fake_here};
   fake->playing = stream_playing_new(&supply, fake_tell, fake);
   return fake;
 }
@@ -653,6 +722,115 @@ static void a_song_counts_once_enough_of_it_was_heard(void) {
   fake_free(fake);
 }
 
+// ---- one into the next ------------------------------------------------------------------------------
+
+// No faster than a decoder can keep ahead of.
+static void hear_slowly(Fake *fake, Ear *ear, size_t frames) {
+  uint64_t until = aza_ticks_ms() + (32 << 10);
+  while (frames) {
+    uint32_t got = pull(fake, ear, frames < 1024 ? (uint32_t)frames : 1024);
+    frames -= got;
+    stream_playing_hurry(fake->playing);
+    if (in_time(until)) continue;
+    CHECK_STR(AZA_STR("the sound stopped"), "it went on");
+    return;
+  }
+}
+
+static double much_of(const Ear *ear, double pitch, size_t from) {
+  double most = 0;
+  for (size_t at = from; at + 4096 <= ear->count; at += 4096) {
+    double real = 0;
+    double imaginary = 0;
+    for (size_t i = 0; i < 4096; i++) {
+      real += ear->items[at + i] * cos(2 * M_PI * pitch * (double)i / 44100);
+      imaginary += ear->items[at + i] * sin(2 * M_PI * pitch * (double)i / 44100);
+    }
+    most = fmax(most, hypot(real, imaginary) / 4096);
+  }
+  return most;
+}
+
+static const StreamTrack *drums_of(const char *title, const char *album, uint16_t number) {
+  char id[128];
+  snprintf(id, sizeof id, "local:track:%s", title);
+  return stream_track_copy(&(StreamTrack){.id = stream_id(id), .source = STREAM_LOCAL, .title = title, .artist = "", .album = album, .track_number = number, .quality = "", .duration_ms = DRUMS_MS});
+}
+
+static void songs_go_into_each_other_on_the_beat(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[2] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "Other", 5)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_set_mixing(fake->playing, true);
+  play(fake, songs, 2);
+  stream_playing_seek(fake->playing, DRUMS_MS - 50000);
+  aza_sleep(NULL, 32);
+  while (!plays(fake, "drums 104 2300") && ear.count < 44100 * 60) hear_slowly(fake, &ear, 8192);
+  CHECK(plays(fake, "drums 104 2300"));
+  // It came before the first was over, and the two were heard together.
+  CHECK(ear.count < 44100 * 50);
+  CHECK(much_of(&ear, 900, ear.count - 44100) > 0.005);
+  CHECK(much_of(&ear, 2300, ear.count - 88200) > 0.005);
+  UNTIL(said(fake, "f"));
+  hear_slowly(fake, &ear, 44100 * 12);
+  // From then on it is the second song itself, at the place it says it is.
+  uint32_t ms = stream_playing_position(fake->playing);
+  size_t about = (size_t)ms * 441 / 10;
+  float least = 1;
+  for (size_t place = about - 90; place < about + 90; place++) {
+    float off = 0;
+    for (size_t i = 0; i < 4096; i++) off = fmaxf(off, fabsf(ear.items[ear.count - 4096 + i] - drum(place - 4096 + i, 104, 2300)));
+    least = fminf(least, off);
+  }
+  CHECK(least < 1e-4f);
+  free(ear.items);
+  let_go(songs, 2);
+  fake_free(fake);
+}
+
+static void a_song_put_next_while_the_mix_is_ready_is_the_one_that_comes(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "Other", 5), drums_of("drums 98 3100", "Third", 7)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_set_mixing(fake->playing, true);
+  play(fake, songs, 2);
+  stream_playing_seek(fake->playing, DRUMS_MS - 42000);
+  aza_sleep(NULL, 512);                    // the next is open: its start is being put to the end of this
+  hear_slowly(fake, &ear, 44100 * 8);
+  CHECK(plays(fake, "drums 100 900"));
+  stream_playing_play_next(fake->playing, &songs[2], 1);
+  while (plays(fake, "drums 100 900") && ear.count < 44100 * 60) hear_slowly(fake, &ear, 8192);
+  CHECK(plays(fake, "drums 98 3100"));
+  CHECK(much_of(&ear, 2300, 0) < 0.002);
+  // Up to the change nothing of the first was lost or heard twice.
+  float off = 0;
+  size_t from = (size_t)(DRUMS_MS - 42000) * 441 / 10;
+  for (size_t i = 1024; i < 44100 * 12; i++) off = fmaxf(off, fabsf(ear.items[i] - drum(from + i, 100, 900)));
+  CHECK(off < 1e-3f);
+  free(ear.items);
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void an_album_is_never_mixed(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[2] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "One", 2)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_set_mixing(fake->playing, true);
+  play(fake, songs, 2);
+  stream_playing_seek(fake->playing, DRUMS_MS - 45000);
+  hear_slowly(fake, &ear, 44100 * 46);
+  float off = 0;
+  for (size_t i = 0; i < 44000; i++) off = fmaxf(off, fabsf(ear.items[44100 * 45 + i] - drum(i, 104, 2300)));
+  CHECK(off < 1e-4f);
+  free(ear.items);
+  let_go(songs, 2);
+  fake_free(fake);
+}
+
 // ---- a hundred thousand songs ----------------------------------------------------------------------
 
 enum { MANY = 100000 };
@@ -827,6 +1005,9 @@ int main(int count, char **arguments) {
       ASIDE(an_episode_goes_on_where_it_was_and_another_devices_song_waits),
       ASIDE(autoplay_follows_on_from_the_last_song_without_a_gap),
       ASIDE(a_song_counts_once_enough_of_it_was_heard),
+      ASIDE(songs_go_into_each_other_on_the_beat),
+      ASIDE(a_song_put_next_while_the_mix_is_ready_is_the_one_that_comes),
+      ASIDE(an_album_is_never_mixed),
       ASIDE(a_queue_of_a_hundred_thousand_songs_never_keeps_anyone_waiting),
       ASIDE(whatever_is_asked_at_once_it_plays_on),
   };

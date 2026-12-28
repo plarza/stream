@@ -14,6 +14,7 @@ typedef struct StreamBytes {
   bool (*seek)(struct StreamBytes *bytes, uint64_t to);
   uint64_t (*length)(struct StreamBytes *bytes);  // 0: not known
   void (*close)(struct StreamBytes *bytes);
+  bool (*whole)(struct StreamBytes *bytes);       // nothing of it is still to come; NULL: nothing ever is
 } StreamBytes;
 StreamBytes *stream_open_file(const char *path, AzaError *error);
 
@@ -72,6 +73,7 @@ typedef struct {
   bool (*open)(void *context, const StreamTrack *track, StreamOpened *opened, AzaCancel *cancel, AzaError *error);
   void (*prepare)(void *context, const StreamTrack *track);     // it is next, in about a minute
   uint32_t (*starts_at)(void *context, const StreamTrack *track);  // an episode where it was left
+  bool (*here)(void *context, const StreamTrack *track);        // all of it is on this device; without this nothing is mixed
 } StreamSupply;
 
 typedef enum {
@@ -140,7 +142,9 @@ bool stream_playing_last(StreamPlaying *playing, StreamLast *last);
 // The audio device's end: `stream_render` and what's beside it in stream_core.h.
 uint32_t stream_playing_render(StreamPlaying *playing, float *left, float *right, uint32_t frames);
 void stream_playing_set_device(StreamPlaying *playing, uint32_t rate, uint32_t latency_ms);
+void stream_playing_set_mixing(StreamPlaying *playing, bool on);  // one song into the next, on the beat; not at first
 void stream_playing_set_volume(StreamPlaying *playing, float volume);
 void stream_playing_watch(StreamPlaying *playing, bool on);
 void stream_playing_heard(const StreamPlaying *playing, float out[STREAM_HEARD]);
+void stream_playing_hurry(StreamPlaying *playing);  // for whoever hears faster than time goes by: its threads look again now
 uint64_t stream_playing_missed(const StreamPlaying *playing);

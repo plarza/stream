@@ -50,7 +50,7 @@ StreamBytes *stream_open_file(const char *path, AzaError *error) {
     return NULL;
   }
   File *file = AZA_NEW(File);
-  file->bytes = (StreamBytes){file_read, file_seek, file_length, file_close};
+  file->bytes = (StreamBytes){file_read, file_seek, file_length, file_close, NULL};
   file->file = descriptor;
   file->length = (uint64_t)about.st_size;
   return &file->bytes;

@@ -220,6 +220,11 @@ static void pick(Feed *f, int i, bool on_) {
   f->picked_n += on_ - f->picked[i];
   f->picked[i] = on_;
 }
+void pick_only(Feed *f, int i) {
+  picked_clear(f);
+  pick(f, i, true);
+  f->anchor = i;
+}
 void press_row(Feed *f, int i) {
   if (!on.wide || podcast(f) || !(az_shift || az_command)) {
     picked_clear(f);

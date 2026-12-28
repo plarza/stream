@@ -7,10 +7,26 @@ import SwiftUI
 @MainActor
 final class Stage {
     static let shared = Stage()
-    let device = MTLCreateSystemDefaultDevice()!
+    private nonisolated static let device = MTLCreateSystemDefaultDevice()!
     private(set) var view: AzView?
-    /// Set once, before anything draws.
-    private nonisolated(unsafe) static var gpu: OpaquePointer!
+    /// The GPU, its shaders, room for covers, and the letters. Made beside the library while the system is still making a window.
+    private nonisolated(unsafe) static let gpu: OpaquePointer = {
+        #if os(iOS)
+        let room = AzRoom(great: 2, large: 32, small: 128)
+        #else
+        let room = AzRoom(great: 4, large: 64, small: 128)
+        #endif
+        az_pictures_open(URL.cachesDirectory.appending(path: "network.aza.stream/covers").path, 1 << 30)
+        let font = NSData(contentsOf: Bundle.main.url(forResource: "SF", withExtension: "ttf")!)!
+        _ = Unmanaged.passRetained(font)   // read for as long as the app runs
+        az_init(font.bytes, font.length)
+        az_system_letters()
+        let gpu = az_gpu(device, Bundle.main.resourcePath!, room)
+        az_gpu_ready(gpu, .bgra8Unorm)
+        az_tell("gpu")
+        return gpu!
+    }()
+    nonisolated static func warm() { DispatchQueue.global(qos: .userInteractive).async { _ = gpu } }
     private let host = Black()
     private nonisolated(unsafe) static var covers = ""
     private nonisolated(unsafe) static var mine: CGImage?
@@ -20,22 +36,8 @@ final class Stage {
 
     // MARK: The library
 
-    private var started = false
     func opened(_ core: OpaquePointer) {
-        if !started {
-            started = true
-            #if os(iOS)
-            let room = AzRoom(great: 2, large: 32, small: 128)
-            #else
-            let room = AzRoom(great: 4, large: 64, small: 128)
-            #endif
-            Self.gpu = az_gpu(device, Bundle.main.resourcePath!, room)
-            let font = NSData(contentsOf: Bundle.main.url(forResource: "SF", withExtension: "ttf")!)!
-            _ = Unmanaged.passRetained(font)   // read for as long as the app runs
-            az_init(font.bytes, font.length)
-            az_system_letters()
-            az_pictures_open(URL.cachesDirectory.appending(path: "network.aza.stream/covers").path, 1 << 30)
-        }
+        az_tell("library open")
         if let folders = stream_folders(core) {
             Self.covers = String(cString: folders.pointee.covers)
             stream_release(folders)
@@ -49,7 +51,7 @@ final class Stage {
             let text = text.map { String(cString: $0) }
             Task { @MainActor in Stage.shared.do_(wish, text ?? "") }
         }, picture: { @Sendable art, layer in Stage.picture(String(cString: art!), layer) }), wide)
-        if view == nil, let v = AzView(app: app, gpu: Self.gpu, device: device) {
+        if view == nil, let v = AzView(app: app, gpu: Self.gpu, device: Self.device) {
             view = v
             #if os(macOS)
             v.zoom = zoom
@@ -60,7 +62,7 @@ final class Stage {
         follow()
         az_wake()
         #if DEBUG
-        if AppModel.isTesting, let script = AppModel.argument("-drive") { Task { await StageDrive.run(script, app, Self.gpu, device) } }
+        if AppModel.isTesting, let script = AppModel.argument("-drive") { Task { await StageDrive.run(script, app, Self.gpu, Self.device) } }
         #endif
     }
 
@@ -136,36 +138,45 @@ final class Stage {
     private nonisolated static func picture(_ art: String, _ layer: Int32) {
         let great = layer >= Int32(AZ_FULL), small = !great && layer >= Int32(AZ_SMALL)
         let side = great ? AZ_GREAT : small ? AZ_THUMB : AZ_COVER
-        let show = { @Sendable (image: CGImage?) in
+        let kept = az_picture_kept(art, Int32(side))
+        let show = { @Sendable (image: CGImage?, best: Bool) in
             guard let image else { return done(art, layer, nil) }
-            az_gpu_picture(gpu, layer, image) { @Sendable color in done(art, layer, color) }
+            az_gpu_picture(gpu, layer, image, best ? kept : nil) { @Sendable color in done(art, layer, color) }
         }
-        if art == "me", let mine { return DispatchQueue.global(qos: .userInitiated).async { show(mine) } }
+        if art == "me", let mine { return DispatchQueue.global(qos: .userInitiated).async { show(mine, false) } }
+        // One that was here before is copied to the GPU as it is.
+        if az_gpu_kept(gpu, layer, kept, { @Sendable color in done(art, layer, color) }) { return }
+        DispatchQueue.global(qos: .userInitiated).async { make(art, great: great, small: small, side: Int32(side), show) }
+    }
+
+    private nonisolated static func make(_ art: String, great: Bool, small: Bool, side: Int32, _ show: @escaping @Sendable (CGImage?, Bool) -> Void) {
         // What no one photographed is printed here; a real label comes with the app.
-        if let made = az_printed(art, Int32(side)) { return DispatchQueue.global(qos: .userInitiated).async { show(made) } }
+        if let made = az_printed(art, side) { return show(made, true) }
         if art.hasPrefix("press:") {
             let file = Bundle.main.url(forResource: String(art.dropFirst(6)), withExtension: "webp", subdirectory: "Pressings")
-            return az_picture_get([file?.path ?? ""], Int32(side)) { @Sendable in show($0) }
+            return az_picture_get([file?.path ?? ""], side) { @Sendable in show($0, $1) }
         }
-        let whole = { @Sendable in az_picture_get(places(art, large: !small), Int32(side)) { @Sendable in show($0) } }
+        let whole = { @Sendable in az_picture_get(places(art, large: !small), side) { @Sendable in show($0, $1 && art != "me") } }
         guard !small, let four = four(art) else { return whole() }
         let parts = Parts(), all = DispatchGroup()
         for (i, one) in four.enumerated() {
             all.enter()
-            az_picture_get(places(one, large: true), Int32(side / 2)) { @Sendable image in
-                parts.put(i, image)
+            az_picture_get(places(one, large: true), side / 2) { @Sendable image, best in
+                parts.put(i, image, best)
                 all.leave()
             }
         }
         all.notify(queue: .global(qos: .userInitiated)) {
-            if let one = parts.together(Int(side)) { show(one) } else { whole() }
+            if let one = parts.together(Int(side)) { show(one, parts.best) } else { whole() }
         }
     }
 
     private nonisolated final class Parts: @unchecked Sendable {
         private var images = [CGImage?](repeating: nil, count: 4)
+        private var all = true
         private let lock = NSLock()
-        func put(_ i: Int, _ image: CGImage?) { lock.withLock { images[i] = image } }
+        var best: Bool { lock.withLock { all } }
+        func put(_ i: Int, _ image: CGImage?, _ best: Bool) { lock.withLock { images[i] = image; all = all && best } }
         func together(_ side: Int) -> CGImage? {
             let all = lock.withLock { images.compactMap { $0 } }
             guard all.count == 4, let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -183,6 +194,7 @@ final class Stage {
         }
         az_unlock()
         az_wake()
+        az_tell("picture \(layer)")
     }
 
     // MARK: What only an app can do

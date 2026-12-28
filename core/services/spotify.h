@@ -252,9 +252,11 @@ StreamDownload *stream_download_new(StreamSpotify *spotify, const StreamFileId *
 bool stream_download_size(StreamDownload *download, uint64_t *size, AzaCancel *cancel, AzaError *error);  // waits until it's known
 ptrdiff_t stream_download_read(StreamDownload *download, void *out, size_t length, uint64_t at, AzaCancel *cancel, AzaError *error);
 void stream_download_close(StreamDownload *download);
+bool stream_download_whole(StreamDownload *download);
 
 typedef struct StreamSound StreamSound;  // one of Spotify's files, decrypted
 StreamSound *stream_sound_open(StreamSpotify *spotify, StreamId id, AzaCancel *cancel, AzaError *error);
 void stream_sound_opened(StreamSound *sound, bool loudness, AzaCancel *cancel, StreamOpened *opened);  // `sound` is its bytes now
 bool stream_sound_save(StreamSound *sound, const char *to, void (*progress)(void *context, float part), void *context, float *db, float *peak, AzaCancel *cancel, AzaError *error);
+bool stream_sound_whole(StreamSound *sound);  // nothing of it is still to come
 void stream_sound_close(StreamSound *sound);

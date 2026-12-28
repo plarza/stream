@@ -140,7 +140,7 @@ typedef struct {
   uint64_t key;
   SlotState state;
   uint32_t seen;
-  double born;
+  double asked, born;
   Color color;
 } Slot;
 static Slot slots[SIZES][MOST];
@@ -165,7 +165,7 @@ static Slot *slot_for(const char *art, uint64_t key, Size size, bool ask, int *l
     if (free_ && (!oldest || all[i].seen < oldest->seen)) oldest = all + i;
   }
   if (!oldest || !ask) return NULL;
-  *oldest = (Slot){.key = key, .state = ASKED, .seen = frame_no};
+  *oldest = (Slot){.key = key, .state = ASKED, .seen = frame_no, .asked = on.now};
   *layer = (int)(oldest - all) + first_layer(size);
   host.picture(art, *layer);
   return oldest;
@@ -207,8 +207,8 @@ void ui_pictured(int layer, const char *art, const Color *color) {
   Slot *s = slot_at(layer);
   if (s->key != stream_id(art)) return;
   s->state = color ? HERE : NONE;
-  // What came before the first frame that wants it is simply there.
-  s->born = frame_no < 4 ? 0 : on.now;
+  // What comes as soon as it is wanted is simply there.
+  s->born = frame_no < 4 || on.now - s->asked < 1 / 24.0 ? 0 : on.now;
   if (color) s->color = *color;
 }
 
@@ -266,7 +266,7 @@ static Vec3 beside(const Body *b, float x, float y, float z) {   // a place told
   return (Vec3){b->x.w + b->x.x * x + b->y.x * y + b->z.x * z, b->y.w + b->x.y * x + b->y.y * y + b->z.y * z, b->z.w + b->x.z * x + b->y.z * y + b->z.z * z};
 }
 
-// Without a picture of its own a thing is a sleeve of plain card; an album's has its name printed on it.
+// Without a picture of its own a thing is a sleeve of plain card; an album's has its name printed on it, and an empty playlist's has nothing in it.
 const char *art_of(const StreamItem *it) {
   if (it->art && *it->art) return it->art;
   if (it->kind == STREAM_PLAYLIST) {
@@ -278,7 +278,8 @@ const char *art_of(const StreamItem *it) {
   char *n = name[at = (at + 1) % 8];
   Color c = card(it->id);
   bool album = it->kind != STREAM_PLAYLIST;
-  snprintf(n, sizeof *name, "card:%02x%02x%02x:%s%s%s", (int)(c.r * 255), (int)(c.g * 255), (int)(c.b * 255), album ? it->title : "", album ? "\t" : "", album ? it->subtitle : "");
+  if (album) snprintf(n, sizeof *name, "card:%02x%02x%02x:%s\t%s", (int)(c.r * 255), (int)(c.g * 255), (int)(c.b * 255), it->title, strcmp(it->subtitle, "Unknown Artist") ? it->subtitle : "");
+  else snprintf(n, sizeof *name, "empty:%02x%02x%02x", (int)(c.r * 255), (int)(c.g * 255), (int)(c.b * 255));
   return n;
 }
 

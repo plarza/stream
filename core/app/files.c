@@ -591,6 +591,15 @@ static uint64_t reader_length(StreamBytes *bytes) {
   return ((Reader *)bytes)->coming->size;
 }
 
+static bool reader_whole(StreamBytes *bytes) {
+  Reader *r = (Reader *)bytes;
+  pthread_mutex_lock(&r->keeping->lock);
+  bool whole = true;
+  for (size_t i = 0; whole && i < r->coming->count; i++) whole = r->coming->pieces[i];
+  pthread_mutex_unlock(&r->keeping->lock);
+  return whole;
+}
+
 static void reader_close(StreamBytes *bytes) {
   Reader *r = (Reader *)bytes;
   close(r->file);
@@ -616,7 +625,7 @@ StreamBytes *stream_open_arriving(StreamCore *core, const char *hash, const char
   }
   Reader *r = AZA_NEW(Reader);
   *r = (Reader){
-      .bytes = {.read = reader_read, .seek = reader_seek, .length = reader_length, .close = reader_close},
+      .bytes = {.read = reader_read, .seek = reader_seek, .length = reader_length, .close = reader_close, .whole = reader_whole},
       .keeping = core->keeping,
       .coming = c,
       .cancel = aza_cancel_hold(cancel),

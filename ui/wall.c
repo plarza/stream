@@ -113,7 +113,7 @@ void wall_draw(float leaving, StreamId hole) {
       Spot s = wall_spot(i);
       float y = s.y + s.size / 2 + 25;
       char line[256];
-      snprintf(line, sizeof line, *all[i].subtitle ? "%s  ·  %s" : "%s", all[i].title, all[i].subtitle);
+      snprintf(line, sizeof line, *all[i].subtitle && strcmp(all[i].subtitle, "Unknown Artist") ? "%s  ·  %s" : "%s", all[i].title, all[i].subtitle);
       az_text(s.x, y + 2 * (1 - up), line, within(in_middle(type(13.5f, 540, .92f * up)), s.size + 12));
       if (up < .5f || s.size < 110) continue;
       float r = clampf(s.size * .10f, 17, 24);

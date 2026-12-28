@@ -365,6 +365,7 @@ static void act(AzHot h, float y) {
   case H_ADD:
     if (t) choose_playlist(stream_these(&t->id, 1));
     break;
+  case H_DISC:
   case H_COVER:
     if (t) open_album_of(t);
     break;
@@ -483,11 +484,18 @@ static void touch(AzPhase phase, float x, float y, double t) {
     if (finger.on.what == H_SCRUB && (player_is_open() || on.wide)) finger.scrub = true;
     if (finger.scrub) scrub(phase, x, finger.on);
     if (finger.on.what == H_VOLUME) volume_set(x, finger.on);
+    if (finger.on.what == H_DISC) disc_touch(phase, x, y);
     if (finger.on.what == H_GRIP) queue_grip(phase, finger.on.n, y);
     if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y);
     return;
   }
   if (!finger.down) return;
+  if (finger.on.what == H_DISC) {
+    bool moved = disc_touch(phase, x, y);
+    if (phase >= AZ_UP) finger.down = false;
+    if (phase == AZ_UP && !moved) act(finger.on, y);
+    return;
+  }
   float dx = x - finger.x, dy = y - finger.y, dt = fmaxf((float)(t - finger.last), 1 / 1000.f);
   if (finger.scrub || finger.on.what == H_GRIP || finger.on.what == H_SONG_GRIP || finger.on.what == H_VOLUME) {
     if (finger.scrub) scrub(phase, x, finger.on);
@@ -597,8 +605,14 @@ static bool key(int k, bool command) {
     return true;
   }
   if (search_on() && !pages_open()) return search_key(k);
-  if (az_typing() || pages_open() || player_is_open() || !on.wide) return false;
-  return wall_key(k);
+  if (az_typing() || !on.wide) return false;
+  if (player_is_open()) {                                     // five seconds on or back
+    if (k != 'l' && k != 'r') return false;
+    float to = song_at() + (k == 'r' ? 5 : -5);
+    stream_seek(core, (uint32_t)(fmaxf(to, 0) * 1000));
+    return true;
+  }
+  return pages_open() ? page_key(k) : wall_key(k);
 }
 
 static void typed(const char *id, const char *text, bool done) {

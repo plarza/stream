@@ -5,6 +5,9 @@ static Spring in_, side;         // side: 0 the cover, 1 the words or the queue
 static PlayerMode mode, last = PLAYER_LYRICS;
 static float turn;               // of the record
 static Scroll words, queue_;
+static Vec2 disc_at;               // the record, where it can be taken hold of, and how big it is
+static float disc_size, disc_from;
+static struct { bool on, moved; float angle; } grabbed;
 static double words_left;        // when the finger last had the words
 static bool pulled;
 static StreamId words_of;
@@ -85,7 +88,7 @@ static float sung(const StreamLyricLine *l, int64_t next, int64_t ms) {
 static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, float dt, bool arriving, bool playing) {
   const StreamLyrics *l = stream_lyrics(core, t);
   if (alpha <= .001f || !l || l->state != STREAM_LYRICS_FOUND) {
-    if (l && l->state == STREAM_LYRICS_NONE) az_text(r.x, r.y + r.h * .4f, "No lyrics", display(size, .4f * alpha));
+    if (l && l->state == STREAM_LYRICS_NONE && alpha > .001f) az_text(r.x, r.y + size, "No lyrics", display(size, .4f * alpha));
     stream_release(l);
     return;
   }
@@ -390,6 +393,9 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
     if (slide > .1f) az_shadow((Rect){px + seen_ * slide - disc / 2 + 6, py - disc / 2 + 16, disc, disc}, disc / 2, 30, fade(BLACK, .32f * k));
   }
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
+  disc_size = slide > .1f && fabsf(pull.at) < .001f ? size * .957f * cosf(yaw) : 0;
+  disc_at = (Vec2){on.w / 2 + x + size * slide * cosf(yaw), on.h / 2 - y};
+  disc_from = on.w / 2 + x + size / 2 * cosf(yaw);
   if (p->after && in > .9f) cover_soon(p->after->art, size);
 }
 
@@ -459,14 +465,15 @@ static void draw_window(const StreamPlayer *p, float dt) {
   float size = fminf(fminf(on.h * .50f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
   things(p, (Spot){.x = m - size * .22f - on.w * .19f * z, .y = cy, .size = size}, .48f, -.50f, !lit);
   if (v > .9f) az_hot((Rect){m - size * .72f - on.w * .19f * z, cy - size / 2, size * 1.45f, size}, H_COVER, 0, "Album");
-  Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 280};
+  if (v > .9f && disc_size > 0) az_hot((Rect){disc_from, disc_at.y - disc_size / 2, disc_at.x + disc_size / 2 - disc_from, disc_size}, H_DISC, 0, "Record");
+  Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 204};
   float a = v * ease(side.at, .35f, 1);
   if (last == PLAYER_LYRICS) draw_words(t, r, on.w > 1500 ? 34 : 28, a, dt, side.at < .5f, p->status == STREAM_PLAYING);
   else draw_queue(r, a);
 
-  float y = on.h - 158 + slide;
-  crawl(m, y, on.w * .7f, t->title, in_middle(display(on.w > 1500 ? 36 : 29, v)));
-  names(t, m, y + 28, on.w * .6f, in_middle(type(17, 480, .62f * v)));
+  float y = on.h - 158 + slide, under = m - on.w * .19f * z;   // its name goes with it
+  crawl(under, y, on.w * mix(.7f, .46f, z), t->title, in_middle(display(on.w > 1500 ? 36 : 29, v)));
+  names(t, under, y + 28, on.w * mix(.6f, .44f, z), in_middle(type(17, 480, .62f * v)));
   float w = fminf(720, on.w - 240);
   progress(t, m - w / 2, y + 62, w, v, false, ink);
   float cy2 = y + 112;
@@ -552,7 +559,8 @@ bool player_step(float dt, bool held) {
   if (!pulls) moving |= az_spring(&pull, dt, .42f, 0);
   // Eight turns a minute: a quarter of a real one's 33, which is restless to look at. It takes a moment to come up to speed, and to stop.
   static float speed;
-  speed = toward(speed, playing ? .8727f : 0, dt, playing ? 3 : 5);
+  if (grabbed.on) speed = 0;
+  speed = toward(speed, playing && !grabbed.on ? .8727f : 0, dt, playing ? 3 : 5);
   if (speed < .004f && !playing) speed = 0;
   turn = fmodf(turn - speed * dt, 2 * PI);
   bool words_seen = in_.at > .4f ? mode == PLAYER_LYRICS : beside.to > 0 && beside_has == PLAYER_LYRICS, queue_seen = in_.at > .4f ? mode == PLAYER_QUEUE : beside.to > 0 && beside_has == PLAYER_QUEUE;
@@ -561,6 +569,28 @@ bool player_step(float dt, bool held) {
   if (queue_seen) moving |= scroll_step(&queue_, queue_end(), dt);
   words.held = queue_.held = false;
   return moving || grip.on;
+}
+
+// The record in the hand: a turn of it is sixteen seconds of the song, on or back. Let go, it plays from there.
+bool disc_touch(AzPhase phase, float x, float y) {
+  float angle = atan2f(y - disc_at.y, x - disc_at.x);
+  if (phase == AZ_TOUCH) {
+    grabbed = (typeof(grabbed)){.on = true, .angle = angle};
+    return true;
+  }
+  if (!grabbed.on) return false;
+  float by = angle - grabbed.angle;
+  if (by > PI) by -= 2 * PI;
+  if (by < -PI) by += 2 * PI;
+  if (hypotf(x - disc_at.x, y - disc_at.y) < 12) by = 0;      // at the hole there is no telling
+  if (!grabbed.moved && fabsf(by) < .02f && phase == AZ_MOVE) return true;
+  grabbed.angle = angle;
+  if (phase == AZ_MOVE) grabbed.moved = true;
+  turn = fmodf(turn - by, 2 * PI);
+  if (grabbed.moved) scrub_by(phase, by / (2 * PI) * 16);
+  bool was = grabbed.moved;
+  if (phase >= AZ_UP) grabbed = (typeof(grabbed)){};
+  return was;
 }
 
 bool player_drag(float x0, float y0, float dy, float v) {

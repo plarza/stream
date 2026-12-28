@@ -173,6 +173,24 @@ static void supply_prepare(void *context, const StreamTrack *track) {
   stream_ask_go(about(context, track), prepare);
 }
 
+static bool supply_here(void *context, const StreamTrack *track) {
+  StreamCore *core = context;
+  AzaArena arena = {0};
+  StreamWhere where = stream_library_where(core->lib, &arena, track->id);
+  char *kept = where.path ? NULL : stream_kept_path(core, where.kept);
+  const char *path = where.path ? where.path : kept;
+  bool here = path && access(path, R_OK) == 0;
+  if (!path && track->source == STREAM_SOUNDCLOUD) here = stream_cloud_here(core->cloud, track->id);
+  if (!path && track->source == STREAM_SPOTIFY) {
+    StreamSession *session = stream_session_held(core);
+    here = session && session->here && session->here(session, track->id);
+    if (session) session->drop(session);
+  }
+  free(kept);
+  aza_arena_free(&arena);
+  return here;
+}
+
 static uint32_t supply_starts_at(void *context, const StreamTrack *track) {
   StreamCore *core = context;
   uint32_t ms;
@@ -401,10 +419,11 @@ static void open_keeping(StreamCore *core, AzaArena *arena) {
 }
 
 static void open_player(StreamCore *core) {
-  StreamSupply supply = {.context = core, .open = supply_open, .prepare = supply_prepare, .starts_at = supply_starts_at};
+  StreamSupply supply = {.context = core, .open = supply_open, .prepare = supply_prepare, .starts_at = supply_starts_at, .here = supply_here};
   StreamPlaying *playing = stream_playing_new(&supply, on_event, core);
   restore(core, playing);
   atomic_store(&core->playing, playing);
+  stream_playing_set_mixing(playing, stream_switch_mixing(core));
   // What the audio device said before there was a player.
   if (atomic_load(&core->device_rate)) stream_playing_set_device(playing, atomic_load(&core->device_rate), atomic_load(&core->device_latency));
   uint32_t volume = atomic_load(&core->volume);

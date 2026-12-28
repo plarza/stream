@@ -74,6 +74,7 @@ static void first_page(const StreamAccount *a, const StreamPreferences *p, const
   gap();
   toggle("loudness", "Normalise loudness", p->normalization, AZ_LOUD);
   toggle("autoplay", "Autoplay similar songs", p->autoplay, AZ_REPEAT);
+  toggle("mixing", "Mix songs together", p->mixing, AZ_MIX);
   toggle("colours", "Moving colours", preference_on(on.wide ? "visualizerMac" : "visualizer", !on.wide), AZ_WAVE);
   gap();
   if (on.wide && d) {
@@ -278,6 +279,9 @@ static void did(const char *p, const char *id, bool now, const char *text) {
 #define IS(s) !strcmp(id, s)
   if (IS("loudness")) {
     q.normalization = now;
+    stream_set_preferences(core, &q);
+  } else if (IS("mixing")) {
+    q.mixing = now;
     stream_set_preferences(core, &q);
   } else if (IS("autoplay")) {
     q.autoplay = now;

@@ -308,6 +308,14 @@ static void prepare(StreamSession *session, StreamId id) {
   aza_run(stream_services_pool(), open_ahead, ahead);
 }
 
+static bool here(StreamSession *session, StreamId id) {
+  StreamSpotify *spotify = of(session);
+  pthread_mutex_lock(&spotify->lock);
+  bool whole = spotify->next && spotify->next_id == id && stream_sound_whole(spotify->next);
+  pthread_mutex_unlock(&spotify->lock);
+  return whole;
+}
+
 static bool save(StreamSession *session, StreamId id, const char *to, void (*progress)(void *context, float part), void *context, float *db, float *peak, AzaCancel *cancel,
                  AzaError *error) {
   StreamSound *sound = stream_sound_open(of(session), id, cancel, error);
@@ -412,6 +420,7 @@ static StreamSpotify *new_spotify(const Connector *from, const char *device, Aza
       .is_live = is_live,
       .open = open_song,
       .prepare = prepare,
+      .here = here,
       .save = save,
       .ask = ask,
       .lyrics = lyrics,

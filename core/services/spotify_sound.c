@@ -111,6 +111,14 @@ static uint64_t sound_length(StreamBytes *bytes) {
   return s->size - s->start;
 }
 
+bool stream_sound_whole(StreamSound *s) {
+  return !s->download || stream_download_whole(s->download);
+}
+
+static bool sound_whole(StreamBytes *bytes) {
+  return stream_sound_whole((StreamSound *)bytes);
+}
+
 static void sound_close(StreamBytes *bytes) {
   stream_sound_close((StreamSound *)bytes);
 }
@@ -199,7 +207,7 @@ static bool is_ogg(int format) {
 
 static StreamSound *new_sound(StreamSpotify *spotify, const StreamFileId *file, bool ogg) {
   StreamSound *s = AZA_NEW(StreamSound);
-  s->face = (StreamBytes){.read = sound_read, .seek = sound_seek, .length = sound_length, .close = sound_close};
+  s->face = (StreamBytes){.read = sound_read, .seek = sound_seek, .length = sound_length, .whole = sound_whole, .close = sound_close};
   s->spotify = spotify;
   s->ogg = ogg;
   s->start = ogg ? HEADER : 0;

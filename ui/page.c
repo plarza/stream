@@ -746,6 +746,28 @@ void page_wheel(AzWheel how, float dy) {
   if (p) scroll_wheel(&p->scroll, how, dy, end(p));
 }
 
+// The song that return plays is the one that is picked; up and down pick the one beside it, and bring it into sight.
+bool page_key(int k) {
+  Page *p = top();
+  int n = p ? feed_count(p->feed) : 0;
+  if (!n || grid_only(p) || (k != 'u' && k != 'd' && k != '\n')) return false;
+  Feed *f = p->feed;
+  bool any = f->picked_n && f->anchor >= 0 && f->anchor < n;
+  if (k == '\n') {
+    if (any) play_row(f, f->anchor);
+    return any;
+  }
+  float h = row_height(row_look(f, songs_width())), over_ = list_top(p);
+  int i = any ? f->anchor + (k == 'd' ? 1 : -1) : (int)clampf(ceilf(p->scroll.at / h), 0, n - 1);
+  if (i < 0 || i >= n) return true;
+  pick_only(f, i);
+  float low = over_ + (i + 1) * h + 24 + dock_height() - on.h, high = over_ + i * h - list_top(p) - 8;
+  float to = clampf(clampf(p->scroll.at, low, fmaxf(low, high)), 0, end(p));
+  p->scroll.speed = (to - p->scroll.at) * 2;                  // a flick that comes to rest there
+  on.px = on.py = -1;
+  return true;
+}
+
 const StreamItem *page_release_item(int n) { return top() ? release(top(), n) : NULL; }
 Spot page_cover_spot(void) {
   float s = cover_size(top());

@@ -129,6 +129,7 @@ uint32_t stream_off(StreamCore *core);  // services turned off, bits: 1 << Strea
 static inline bool stream_is_on(StreamCore *core, StreamSource source) { return !(stream_off(core) >> source & 1); }
 bool stream_switch_normalization(StreamCore *core);
 bool stream_switch_autoplay(StreamCore *core);
+bool stream_switch_mixing(StreamCore *core);
 bool stream_switch_scrobbling(StreamCore *core);
 // A setting as it is now, as JSON in the arena; none when it's at its default.
 AzaStr stream_setting(StreamCore *core, AzaArena *arena, const char *key);

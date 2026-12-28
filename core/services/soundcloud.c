@@ -487,6 +487,13 @@ static bool fetch_song(StreamCloud *cloud, AzaArena *arena, uint64_t number, cha
   return good;
 }
 
+bool stream_cloud_here(StreamCloud *cloud, StreamId id) {
+  char path[1024];
+  char extension[8];
+  uint64_t number = stream_cloud_number(id);
+  return number && fetched_before(cloud, number, path, extension);
+}
+
 bool stream_cloud_audio(StreamCloud *cloud, StreamId id, char path[1024], char extension[8], bool *encrypted, AzaCancel *cancel, AzaError *error) {
   *encrypted = false;
   uint64_t number = stream_cloud_number(id);

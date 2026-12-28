@@ -13,15 +13,31 @@ enum StageDrive {
             switch step[0] {
             case "wait": try? await Task.sleep(for: .seconds(Double(step[1]) ?? 1))
             case "tap": tap(app, n[0], n[1], now)
-            case "key": Stage.shared.tell { _ = app.key(Int32(["esc": 27, "return": 10][step[1]] ?? Int(step[1].utf8.first!)), false) }
+            case "drag":                                      // from x y, by dx dy
+                for i in 0...16 {
+                    let t = Float(i) / 16
+                    Stage.shared.tell { app.touch(i == 0 ? AZ_TOUCH : i == 16 && n.count < 5 ? AZ_UP : AZ_MOVE, n[0] + n[2] * t, n[1] + n[3] * t, CACurrentMediaTime()) }
+                    try? await Task.sleep(for: .milliseconds(8))
+                }
+            case "key": Stage.shared.tell { _ = app.key(Int32(["esc": 27, "return": 10, "up": 117, "down": 100, "left": 108, "right": 114][step[1]] ?? Int(step[1].utf8.first!)), false) }
             case "type": step.dropFirst().joined(separator: " ").withCString { t in Stage.shared.tell { az_text_changed(t) } }
             case "wheel": Stage.shared.tell { app.wheel(AZ_FINGERS, n[0], n[1], n[2], n[3]) }
+            #if os(macOS)
+            case "close": Stage.shared.view?.perform(Selector(("away")))
+            case "open": Stage.shared.view?.perform(Selector(("back")))
+            #endif
             case "player": Stage.shared.tell { ui_player(Int32(n[0])) }
             case "settings": step.dropFirst().joined(separator: " ").withCString { p in Stage.shared.tell { ui_settings(p) } }
             case "name": touch(named: step.dropFirst().joined(separator: " "), app, now)
             case "pace":
                 let p = az_pace()
                 print("pace: \(p.frames) frames, \(p.late) late, cpu \(p.cpu_ms) worst \(p.cpu_worst_ms), gpu \(p.gpu_ms) worst \(p.gpu_worst_ms) ms")
+            case "names":
+                az_lock()
+                var n: Int32 = 0
+                let all = az_hots(&n)
+                for i in 0..<Int(n) { if let h = all?[i], let l = h.label { print("name: \(String(cString: l)) at \(Int(h.r.x)) \(Int(h.r.y)) \(Int(h.r.w)) x \(Int(h.r.h))") } }
+                az_unlock()
             case "shot": shot(step[1], app, gpu, device)
             case "link": if let url = URL(string: step[1]) { await AppModel.shared.perform(url); print("link: done, said \(AppModel.shared.lastSaid)") }
             case "quit": exit(0)

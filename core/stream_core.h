@@ -634,6 +634,7 @@ typedef struct {
   bool normalization;
   bool autoplay;
   bool scrobbling;
+  bool mixing;            // one song into the next, on the beat
   uint32_t services_off;  // bits: 1 << StreamSource
   const StreamAppPreference *_Nullable app;  // the app's own that follow you, each a JSON value
   uint32_t app_count;

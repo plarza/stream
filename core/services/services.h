@@ -88,6 +88,7 @@ typedef struct StreamSession {
   bool (*is_live)(struct StreamSession *session);  // once it isn't, it never is again
   bool (*open)(struct StreamSession *session, StreamId id, bool loudness, StreamOpened *opened, AzaCancel *cancel, AzaError *error);
   void (*prepare)(struct StreamSession *session, StreamId id);  // fetches the start of a song that's next, by itself
+  bool (*here)(struct StreamSession *session, StreamId id);     // that one, and all of it came
   // Writes a plain Ogg Vorbis file, and answers how loud it is. Turned down its key: AZA_REFUSED.
   bool (*save)(struct StreamSession *session, StreamId id, const char *to, void (*progress)(void *context, float part), void *context, float *db, float *peak,
                AzaCancel *cancel, AzaError *error);
@@ -153,6 +154,7 @@ bool stream_cloud_upto(StreamCloud *cloud, AzaArena *arena, const char *path, si
 bool stream_cloud_tracks(StreamCloud *cloud, AzaArena *arena, const uint64_t *numbers, size_t count, StreamStreamedList *songs, AzaCancel *cancel, AzaError *error);
 // A song's file, downloaded whole. `encrypted`: that's why not.
 bool stream_cloud_audio(StreamCloud *cloud, StreamId id, char path[1024], char extension[8], bool *encrypted, AzaCancel *cancel, AzaError *error);
+bool stream_cloud_here(StreamCloud *cloud, StreamId id);  // it was, before
 bool stream_cloud_track(AzaArena *arena, const AzaJson *v, StreamStreamed *row);
 bool stream_cloud_playlist(AzaArena *arena, const AzaJson *v, StreamItem *item);
 bool stream_cloud_user(AzaArena *arena, const AzaJson *v, StreamItem *item);

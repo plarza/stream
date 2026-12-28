@@ -311,6 +311,13 @@ StreamDownload *stream_download_new(StreamSpotify *spotify, const StreamFileId *
   return d;
 }
 
+bool stream_download_whole(StreamDownload *d) {
+  pthread_mutex_lock(&d->lock);
+  bool whole = d->done && d->problem.problem == AZA_OK;
+  pthread_mutex_unlock(&d->lock);
+  return whole;
+}
+
 void stream_download_close(StreamDownload *d) {
   if (!d) return;
   aza_cancel(d->over);

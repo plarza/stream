@@ -96,7 +96,7 @@ enum {
   H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_BACK, H_CLOSE, H_CHOICE, H_AWAY,
   H_CONNECT, H_FOLDERS, H_SONG_GRIP, H_SONG_OUT, H_DONE,
   H_ROW_NEXT, H_SEE_COVER, H_COVER_AWAY, H_PILL, H_FIND, H_FIND_END, H_BIO, H_AGAIN, H_STOP_DOWNLOADS, H_FORGET, H_FORGET_ALL, H_PROBLEM,
-  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY,
+  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC,
 };
 bool over(Rect r);                                            // the mouse is on it
 bool pressed(int what, int n);                                // the finger is
@@ -148,12 +148,14 @@ void play_row(Feed *f, int i);
 void song_grip(Feed *f, AzPhase phase, int n, float y);
 void press_row(Feed *f, int i);                               // plays it; with shift or command it is only picked
 bool row_picked(const Feed *f, int i);
+void pick_only(Feed *f, int i);
 StreamList picked_songs(Feed *f, int i);                      // the picked ones if `i` is among them, or it alone
 void picked_clear(Feed *f);
 void take_out_picked(Feed *f, int i);
 void copied_songs(const char *text, StreamList songs);        // what the clipboard has, and which songs that is
 extern StreamId pasting;                                      // the playlist the clipboard is asked for
 void swiped(int what, int n, bool right);
+bool page_key(int key);                                        // up, down and return, in the songs of what is open
 bool edit_key(Feed *f, int key);                              // select all, copy, cut, paste, delete
 void dancing(float x, float y, Color c, bool playing);        // the bars beside what plays
 
@@ -252,6 +254,7 @@ void dock_draw(float away);
 bool dock_step(float dt);
 float dock_height(void);                                      // 0 while nothing plays
 void scrub(AzPhase phase, float x, AzHot h);
+void scrub_by(AzPhase phase, float seconds);                  // from where it is
 float song_at(void);                                          // seconds, or where the finger has it
 bool scrubbing(void);
 
@@ -281,6 +284,7 @@ bool player_drag(float x0, float y0, float dy, float speed);  // true: the finge
 void player_drop(float speed);
 void player_wheel(AzWheel how, float dy);
 void player_line(int n);
+bool disc_touch(AzPhase phase, float x, float y);              // false: it was only touched
 float record_turn(void);                                      // the angle of the record on the platter
 void queue_jump(int n);
 void queue_take_out(int n);

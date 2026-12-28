@@ -110,7 +110,7 @@ const StreamAccount *stream_account(const StreamCore *c) {
   static StreamAccount a = {.spotify_web = true, .spotify_playback = true, .spotify_premium = true, .spotify_user = "aiden"};
   return (void)c, SNAP(&a);
 }
-static StreamPreferences prefs = {.normalization = true, .autoplay = true, .scrobbling = true};
+static StreamPreferences prefs = {.normalization = true, .autoplay = true, .scrobbling = true, .mixing = true};
 const StreamPreferences *stream_preferences(const StreamCore *c) { return (void)c, SNAP(&prefs); }
 void stream_set_preferences(StreamCore *c, const StreamPreferences *p) {
   (void)c;

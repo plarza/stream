@@ -36,9 +36,12 @@ final class AppModel {
     }
 
     private init() {
+        az_tell("model")
         // The colour before this one, if it was only ever the app's own.
         let d = UserDefaults.standard
         if d.string(forKey: "accent") == "FF375F" { ["accent", "accent.own"].forEach(d.removeObject) }
+        Stage.warm()
+        begin()
         opening = Task { await open() }
     }
 
@@ -51,6 +54,7 @@ final class AppModel {
     func reopen() async {
         await opened()
         await close()
+        begin()
         opening = Task { await open() }
         await opened()
     }
@@ -68,28 +72,52 @@ final class AppModel {
         }
     }
 
+    /// The library is opened on a thread of its own, from the first moment on: its answer comes through `deliver`, as all do.
+    private func begin() {
+        said = nil
+        opens = Listening.open { config, listener in
+            stream_open(config, listener, { _, answer in
+                let a = answer.pointee
+                let refused = a.error == STREAM_OK ? nil : String(cString: a.message)
+                MainActor.assumeIsolated { AppModel.shared.answered(refused) }
+            }, nil)
+        }
+    }
+    private func answered(_ refused: String?) {
+        said = .some(refused)
+        waiting?.resume()
+        waiting = nil
+    }
+    /// What the library said to being opened: nothing yet, or why it can't be.
+    @ObservationIgnored private var said: String??
+    @ObservationIgnored private var waiting: CheckedContinuation<Void, Never>?
+
     private func open() async {
-        // The answer to opening comes through `deliver`, as all do: so the core is there before it's open.
-        do {
-            try await withCheckedThrowingContinuation { (waiting: CheckedContinuation<Void, any Error>) in
-                let held = Unmanaged.passRetained(Opened(waiting)).toOpaque()
-                opens = Listening.open { config, listener in
-                    stream_open(config, listener, { context, answer in
-                        let waiting = Unmanaged<Opened>.fromOpaque(context!).takeRetainedValue().waiting
-                        guard answer.pointee.error != STREAM_OK else { return waiting.resume() }
-                        waiting.resume(throwing: Refused(code: answer.pointee.error, message: String(cString: answer.pointee.message)))
-                    }, held)
-                }
-            }
-        } catch { return cannotOpen = error.localizedDescription }
+        // It has answered long before the system has made a window, but for the message to say so.
+        if said == nil { deliver() }
+        if said == nil { await withCheckedContinuation { waiting = $0 } }
+        finish()
+    }
+
+    /// Before the window is there: the library answers in a few thousandths of a second, so what the window first shows is the library.
+    func openAtOnce() {
+        for _ in 0..<1024 where said == nil {
+            deliver()
+            if said == nil { usleep(128) }
+        }
+        if said != nil { finish() }
+    }
+
+    private func finish() {
+        if let refused = said ?? nil { return cannotOpen = refused }
         guard let core = opens else { return }
         opens = nil
         self.core = core
+        Stage.shared.opened(core)
         audio = AudioOutput(core: core, muted: Self.isTesting || Self.argument("-muteOutput") == "YES")
         audio.volume = volume
         playerChanged()
         if Self.isTesting, let m = Self.argument("-musicFolder") { setMusicFolders([m]) }
-        Stage.shared.opened(core)
         stream_start(core)
         #if os(iOS)
         let shares = true
@@ -383,11 +411,6 @@ final class AppModel {
 private nonisolated final class Closed {
     let waiting: CheckedContinuation<Void, Never>
     init(_ waiting: CheckedContinuation<Void, Never>) { self.waiting = waiting }
-}
-
-private final class Opened {
-    let waiting: CheckedContinuation<Void, any Error>
-    init(_ waiting: CheckedContinuation<Void, any Error>) { self.waiting = waiting }
 }
 
 /// What the core is opened with, and what it calls. Its calls come on its own threads but for those of `deliver`.

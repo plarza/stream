@@ -36,7 +36,7 @@ static void memory_close(StreamBytes *bytes) {
 
 static StreamBytes *in_memory(AzaStr all) {
   Memory *memory = AZA_NEW(Memory);
-  *memory = (Memory){.bytes = {memory_read, memory_seek, memory_length, memory_close}, .all = all};
+  *memory = (Memory){.bytes = {memory_read, memory_seek, memory_length, memory_close, NULL}, .all = all};
   return &memory->bytes;
 }
 

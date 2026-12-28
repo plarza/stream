@@ -29,28 +29,33 @@ static void picture(const char *art, int layer) {
   NSString *a = @(art);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ picture_now(a.UTF8String, layer); });
 }
+static void put(const char *art, int layer, NSString *keep, void (^there)(Color)) {
+  if (az_gpu_kept(gpu, layer, keep, there)) return;
+  CGImageRef image = az_printed(@(art), layer >= AZ_FULL ? AZ_GREAT : layer >= AZ_SMALL ? AZ_THUMB : AZ_COVER);
+  if (!image) {
+    CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:[covers stringByAppendingPathComponent:strcmp(art, "me") ? @(art) : @"9.jpg"]], NULL);
+    image = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL;
+    if (s) CFRelease(s);
+  }
+  if (!image) return there((Color){.a = -1});
+  az_gpu_picture(gpu, layer, image, keep, there);
+  CGImageRelease(image);
+}
 static void picture_now(const char *art, int layer) {
-  CGImageRef made = gpu ? az_printed(@(art), layer >= AZ_FULL ? AZ_GREAT : layer >= AZ_SMALL ? AZ_THUMB : AZ_COVER) : NULL;
-  NSString *path = [covers stringByAppendingPathComponent:strcmp(art, "me") ? @(art) : @"9.jpg"];
   if (!gpu) {
     Color c = {.3f, .5f, .7f, 1};
     ui_pictured(layer, art, rand() % 9 ? &c : NULL);
     return;
   }
-  CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
-  CGImageRef image = made ?: s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL;
-  if (s) CFRelease(s);
-  if (!image) return ui_pictured(layer, art, NULL);
   __block Color color;
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  az_gpu_picture(gpu, layer, image, ^(Color c) {
+  put(art, layer, az_picture_kept(@(art), layer >= AZ_FULL ? AZ_GREAT : layer >= AZ_SMALL ? AZ_THUMB : AZ_COVER), ^(Color c) {
     color = c;
     dispatch_semaphore_signal(done);
   });
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-  CGImageRelease(image);
   az_lock();
-  ui_pictured(layer, art, &color);
+  ui_pictured(layer, art, color.a < 0 ? NULL : &color);
   az_unlock();
   az_wake();
 }
@@ -620,6 +625,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "play")) return play(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 7), 0;
     dev = MTLCreateSystemDefaultDevice();
     queue = [dev newCommandQueue];
+    az_pictures_open([NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"build/ui-covers"], 1 << 30);
     gpu = az_gpu(dev, [engine stringByAppendingPathComponent:@"build"], (AzRoom){4, 64, 128});
     if (argc > 2 && !strcmp(argv[1], "films")) {
       out = @(argv[2]);

@@ -2,82 +2,191 @@ import AppKit
 import AzaUI
 import SwiftUI
 
-@main
-struct StreamMacApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model = AppModel.shared
-    @Environment(\.openWindow) private var openWindow
+/// The Mac's window, menus and menu bar card. All plain AppKit, so that the window is there, whole, a tenth of a second after the app is opened.
+@main @MainActor
+final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    static let shared = MacApp()
+    static func main() {
+        let app = NSApplication.shared
+        app.delegate = shared
+        app.setActivationPolicy(AppModel.isTesting ? .accessory : .regular)
+        app.run()
+    }
 
-    var body: some Scene {
-        Window("Stream", id: "main") {
-            StageScreen().ignoresSafeArea()
-                .frame(minWidth: 900, minHeight: 600)
-                .sheet(isPresented: $model.soundCloudAsks) { SoundCloudWeb { model.soundCloudAsks = false; model.signInToSoundCloud(token: $0) }.frame(width: 480, height: 640) }
-                .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
-                .preferredColorScheme(.dark)
-                .onContinueUserActivity("network.aza.stream.playing") { model.continueActivity($0) }
-                .onOpenURL { model.handle(url: $0) }
-                .onAppear { if !AppModel.isTesting { NSApp.setActivationPolicy(.regular) } }
-                // Closing the window keeps music playing from the menu bar.
-                .onDisappear { NSApp.setActivationPolicy(.accessory) }
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1280, height: 800)
-        .defaultLaunchBehavior(.presented)
-        .commands {
-            CommandGroup(replacing: .appSettings) { Button("Settings…") { Stage.shared.tell { ui_settings("") } }.keyboardShortcut(",", modifiers: .command) }
-            CommandGroup(replacing: .newItem) { Button("New Playlist") { Stage.shared.tell { ui_new_playlist(false) } }.keyboardShortcut("n", modifiers: .command) }
-            CommandGroup(after: .textEditing) {
-                Button("Search") { Stage.shared.search() }.keyboardShortcut("f", modifiers: .command)
-                Button("Go to…") { Stage.shared.search() }.keyboardShortcut("k", modifiers: .command)
-            }
-            CommandGroup(after: .newItem) {
-                Button("Import Playlist…") { Stage.shared.tell { ui_new_playlist(true) } }.keyboardShortcut("i", modifiers: .command)
-                Button("Refresh Library") { Stage.shared.tell { ui_refresh() } }.keyboardShortcut("r", modifiers: .command)
-            }
-            CommandGroup(after: .toolbar) {
-                Button("Back") { Stage.shared.tell { _ = ui_back() } }.keyboardShortcut("[", modifiers: .command)
-                Divider()
-                Button("Zoom In") { Stage.shared.zoom(1) }.keyboardShortcut("+", modifiers: .command)
-                Button("Zoom Out") { Stage.shared.zoom(-1) }.keyboardShortcut("-", modifiers: .command)
-                Button("Actual Size") { Stage.shared.zoom(0) }.keyboardShortcut("0", modifiers: .command)
-                Divider()
-            }
-            CommandMenu("Playback") {
-                Button(model.player.isPlaying ? "Pause" : "Play") { model.toggle() }
-                Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
-                Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command)
-                Button("Louder") { model.louder(0.0625) }.keyboardShortcut(.upArrow, modifiers: .command)
-                Button("Quieter") { model.louder(-0.0625) }.keyboardShortcut(.downArrow, modifiers: .command)
-                Divider()
-                Button("Now Playing") { Stage.shared.tell { ui_player(0) } }.keyboardShortcut("p", modifiers: [.command, .shift])
-                Button("Lyrics") { Stage.shared.tell { ui_beside(1) } }.keyboardShortcut("l", modifiers: .command)
-                Button("Queue") { Stage.shared.tell { ui_beside(2) } }.keyboardShortcut("u", modifiers: .command)
-            }
-        }
+    private let model = AppModel.shared
+    private let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+    private var status: NSStatusItem?
+    private let card = NSPopover()
 
-        MenuBarExtra(isInserted: .constant(!AppModel.isTesting)) { MenuBarCard() } label: { MenuBarLabel() }
-            .menuBarExtraStyle(.window)
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        az_tell("launching")
+        NSApp.mainMenu = menu()
+        window.title = "Stream"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = .black
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = CGSize(width: 900, height: 600)
+        window.collectionBehavior = .fullScreenPrimary
+        window.tabbingMode = .disallowed
+        window.contentView = Stage.shared.surface
+        model.openAtOnce()
+        window.delegate = self
+        window.center()
+        if !AppModel.isTesting {
+            window.setFrameUsingName("main")
+            window.setFrameAutosaveName("main")
+        }
+        if AppModel.isTesting { window.orderFront(nil) } else { window.makeKeyAndOrderFront(nil) }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Space plays and pauses anywhere except while typing; ⌘= zooms in as ⌘+ does.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            let held = e.modifierFlags.intersection([.command, .option, .control, .shift])
+            if e.charactersIgnoringModifiers == "=", held == .command {
+                MainActor.assumeIsolated { Stage.shared.zoom(1) }
+                return nil
+            }
+            guard e.keyCode == 49, held.isEmpty, !(NSApp.keyWindow?.firstResponder is NSText) else { return e }
+            MainActor.assumeIsolated { AppModel.shared.toggle() }
+            return nil
+        }
+        // What the sign-ins put over the window is SwiftUI's: it hangs from a view that is not there to see.
+        let sheets = NSHostingView(rootView: Sheets())
+        sheets.frame = .zero
+        window.contentView?.addSubview(sheets)
+        guard !AppModel.isTesting else { return }
+        NSApp.activate()
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Stream")
+        item.button?.target = self
+        item.button?.action = #selector(showCard)
+        status = item
+        card.behavior = .transient
+        card.appearance = NSAppearance(named: .darkAqua)
+    }
+
+    func show() {
+        card.performClose(nil)
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+    @objc private func showCard() {
+        if card.isShown { return card.performClose(nil) }
+        guard let button = status?.button else { return }
+        card.contentViewController = NSHostingController(rootView: MenuBarCard())
+        card.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        card.contentViewController?.view.window?.makeKey()
+    }
+    func popoverDidClose(_ notification: Notification) { card.contentViewController = nil }
+
+    // Closing the window keeps music playing from the menu bar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { show() }
+        return true
+    }
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    /// Coming back to the Mac picks up what another device played meanwhile, and a new name or picture.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.life?.awake()
+        let account = Account.shared
+        Task { if account.state == .unknown { await account.configure(Life.app) } else { await account.refresh() } }
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            Task { _ = await Account.shared.receive(url) }
+            model.handle(url: url)
+        }
+    }
+    func application(_ application: NSApplication, continue activity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard activity.activityType == "network.aza.stream.playing" else { return false }
+        model.continueActivity(activity)
+        return true
+    }
+
+    // MARK: Menus
+
+    private var doing: [() -> Void] = []
+    @objc private func chosen(_ item: NSMenuItem) { doing[item.tag]() }
+    private func item(_ title: String, _ key: String = "", _ mask: NSEvent.ModifierFlags = .command, _ what: @escaping () -> Void) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: #selector(chosen), keyEquivalent: key)
+        i.keyEquivalentModifierMask = mask
+        i.target = self
+        i.tag = doing.count
+        doing.append(what)
+        return i
+    }
+    /// One the system does itself, wherever the keyboard is.
+    private func its(_ title: String, _ action: String, _ key: String = "", _ mask: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: Selector(action), keyEquivalent: key)
+        i.keyEquivalentModifierMask = mask
+        return i
+    }
+    private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""), m = NSMenu(title: title)
+        m.items = items
+        i.submenu = m
+        return i
+    }
+    private let play = NSMenuItem()
+    func menuNeedsUpdate(_ menu: NSMenu) { play.title = model.player.isPlaying ? "Pause" : "Play" }
+
+    private func menu() -> NSMenu {
+        let stage = Stage.shared, model = model, bar = NSMenu(), up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!), right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        let services = submenu("Services", []), windows = submenu("Window", [its("Minimize", "performMiniaturize:", "m"), its("Zoom", "performZoom:"), .separator(), its("Bring All to Front", "arrangeInFront:")])
+        let toggle = item("Play") { model.toggle() }
+        (play.title, play.action, play.target, play.tag) = (toggle.title, toggle.action, toggle.target, toggle.tag)
+        let playback = submenu("Playback", [
+            play, item("Next", right) { model.next() }, item("Previous", left) { model.previous() },
+            item("Louder", up) { model.louder(0.0625) }, item("Quieter", down) { model.louder(-0.0625) }, .separator(),
+            item("Now Playing", "p", [.command, .shift]) { stage.tell { ui_player(0) } }, item("Lyrics", "l") { stage.tell { ui_beside(1) } }, item("Queue", "u") { stage.tell { ui_beside(2) } },
+        ])
+        playback.submenu?.delegate = self
+        bar.items = [
+            submenu("Stream", [
+                its("About Stream", "orderFrontStandardAboutPanel:"), .separator(), item("Settings…", ",") { stage.tell { ui_settings("") } }, .separator(), services, .separator(),
+                its("Hide Stream", "hide:", "h"), its("Hide Others", "hideOtherApplications:", "h", [.command, .option]), its("Show All", "unhideAllApplications:"), .separator(), its("Quit Stream", "terminate:", "q"),
+            ]),
+            submenu("File", [
+                item("New Playlist", "n") { stage.tell { ui_new_playlist(false) } }, item("Import Playlist…", "i") { stage.tell { ui_new_playlist(true) } }, item("Refresh Library", "r") { stage.tell { ui_refresh() } }, .separator(),
+                its("Close Window", "performClose:", "w"),
+            ]),
+            submenu("Edit", [
+                its("Undo", "undo:", "z"), its("Redo", "redo:", "z", [.command, .shift]), .separator(), its("Cut", "cut:", "x"), its("Copy", "copy:", "c"), its("Paste", "paste:", "v"), its("Select All", "selectAll:", "a"), .separator(),
+                item("Search", "f") { stage.search() }, item("Go to…", "k") { stage.search() },
+            ]),
+            submenu("View", [
+                item("Back", "[") { stage.tell { _ = ui_back() } }, .separator(), item("Zoom In", "+") { stage.zoom(1) }, item("Zoom Out", "-") { stage.zoom(-1) }, item("Actual Size", "0") { stage.zoom(0) }, .separator(),
+                its("Enter Full Screen", "toggleFullScreen:", "f", [.command, .control]),
+            ]),
+            playback, windows,
+        ]
+        NSApp.servicesMenu = services.submenu
+        NSApp.windowsMenu = windows.submenu
+        return bar
     }
 }
 
-/// The menu bar's icon is there from launch, so it also makes sure that a window is: sometimes the system opens none.
-private struct MenuBarLabel: View {
-    @Environment(\.openWindow) private var openWindow
-
+/// The sign-ins' sheets, over the window.
+private struct Sheets: View {
+    @State private var model = AppModel.shared
     var body: some View {
-        Image(systemName: "music.note").task {
-            try? await Task.sleep(for: .milliseconds(512))
-            guard !NSApp.windows.contains(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) else { return }
-            openWindow(id: "main")
-            NSApp.activate()
-        }
+        Color.clear
+            .sheet(isPresented: $model.soundCloudAsks) { SoundCloudWeb { model.soundCloudAsks = false; model.signInToSoundCloud(token: $0) }.frame(width: 480, height: 640) }
+            .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
+            .preferredColorScheme(.dark)
     }
 }
 
 /// What plays, its place and its buttons, from the menu bar.
 private struct MenuBarCard: View {
-    @Environment(\.openWindow) private var openWindow
     @State private var cover: CGImage?
     @State private var dragging: Double?
     private let model = AppModel.shared
@@ -117,11 +226,7 @@ private struct MenuBarCard: View {
             }
             .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3).frame(maxWidth: .infinity)
             HStack {
-                Button("Open Stream") {
-                    NSApp.setActivationPolicy(.regular)
-                    openWindow(id: "main")
-                    NSApp.activate()
-                }
+                Button("Open Stream") { MacApp.shared.show() }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }
@@ -132,33 +237,6 @@ private struct MenuBarCard: View {
     }
 
     private static func clock(_ s: Double) -> String { let s = Int(max(0, s)); return "\(s / 60):" + String(format: "%02d", s % 60) }
-}
-
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            NSApp.setActivationPolicy(AppModel.isTesting ? .accessory : .regular)
-            let model = AppModel.shared
-            // Space plays and pauses anywhere except while typing; ⌘= zooms in as ⌘+ does.
-            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-                if e.charactersIgnoringModifiers == "=", e.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
-                    MainActor.assumeIsolated { Stage.shared.zoom(1) }
-                    return nil
-                }
-                let typing = NSApp.keyWindow?.firstResponder is NSText
-                guard e.keyCode == 49, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, !typing else { return e }
-                MainActor.assumeIsolated { model.toggle() }
-                return nil
-            }
-        }
-    }
-
-    /// Coming back to the Mac picks up what another device played meanwhile.
-    func applicationDidBecomeActive(_ notification: Notification) {
-        MainActor.assumeIsolated { AppModel.shared.life?.awake() }
-    }
 }
 
 /// Rescans when files change under the music folders (FSEvents, debounced).

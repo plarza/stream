@@ -16,7 +16,8 @@ typedef struct {
 } Setting;
 typedef AZA_LIST(Setting) SettingList;
 
-enum { NORMALIZATION = 1 << 8, AUTOPLAY = 1 << 9, SCROBBLING = 1 << 10 };  // beside the services that are off
+enum { NORMALIZATION = 1 << 8, AUTOPLAY = 1 << 9, SCROBBLING = 1 << 10, MIXING = 1 << 11 };  // beside the services that are off
+enum { SWITCHED_ON = NORMALIZATION | AUTOPLAY | SCROBBLING | MIXING };  // unless told otherwise
 
 struct StreamShared {
   StreamCore *core;
@@ -91,10 +92,10 @@ static const char *const SERVICES[] = {[STREAM_LOCAL] = "files", [STREAM_SPOTIFY
 // A switch is there only when it isn't at its default. One that isn't what it should be: all are at theirs, as
 // every device has it.
 static uint32_t read_switches(const StreamShared *shared, AzaArena *arena) {
-  static const struct { const char *key; uint32_t bit; } switches[] = {{"normalization", NORMALIZATION}, {"autoplay_similar", AUTOPLAY}, {"scrobbling", SCROBBLING}};
-  const uint32_t all = NORMALIZATION | AUTOPLAY | SCROBBLING;
+  static const struct { const char *key; uint32_t bit; } switches[] = {{"normalization", NORMALIZATION}, {"autoplay_similar", AUTOPLAY}, {"scrobbling", SCROBBLING}, {"mixing", MIXING}};
+  const uint32_t all = SWITCHED_ON;
   uint32_t now = all;
-  for (size_t i = 0; i < 3; i++) {
+  for (size_t i = 0; i < sizeof switches / sizeof *switches; i++) {
     const AzaJson *value = read_value(shared, arena, switches[i].key);
     if (!value) continue;
     if (!aza_json_is(value, AZA_TRUE) && !aza_json_is(value, AZA_FALSE)) return all;
@@ -126,7 +127,7 @@ static uint32_t put_app(const StreamShared *shared, AzaArena *arena, const Setti
 }
 
 static bool same_preferences(const StreamPreferences *a, const StreamPreferences *b) {
-  if (a->normalization != b->normalization || a->autoplay != b->autoplay || a->scrobbling != b->scrobbling || a->services_off != b->services_off) return false;
+  if (a->normalization != b->normalization || a->autoplay != b->autoplay || a->scrobbling != b->scrobbling || a->mixing != b->mixing || a->services_off != b->services_off) return false;
   if (a->app_count != b->app_count) return false;
   for (uint32_t i = 0; i < a->app_count; i++) {
     if (strcmp(a->app[i].key, b->app[i].key) != 0 || strcmp(a->app[i].json, b->app[i].json) != 0) return false;
@@ -152,6 +153,7 @@ static void show_settings(StreamCore *core) {
       .normalization = switches & NORMALIZATION,
       .autoplay = switches & AUTOPLAY,
       .scrobbling = switches & SCROBBLING,
+      .mixing = switches & MIXING,
       .services_off = switches & 0xff,
       .app = count ? app : NULL,
       .app_count = count,
@@ -166,6 +168,8 @@ static void show_settings(StreamCore *core) {
     aza_publish(&shared->preferences, preferences);
     stream_tell(core, STREAM_PREFERENCES);
   }
+  StreamPlaying *playing = atomic_load(&core->playing);
+  if (playing) stream_playing_set_mixing(playing, switches & MIXING);
   if ((before & 0xff) != (switches & 0xff)) stream_feeds_moved(core, STREAM_FEEDS_ALL);
 }
 
@@ -175,6 +179,10 @@ uint32_t stream_off(StreamCore *core) {
 
 bool stream_switch_normalization(StreamCore *core) {
   return atomic_load(&core->shared->switches) & NORMALIZATION;
+}
+
+bool stream_switch_mixing(StreamCore *core) {
+  return atomic_load(&core->shared->switches) & MIXING;
 }
 
 bool stream_switch_autoplay(StreamCore *core) {
@@ -327,12 +335,13 @@ void stream_set_preferences(StreamCore *core, const StreamPreferences *p) {
   uint32_t now = atomic_load(&core->shared->switches);
   uint32_t off = p->services_off & ((1u << STREAM_SOURCES) - 1);
   AzaArena arena = {0};
-  StreamSettingChange changes[4];
+  StreamSettingChange changes[5];
   size_t count = 0;
   AzaStr no = AZA_STR("false");  // on is every switch's default
   if (p->normalization != !!(now & NORMALIZATION)) changes[count++] = (StreamSettingChange){"normalization", p->normalization ? AZA_NONE : no};
   if (p->autoplay != !!(now & AUTOPLAY)) changes[count++] = (StreamSettingChange){"autoplay_similar", p->autoplay ? AZA_NONE : no};
   if (p->scrobbling != !!(now & SCROBBLING)) changes[count++] = (StreamSettingChange){"scrobbling", p->scrobbling ? AZA_NONE : no};
+  if (p->mixing != !!(now & MIXING)) changes[count++] = (StreamSettingChange){"mixing", p->mixing ? AZA_NONE : no};
   if (off != (now & 0xff)) changes[count++] = (StreamSettingChange){"servicesOff", off ? off_json(&arena, off) : AZA_NONE};
   stream_change_settings(core, changes, count);
   aza_arena_free(&arena);
@@ -1068,7 +1077,7 @@ StreamShared *stream_shared_new(StreamCore *core) {
   StreamShared *shared = AZA_NEW(StreamShared);
   shared->core = core;
   shared->full_at = -1;
-  shared->switches = NORMALIZATION | AUTOPLAY | SCROBBLING;
+  shared->switches = SWITCHED_ON;
   shared->send = aza_signal_new();
   pthread_mutex_init(&shared->lock, NULL);
   stream_again_init(&shared->settings_again, core, 0, take_settings);

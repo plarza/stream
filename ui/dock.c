@@ -31,6 +31,20 @@ void scrub(AzPhase phase, float x, AzHot h) {
   stream_seek(core, (uint32_t)(seek_from * 1000));
 }
 
+void scrub_by(AzPhase phase, float seconds) {
+  const StreamPlayer *p = stream_player(core);
+  float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
+  stream_release(p);
+  if (total <= 0) return;
+  if (!scrubs) scrub_to = song_at() / total;
+  scrubs = phase < AZ_UP;
+  scrub_to = clampf(scrub_to + seconds / total, 0, 1);
+  if (phase != AZ_UP) return;
+  seek_from = scrub_to * total;
+  sought = on.now;
+  stream_seek(core, (uint32_t)(seek_from * 1000));
+}
+
 // ---- how loud
 
 static float volume = 1, before_mute = 1;
