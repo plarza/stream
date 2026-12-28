@@ -405,3 +405,4 @@ const StreamLyrics *stream_lyrics(StreamCore *c, const StreamTrack *t) {
   return SNAP(&v);
 }
 void stream_expect(StreamCore *c, StreamId t) { (void)c, (void)t; }
+void stream_sleep_in(StreamCore *c, uint32_t ms) { (void)c, (void)ms; }

@@ -690,14 +690,15 @@ static void write_more(void *context) {
 static void a_full_ring_sleeps_until_half_and_a_paused_one_until_told(void) {
   Output output;
   output_open(&output);
-  full(&output, 0.1f, RING);
+  enum { FULL = 48 * AHEAD_MS * 2 };
+  full(&output, 0.1f, FULL);
   Writing writing = {.output = &output};
   AzaThread *thread = aza_thread_new("writer", AZA_QUICK, write_more, &writing);
   aza_sleep(NULL, 64);
   CHECK_INT(atomic_load(&writing.rests), 0);  // paused: asleep for good
   output_set_playing(&output, true);
   Samples all = {0};
-  for (int i = 0; i < RING / 2 / 4096 + 1; i++) take(&output, &all, 4096);
+  for (int i = 0; i < FULL / 2 / 4096 + 1; i++) take(&output, &all, 4096);
   output_wake(&output);
   aza_thread_join(thread);
   CHECK(writing.wrote);

@@ -219,7 +219,12 @@ void ui_pictured(int layer, const char *art, const Color *color) {
   if (color) s->color = *color;
 }
 
-void covers_forget(void) { memset(slots, 0, sizeof slots); }
+// Those on their way keep their places: what comes late must not come over another.
+void covers_forget(void) {
+  for (int s = 0; s < SIZES; s++)
+    for (int i = 0; i < MOST; i++)
+      if (slots[s][i].state != ASKED) slots[s][i] = (Slot){};
+}
 void cover_again(const char *art) {
   uint64_t key = stream_id(art);
   for (int s = 0; s < SIZES; s++)

@@ -30,10 +30,8 @@ typedef struct {
   uint32_t key;
   uint32_t ms;
   bool whole;  // all of it is decoded: what comes after this means it was heard to its end
-  // Mixed into: from `mixed` on, and until then there's only the song before, whose key and place there these are.
-  uint64_t mixed;  // 0: it isn't
-  uint32_t before;
-  uint32_t before_ms;
+  bool resumed;  // it's the song before going on, after what followed was changed
+  uint64_t mixed;  // written behind a song whose end was kept: until here there's only that song. 0: it isn't
 } Segment;
 
 // What was heard of the song playing, over jumps and pauses.
@@ -81,12 +79,15 @@ struct StreamPlaying {
   uint32_t rest;      // where it stands while nothing of it is buffered
   uint32_t feeding;   // the song being decoded, by its key; 0 when there's nobody decoding
   bool done;          // everything there is has been decoded
-  uint32_t held;      // the song whose end is kept back to be mixed, or 0,
-  uint32_t held_ms;   // and from where
+  bool held;          // the end of the last song written is kept back to be mixed
+  bool resumes;       // what is fed next goes on with the song before it
   uint32_t told_key;  // the segment last told of
   uint64_t told_frame;
   Heard heard;
   bool waiting;
+  uint64_t sleeps_at;  // in ticks, or 0
+  int64_t sleeps_when; // the same as Unix time, to be shown
+  uint32_t sleeps_after;  // the song it pauses after, or 0
   Job job;
   AzaCancel *cancel;             // of what's being decoded
   AZA_LIST(AzaCancel *) stale;   // to be cancelled once the lock is let go of
@@ -182,6 +183,7 @@ static void publish(StreamPlaying *playing) {
   player->at_ms = aza_now_ms();
   player->context_title = queue->title;
   player->context_id = queue->context;
+  player->sleeps_at = playing->sleeps_after ? STREAM_AFTER_SONG : playing->sleeps_when;
   aza_snap_also(player, aza_snap_hold(queue->title));
   aza_publish(&playing->player, player);
 }
@@ -279,7 +281,8 @@ static void stop_decoding(StreamPlaying *playing) {
 
 static void feed(StreamPlaying *playing, uint64_t generation, uint32_t key, uint32_t ms) {
   stop_decoding(playing);
-  playing->held = 0;
+  playing->held = false;
+  playing->resumes = false;
   playing->feeding = key;
   playing->done = false;
   output_set_complete(&playing->output, false);
@@ -298,6 +301,7 @@ static void start(StreamPlaying *playing, size_t index, uint32_t ms, bool on) {
   playing->rest = ms;
   playing->waiting = false;
   playing->told_key = 0;
+  if (playing->sleeps_after) playing->sleeps_after = queue_entry(&playing->queue, index)->key;  // whichever is this song now
   playing->status = on ? STREAM_PLAYING : STREAM_PAUSED;
   feed(playing, generation, queue_entry(&playing->queue, index)->key, ms);
   output_set_playing(&playing->output, on);
@@ -342,6 +346,26 @@ static void pause_now(StreamPlaying *playing) {
   playing->waiting = false;
   output_set_playing(&playing->output, false);
   changed(playing);
+}
+
+static void stay_awake(StreamPlaying *playing) {
+  playing->sleeps_at = 0;
+  playing->sleeps_when = 0;
+  playing->sleeps_after = 0;
+}
+
+void stream_playing_sleep_in(StreamPlaying *playing, uint32_t ms) {
+  enter(playing);
+  const Entry *entry = queue_current(&playing->queue);
+  stay_awake(playing);
+  if (ms == STREAM_AFTER_SONG) {
+    playing->sleeps_after = entry ? entry->key : 0;
+  } else if (ms) {
+    playing->sleeps_at = aza_ticks_ms() + ms;
+    playing->sleeps_when = aza_now_ms() + ms;
+  }
+  changed(playing);
+  leave(playing);
 }
 
 static void resume_now(StreamPlaying *playing) {
@@ -449,17 +473,41 @@ static void go_on(StreamPlaying *playing, uint64_t generation, uint32_t key) {
     return;
   }
   stop_decoding(playing);
-  playing->held = 0;
+  playing->held = false;
   playing->feeding = 0;
   playing->done = true;
   output_set_complete(&playing->output, true);
   aza_raise(playing->bell);
 }
 
+// The song last written goes on by itself in place of all from `frame` on: a hair before it, where a whole ms of the song begins,
+// so that nobody hears where.
+static void go_back(StreamPlaying *playing, uint64_t frame) {
+  Segment song = playing->segments.items[playing->segments.count - 1];
+  uint64_t rate = output_rate(&playing->output);
+  uint64_t ms = frame > song.frame ? (frame - song.frame) * 1000 / rate : 0;
+  uint64_t from = song.frame + (ms * rate + 500) / 1000;
+  uint32_t at = song.ms + (uint32_t)ms;
+  feed(playing, output_cut_from(&playing->output, from), song.key, at ? at : 1);
+  playing->resumes = true;
+}
+
+// What comes after a cut the device hasn't reached: another cut takes all of it away, wherever it is meant to begin. So that
+// is where the song goes on from then.
+static bool cut_again(StreamPlaying *playing, size_t newer) {
+  if (newer >= playing->segments.count) return false;
+  Segment first = playing->segments.items[newer];
+  playing->segments.count = newer;
+  feed(playing, output_cut_from(&playing->output, first.frame), first.key, first.ms);
+  playing->resumes = first.resumed;
+  return true;
+}
+
 // Checks what's decoded after the audible song against the queue.
 static void follow(StreamPlaying *playing) {
   const Queue *queue = &playing->queue;
-  uint64_t played = output_played(&playing->output);
+  Output *output = &playing->output;
+  uint64_t played = output_played(output);
   const Segment *now = audible(playing, played);
   size_t at = now ? queue_index(queue, now->key) : queue->current;
   size_t count = playing->segments.count;
@@ -467,35 +515,43 @@ static void follow(StreamPlaying *playing) {
   while (ahead < count && playing->segments.items[ahead].frame <= played) ahead++;
   // With nothing audible yet, the first segment is the current song itself.
   if (ahead == 0 && count) ahead = 1;
+  uint64_t cut = output_cut_end(output);
+  size_t newer = cut ? ahead : count;
+  while (newer < count && playing->segments.items[newer].frame < cut) newer++;
   for (size_t i = ahead; i < count; i++) {
+    Segment segment = playing->segments.items[i];
+    if (segment.resumed) continue;
     size_t next = at == QUEUE_NONE ? QUEUE_NONE : queue_after(queue, at);
     uint32_t key = key_at(playing, next);
-    Segment segment = playing->segments.items[i];
-    if (key != segment.key && segment.mixed > played) {
+    if (key == segment.key) {
+      at = next;
+      continue;
+    }
+    if (newer < i) {
+      cut_again(playing, newer);
+      return;
+    }
+    playing->segments.count = i;
+    if (segment.mixed > played && i > 0) {
       // Not into this one after all: the song before goes on from where it was still itself.
-      uint64_t written = output_written(&playing->output);
-      uint64_t from = segment.mixed < written ? segment.mixed : written;
-      uint64_t early = (segment.mixed - from) * 1000 / output_rate(&playing->output);
-      playing->segments.count = i;
-      feed(playing, output_cut_from(&playing->output, from), segment.before, segment.before_ms > early ? segment.before_ms - (uint32_t)early : 1);
+      uint64_t written = output_written(output);
+      go_back(playing, segment.mixed < written ? segment.mixed : written);
       return;
     }
-    if (key != segment.key) {
-      uint64_t generation = output_cut_from(&playing->output, playing->segments.items[i].frame);
-      playing->segments.count = i;
-      go_on(playing, generation, key);
-      return;
-    }
-    at = next;
+    go_on(playing, output_cut_from(output, segment.frame), key);
+    return;
   }
   uint32_t next = key_at(playing, at == QUEUE_NONE ? QUEUE_NONE : queue_after(queue, at));
   if (playing->feeding) {
     // The one being fetched, of which there's nothing yet.
     bool begun = count == 0 || playing->segments.items[count - 1].key == playing->feeding;
-    if (!begun && next != playing->feeding && playing->held) feed(playing, output_cut_from(&playing->output, output_written(&playing->output)), playing->held, playing->held_ms);
-    else if (!begun && next != playing->feeding) go_on(playing, output_cut_from(&playing->output, output_written(&playing->output)), next);
+    if (begun || next == playing->feeding) return;
+    uint64_t written = output_written(output);
+    if (cut_again(playing, newer)) return;
+    if (playing->held) go_back(playing, written);
+    else go_on(playing, output_cut_from(output, written), next);
   } else if (playing->done && next) {
-    go_on(playing, output_generation(&playing->output), next);
+    go_on(playing, output_generation(output), next);
   }
 }
 
@@ -695,7 +751,6 @@ typedef struct {
   enum { FEED_THROUGH, FEED_KEEP_END, FEED_KEEP_START } how;
   uint32_t end_at;   // the ms from which this song's end is kept; 0: it isn't
   uint32_t end_key;  // whose it is
-  uint32_t end_ms;   // and where it began
   Kept end;
   Kept start;
   StreamBytes *bytes;  // of the song being decoded
@@ -751,18 +806,14 @@ static bool through(Feeder *feeder, const float *stereo, size_t frames) {
   return output_write(&feeder->playing->output, stereo, frames, feeder->generation, keep_place, feeder->playing);
 }
 
-// What's kept is no longer held against a change of the queue.
-static bool let_out(Feeder *feeder) {
-  enter(feeder->playing);
-  bool good = still(feeder);
-  if (good) feeder->playing->held = 0;
-  leave(feeder->playing);
-  return good;
-}
-
-// The end that was kept goes out as it is.
+// The end that was kept goes out as it is. That takes as long as it lasts, and until then it's held against a change of the queue.
 static bool end_as_it_is(Feeder *feeder) {
-  bool good = feeder->how == FEED_THROUGH || (let_out(feeder) && through(feeder, feeder->end.stereo, feeder->end.count));
+  if (feeder->how == FEED_THROUGH) return true;
+  bool good = through(feeder, feeder->end.stereo, feeder->end.count);
+  enter(feeder->playing);
+  good = good && still(feeder);
+  if (good) feeder->playing->held = false;
+  leave(feeder->playing);
   forget_kept(feeder);
   return good;
 }
@@ -785,13 +836,9 @@ static bool put_together(Feeder *feeder, uint32_t key, uint32_t ms) {
   if (good) {
     uint64_t begins = output_written(output) + mix.from;
     Segment segment = {.frame = begins + mix.turn, .key = key, .ms = ms + (uint32_t)((uint64_t)mix.turn_at * 1000 / rate)};
-    if (mixed) {
-      segment.mixed = begins;
-      segment.before = feeder->end_key;
-      segment.before_ms = feeder->end_ms + (uint32_t)((uint64_t)mix.from * 1000 / rate);
-    }
+    segment.mixed = begins;
     AZA_PUSH(&playing->segments, segment);
-    playing->held = 0;
+    playing->held = false;
   }
   leave(playing);
   aza_raise(playing->bell);
@@ -822,7 +869,8 @@ static bool begin_segment(const Feeder *feeder, uint32_t key, uint32_t ms) {
   enter(playing);
   bool good = still(feeder);
   if (good) {
-    Segment segment = {.frame = output_written(&playing->output) + tone_behind(feeder->tone), .key = key, .ms = ms};
+    Segment segment = {.frame = output_written(&playing->output) + tone_behind(feeder->tone), .key = key, .ms = ms, .resumed = playing->resumes};
+    playing->resumes = false;
     AZA_PUSH(&playing->segments, segment);
   }
   leave(playing);
@@ -831,7 +879,7 @@ static bool begin_segment(const Feeder *feeder, uint32_t key, uint32_t ms) {
 }
 
 // From here on the song's end is kept. Both songs have to be here whole: nobody waits for the network with the music running out.
-static void keep_end(Feeder *feeder, uint32_t key, uint32_t ms) {
+static void keep_end(Feeder *feeder, uint32_t key) {
   StreamPlaying *playing = feeder->playing;
   feeder->end_at = 0;
   const StreamTrack *now = NULL;
@@ -840,7 +888,8 @@ static void keep_end(Feeder *feeder, uint32_t key, uint32_t ms) {
   size_t index = queue_index(&playing->queue, key);
   const Entry *entry = queue_entry(&playing->queue, index);
   const Entry *after = index == QUEUE_NONE ? NULL : queue_entry(&playing->queue, queue_after(&playing->queue, index));
-  if (still(feeder) && entry && after && after != entry) now = aza_snap_hold(entry->track), next = aza_snap_hold(after->track);
+  bool sleeps = entry && playing->sleeps_after == entry->key;  // it is to be heard out
+  if (still(feeder) && entry && after && after != entry && !sleeps) now = aza_snap_hold(entry->track), next = aza_snap_hold(after->track);
   leave(playing);
   bool good = now && goes_into(now, next) && playing->supply.here && (!feeder->bytes->whole || feeder->bytes->whole(feeder->bytes)) && playing->supply.here(playing->supply.context, next);
   aza_snap_drop(now);
@@ -848,12 +897,11 @@ static void keep_end(Feeder *feeder, uint32_t key, uint32_t ms) {
   if (!good) return;
   enter(playing);
   good = still(feeder);
-  if (good) playing->held = key, playing->held_ms = ms;
+  if (good) playing->held = true;
   leave(playing);
   if (!good) return;
   feeder->how = FEED_KEEP_END;
   feeder->end_key = key;
-  feeder->end_ms = ms;
 }
 
 // Decodes on from where it got to. FAILED also when it broke off, with `error`.
@@ -879,7 +927,7 @@ static Ending decode_on(Feeder *feeder, StreamDecoder *decoder, StreamGain gain,
       if (feeder->how != FEED_KEEP_START && !begin_segment(feeder, key, reached->ms)) return SONG_STALE;
     }
     // Only with enough on its way to the ear for all that has to happen meanwhile.
-    if (feeder->how == FEED_THROUGH && feeder->end_at && reached->ms >= feeder->end_at && output_pending(output) >= (uint64_t)output_rate(output) * 4) keep_end(feeder, key, reached->ms);
+    if (feeder->how == FEED_THROUGH && feeder->end_at && reached->ms >= feeder->end_at && output_pending(output) >= (uint64_t)output_rate(output) * (output_rate(output) > 96000 ? 2 : 4)) keep_end(feeder, key);
     const float *sound = tone_push(feeder->tone, samples, frames, stream_decoder_channels(decoder), &count);
     if (!send(feeder, sound, count)) return SONG_STALE;
     if (feeder->how == FEED_KEEP_START && feeder->start.count >= (size_t)output_rate(output) * (MIX_MS / 1000) && !put_together(feeder, key, 0)) return SONG_STALE;
@@ -1027,46 +1075,54 @@ static void decode(Feeder *feeder, uint32_t key, uint32_t ms) {
   uint32_t failures = 0;
   uint32_t last = 0;
   Entry entry;
-  while (key && entry_of(playing, key, &entry)) {
-    if (ms == 0 && playing->supply.starts_at) ms = playing->supply.starts_at(playing->supply.context, entry.track);
-    AzaError error = {0};
-    uint32_t place = 0;
-    if (feeder->how == FEED_KEEP_END && !into_the_next(feeder, &entry)) {
+  for (;;) {
+    while (key && entry_of(playing, key, &entry)) {
+      if (ms == 0 && playing->supply.starts_at) ms = playing->supply.starts_at(playing->supply.context, entry.track);
+      AzaError error = {0};
+      uint32_t place = 0;
+      if (feeder->how == FEED_KEEP_END && !into_the_next(feeder, &entry)) {
+        aza_snap_drop(entry.track);
+        return;
+      }
+      if (feeder->how == FEED_THROUGH && key != last) feeder->beat = 0;
+      last = key;
+      feeder->end_at = atomic_load(&playing->mixing) && entry.track->duration_ms >= MIX_LEAST_MS ? entry.track->duration_ms - MIX_MS : 0;
+      Ending ending = decode_song(feeder, &entry, ms, &place, &error);
+      // A short one, or one that broke off: with what there is of it.
+      if (feeder->how == FEED_KEEP_START && ending != SONG_STALE) {
+        bool begun = feeder->start.count > 0;
+        if (begun ? !put_together(feeder, key, 0) : !end_as_it_is(feeder)) ending = SONG_STALE;
+      }
+      if (ending == SONG_FAILED && !end_as_it_is(feeder)) ending = SONG_STALE;
+      if (ending == SONG_FINISHED) failures = 0;
+      if (ending == SONG_FAILED) failures++;
+      if (ending == SONG_STUCK) stand_still(feeder, key, place);
+      if (ending == SONG_FAILED || ending == SONG_STUCK) say_failed(playing, entry.track, error.message);
       aza_snap_drop(entry.track);
-      return;
+      if (ending == SONG_STALE || ending == SONG_STUCK) return;
+      key = next_song(feeder, key, ending, failures);
+      ms = 0;
     }
-    if (feeder->how == FEED_THROUGH && key != last) feeder->beat = 0;
-    last = key;
-    feeder->end_at = atomic_load(&playing->mixing) && entry.track->duration_ms >= MIX_LEAST_MS ? entry.track->duration_ms - MIX_MS : 0;
-    Ending ending = decode_song(feeder, &entry, ms, &place, &error);
-    // A short one, or one that broke off: with what there is of it.
-    if (feeder->how == FEED_KEEP_START && ending != SONG_STALE) {
-      bool begun = feeder->start.count > 0;
-      if (begun ? !put_together(feeder, key, 0) : !end_as_it_is(feeder)) ending = SONG_STALE;
-    }
-    if (ending == SONG_FAILED && !end_as_it_is(feeder)) ending = SONG_STALE;
-    if (ending == SONG_FINISHED) failures = 0;
-    if (ending == SONG_FAILED) failures++;
-    if (ending == SONG_STUCK) stand_still(feeder, key, place);
-    if (ending == SONG_FAILED || ending == SONG_STUCK) say_failed(playing, entry.track, error.message);
-    aza_snap_drop(entry.track);
-    if (ending == SONG_STALE || ending == SONG_STUCK) return;
-    key = next_song(feeder, key, ending, failures);
-    ms = 0;
-  }
-  if (!end_as_it_is(feeder)) return;
-  size_t count = 0;
-  const float *rest = tone_finish(feeder->tone, &count);
-  if (output_write(&playing->output, rest, count, feeder->generation, NULL, NULL)) {
+    size_t count = 0;
+    const float *rest = NULL;
+    bool good = end_as_it_is(feeder);
+    if (good) rest = tone_finish(feeder->tone, &count);
+    good = good && output_write(&playing->output, rest, count, feeder->generation, NULL, NULL);
     enter(playing);
-    if (still(feeder)) {
-      playing->feeding = 0;
+    good = good && still(feeder);
+    // All that takes time, and something may have been put behind it meanwhile.
+    size_t index = last ? queue_index(&playing->queue, last) : QUEUE_NONE;
+    key = good && index != QUEUE_NONE && failures < FAILURES ? key_at(playing, queue_after(&playing->queue, index)) : 0;
+    if (good) playing->feeding = key;
+    if (good && !key) {
       playing->done = true;
       output_set_complete(&playing->output, true);
     }
     leave(playing);
+    aza_raise(playing->bell);
+    if (!key) return;
+    ms = 0;
   }
-  aza_raise(playing->bell);
 }
 
 static void run_decoder(void *context) {
@@ -1133,6 +1189,14 @@ static uint32_t look(StreamPlaying *playing, Stuck *stuck, const StreamTrack **p
   uint64_t due = UINT64_MAX;  // frames until something is
   // Also when all is over: the last song may have begun since.
   *prepare = look_ahead(playing, listen(playing, &due), &due);
+  const Entry *now_on = queue_current(&playing->queue);
+  bool sleeps = (playing->sleeps_at && aza_ticks_ms() >= playing->sleeps_at) || (playing->sleeps_after && (!now_on || now_on->key != playing->sleeps_after));
+  if (sleeps) {
+    stay_awake(playing);
+    pause_now(playing);
+    return AZA_FOREVER;
+  }
+  if (playing->sleeps_at) sooner(&due, (playing->sleeps_at - aza_ticks_ms()) * rate / 1000);
   if (playing->done && pending == 0) {
     run_out(playing);
     return AZA_FOREVER;

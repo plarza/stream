@@ -1,7 +1,7 @@
 // What can be done with a song or an album: a short list, from the foot on the iPhone, by the pointer on the Mac.
 #include "app.h"
 
-typedef enum { DO_NOTHING, DO_PLAY, DO_SHUFFLE, DO_NEXT, DO_LATER, DO_ADD, DO_NEW, DO_ADD_TO, DO_OPEN, DO_DOWNLOAD, DO_REMOVE_DOWNLOAD, DO_SHOW_FILE, DO_TAKE_OUT, DO_PIN, DO_UNPIN, DO_SAVE, DO_UNSAVE, DO_RENAME, DO_ASK_DELETE, DO_DELETE, DO_SORT, DO_SORTED, DO_EDIT, DO_KEEP_SPOTIFY, DO_KEEP_SOUNDCLOUD, DO_FIND } What;
+typedef enum { DO_NOTHING, DO_PLAY, DO_SHUFFLE, DO_NEXT, DO_LATER, DO_ADD, DO_NEW, DO_ADD_TO, DO_OPEN, DO_DOWNLOAD, DO_REMOVE_DOWNLOAD, DO_SHOW_FILE, DO_TAKE_OUT, DO_PIN, DO_UNPIN, DO_SAVE, DO_UNSAVE, DO_RENAME, DO_ASK_DELETE, DO_DELETE, DO_SORT, DO_SORTED, DO_EDIT, DO_KEEP_SPOTIFY, DO_KEEP_SOUNDCLOUD, DO_FIND, DO_SLEEP, DO_SLEEP_IN } What;
 typedef struct {
   What what;
   AzIcon icon;
@@ -100,6 +100,7 @@ void choices_for_track(const StreamTrack *t, Feed *f, StreamId key) {
   if (t->downloaded && (t->source != STREAM_LOCAL || t->remote)) add(DO_REMOVE_DOWNLOAD, AZ_SAVED, "Remove download");
   else if (!t->downloaded && (t->source != STREAM_LOCAL || t->remote)) add(DO_DOWNLOAD, AZ_SAVE, "Download");
   if (on.wide && (t->downloaded || (t->source == STREAM_LOCAL && !t->remote))) add(DO_SHOW_FILE, AZ_FOLDER, "Show in Finder");
+  if (!f) add(DO_SLEEP, AZ_CLOCK, "Sleep timer");
   pin_choice(t->id);
   if (in_list && own(in_list) && key) add(DO_TAKE_OUT, AZ_CLEAR, "Remove from playlist")->red = true;
 }
@@ -189,6 +190,31 @@ void choose_sort(Feed *f) {
   }
 }
 
+static void pauses_at(char out[256], int64_t ms) {
+  time_t when = ms / 1000;
+  struct tm t;
+  localtime_r(&when, &t);
+  strftime(out, 256, "Pauses at %H:%M", &t);
+}
+static void choose_sleep(void) {
+  StreamItem head = {.title = "Sleep timer", .subtitle = "", .art = "", .kind = STREAM_TRACK};
+  const StreamPlayer *p = stream_player(core);
+  int64_t at = p ? p->sleeps_at : 0;
+  stream_release(p);
+  begin(&head);
+  Choice *c = add(DO_SLEEP_IN, AZ_DISC, "After this song");
+  c->id = STREAM_AFTER_SONG;
+  c->ticked = at == STREAM_AFTER_SONG;
+  for (int minutes = 16; minutes <= 64; minutes *= 2) {
+    char name[32];
+    snprintf(name, sizeof name, "In %d minutes", minutes);
+    add(DO_SLEEP_IN, AZ_CLOCK, name)->id = minutes * 60000;
+  }
+  if (!at) return;
+  if (at != STREAM_AFTER_SONG) pauses_at(title, at);
+  add(DO_SLEEP_IN, AZ_CLEAR, "Off")->id = 0;
+}
+
 static void file_found(void *context, const StreamAnswer *a) {
   (void)context;
   if (a->text) host.wish(UI_SHOW_FILE, a->text);
@@ -237,6 +263,15 @@ void choices_pick(int n) {
     break;
   case DO_DELETE: stream_delete_playlist(core, subject.id); break;
   case DO_SORT: choose_sort(feed(subject.id)); break;
+  case DO_SLEEP: choose_sleep(); break;
+  case DO_SLEEP_IN:
+    stream_sleep_in(core, (uint32_t)c.id);
+    {
+      char what[256];
+      pauses_at(what, (int64_t)time(NULL) * 1000 + (int64_t)c.id);
+      say(c.id == STREAM_AFTER_SONG ? "Pauses after this song" : c.id ? what : "Sleep timer off");
+    }
+    break;
   case DO_EDIT: {
     Feed *f = feed(subject.id);
     if (f->sort != STREAM_OWN_ORDER || f->reversed) {

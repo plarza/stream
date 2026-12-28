@@ -252,12 +252,11 @@ static StreamSound *take_next(StreamSpotify *spotify, StreamId id) {
   StreamSound *likely = spotify->likely;
   bool is_next = next && spotify->next_id == id;
   bool is_likely = !is_next && likely && spotify->likely_id == id;
+  // The next stays where it is while another is played, or this one again from elsewhere: it is still to come.
+  if (is_next) spotify->next = NULL;
   if (is_likely) spotify->likely = NULL;
-  spotify->next = NULL;
   pthread_mutex_unlock(&spotify->lock);
-  if (is_next) return next;
-  stream_sound_close(next);
-  return is_likely ? likely : NULL;
+  return is_next ? next : is_likely ? likely : NULL;
 }
 
 static bool open_song(StreamSession *session, StreamId id, bool loudness, StreamOpened *opened, AzaCancel *cancel, AzaError *error) {

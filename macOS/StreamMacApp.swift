@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The Mac's window, menus and menu bar card. All plain AppKit, so that the window is there, whole, a tenth of a second after the app is opened.
 @main @MainActor
-final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSPopoverDelegate {
     static let shared = MacApp()
     static func main() {
         let app = NSApplication.shared
@@ -65,6 +65,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         item.button?.action = #selector(showCard)
         status = item
         card.behavior = .transient
+        card.delegate = self
         card.appearance = NSAppearance(named: .darkAqua)
     }
 
@@ -99,6 +100,8 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         Task { if account.state == .unknown { await account.configure(Life.app) } else { await account.refresh() } }
     }
     func application(_ application: NSApplication, open urls: [URL]) {
+        // What only plays or pins does so unseen; the rest is to be looked at.
+        if urls.contains(where: { !["play", "pin", "seek"].contains($0.host() ?? "") }) { show() }
         for url in urls {
             Task { _ = await Account.shared.receive(url) }
             model.handle(url: url)
@@ -106,6 +109,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
     }
     func application(_ application: NSApplication, continue activity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
         guard activity.activityType == "network.aza.stream.playing" else { return false }
+        show()
         model.continueActivity(activity)
         return true
     }

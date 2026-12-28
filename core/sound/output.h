@@ -5,7 +5,7 @@
 // ends, so what is heard, and where it is in the song, is known exactly while the next song is already being
 // decoded.
 //
-// The ring holds about ten seconds. The decoder fills it, sleeps until it's half empty and fills it again: a
+// The ring holds twice what is kept ahead. The decoder fills it, sleeps until six seconds are left and fills it again: a
 // processor that wakes every few seconds instead of a hundred times each.
 #pragma once
 
@@ -16,7 +16,8 @@
 #include "sound.h"
 
 enum {
-  RING = 1 << 19,        // frames: 10.9 s at 48 kHz, 2.7 s at 192 kHz; 4 MiB
+  RING = 1 << 20,        // frames: 21.8 s at 48 kHz, 5.5 s at 192 kHz; 8 MiB, of which only what is ahead is ever touched
+  AHEAD_MS = 6000,       // the decoder fills it up, and again once there is no more than this
   HEARD_KEPT = 1 << 14,  // a device may take 4,096 at once, long before they're heard
 };
 #define NEVER UINT64_MAX
@@ -73,6 +74,7 @@ void output_set_rate(Output *output, uint32_t rate);
 void output_set_volume(Output *output, float volume);
 void output_set_playing(Output *output, bool on);
 void output_set_complete(Output *output, bool on);
+uint64_t output_cut_end(Output *output);  // up to where a cut goes that the device hasn't come to yet; 0: there is none
 uint64_t output_pending(Output *output);  // frames still to be heard
 
 // Throws away what comes from `frame` on: the start of a song that isn't next any more; or, with 0, all that

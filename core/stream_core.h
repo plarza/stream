@@ -211,7 +211,9 @@ typedef struct {
   int64_t at_ms;
   const char *_Nullable context_title;  // what it plays from
   StreamId context_id;
+  int64_t sleeps_at;   // Unix milliseconds; 0: it doesn't, STREAM_AFTER_SONG: once this one is over
 } StreamPlayer;
+enum { STREAM_AFTER_SONG = 1 };
 
 // A snapshot; never NULL once open. What the functions below do is in the next one at once.
 const StreamPlayer *_Nullable stream_player(const StreamCore *core);
@@ -246,6 +248,8 @@ typedef struct {
 const StreamQueue *_Nullable stream_queue(const StreamCore *core);
 void stream_queue_remove(StreamCore *core, const uint64_t *keys, uint32_t count);
 void stream_queue_move(StreamCore *core, uint64_t key, uint64_t before);  // before 0: to the end
+// Pauses in so many milliseconds; STREAM_AFTER_SONG: once the song playing is over; 0: not after all.
+void stream_sleep_in(StreamCore *core, uint32_t ms);
 void stream_queue_clear(StreamCore *core);  // the songs added
 void stream_queue_jump(StreamCore *core, uint64_t key);
 

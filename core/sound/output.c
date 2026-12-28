@@ -64,6 +64,10 @@ static uint64_t less(uint64_t a, uint64_t b) {
   return a > b ? a - b : 0;
 }
 
+uint64_t output_cut_end(Output *output) {
+  return atomic_load_explicit(&output->from, ACQUIRE) == NEVER ? 0 : atomic_load_explicit(&output->to, ACQUIRE);
+}
+
 uint64_t output_pending(Output *output) {
   uint64_t written = output_written(output);
   uint64_t played = output_played(output);
@@ -150,19 +154,24 @@ static uint64_t held(Output *output) {
   return less(output_written(output), output_played(output));
 }
 
+static uint64_t ahead(Output *output) {
+  uint64_t frames = (uint64_t)output_rate(output) * AHEAD_MS / 1000;
+  return frames < RING / 2 ? frames : RING / 2;
+}
+
 static bool may_write(void *context) {
   Writer *writer = context;
   Output *output = writer->output;
-  return held(output) <= RING / 2 || output_generation(output) != writer->generation || output_playing(output) != writer->playing;
+  return held(output) <= ahead(output) || output_generation(output) != writer->generation || output_playing(output) != writer->playing;
 }
 
 static void wait_for_room(Output *output, uint64_t generation) {
-  while (held(output) > RING / 2 && output_generation(output) == generation) {
+  while (held(output) > ahead(output) && output_generation(output) == generation) {
     Writer writer = {.output = output, .generation = generation, .playing = output_playing(output)};
     // Paused, nothing leaves the ring: whoever plays again wakes this.
     uint32_t wait = AZA_FOREVER;
     if (writer.playing) {
-      uint64_t ms = less(held(output), RING / 2) * 1000 / output_rate(output);
+      uint64_t ms = less(held(output), ahead(output)) * 1000 / output_rate(output);
       wait = ms < 16 ? 16 : (uint32_t)ms;
     }
     output_sleep(output, wait, may_write, &writer);
@@ -172,7 +181,10 @@ static void wait_for_room(Output *output, uint64_t generation) {
 // As much as there's room for.
 static size_t write_some(Output *output, const float *stereo, size_t frames) {
   uint64_t written = atomic_load_explicit(&output->written, RELAXED);
-  size_t room = RING - (size_t)(written - output_played(output));
+  // As much as twice what is kept ahead: what is decoded further is thrown away by a jump.
+  uint64_t most = ahead(output) * 2;
+  uint64_t there = written - output_played(output);
+  size_t room = there < most ? (size_t)(most - there) : 0;
   size_t count = frames < room ? frames : room;
   size_t at = written % RING;
   size_t first = count < RING - at ? count : RING - at;

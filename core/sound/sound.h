@@ -146,5 +146,6 @@ void stream_playing_set_mixing(StreamPlaying *playing, bool on);  // one song in
 void stream_playing_set_volume(StreamPlaying *playing, float volume);
 void stream_playing_watch(StreamPlaying *playing, bool on);
 void stream_playing_heard(const StreamPlaying *playing, float out[STREAM_HEARD]);
+void stream_playing_sleep_in(StreamPlaying *playing, uint32_t ms);  // as stream_sleep_in
 void stream_playing_hurry(StreamPlaying *playing);  // for whoever hears faster than time goes by: its threads look again now
 uint64_t stream_playing_missed(const StreamPlaying *playing);

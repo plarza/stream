@@ -652,7 +652,7 @@ uint32_t stream_position_ms(const StreamCore *core) {
   return playing ? stream_playing_position(playing) : 0;
 }
 
-typedef enum { TOGGLE, PAUSE, RESUME, NEXT, PREVIOUS, BACK, SEEK, SHUFFLE, REPEAT, REMOVE, MOVE, CLEAR, JUMP } Control;
+typedef enum { TOGGLE, PAUSE, RESUME, NEXT, PREVIOUS, BACK, SEEK, SHUFFLE, REPEAT, REMOVE, MOVE, CLEAR, JUMP, SLEEP } Control;
 
 typedef struct {
   Control control;
@@ -675,6 +675,7 @@ static void do_control(StreamPlaying *playing, const Controlled *c) {
     case REMOVE: return stream_playing_remove(playing, c->keys, (size_t)c->a);
     case MOVE: return stream_playing_move(playing, c->a, c->b);
     case CLEAR: return stream_playing_clear_added(playing);
+    case SLEEP: return stream_playing_sleep_in(playing, (uint32_t)c->a);
     case JUMP: return stream_playing_jump(playing, c->a);
   }
 }
@@ -710,6 +711,7 @@ void stream_set_shuffle(StreamCore *core, bool on) { control(core, (Controlled){
 void stream_set_repeat(StreamCore *core, bool on) { control(core, (Controlled){.control = REPEAT, .a = on}); }
 void stream_queue_remove(StreamCore *core, const uint64_t *keys, uint32_t count) { control(core, (Controlled){.control = REMOVE, .a = count, .keys = keys}); }
 void stream_queue_move(StreamCore *core, uint64_t key, uint64_t before) { control(core, (Controlled){.control = MOVE, .a = key, .b = before}); }
+void stream_sleep_in(StreamCore *core, uint32_t ms) { control(core, (Controlled){.control = SLEEP, .a = ms}); }
 void stream_queue_clear(StreamCore *core) { control(core, (Controlled){.control = CLEAR}); }
 void stream_queue_jump(StreamCore *core, uint64_t key) { control(core, (Controlled){.control = JUMP, .a = key}); }
 
