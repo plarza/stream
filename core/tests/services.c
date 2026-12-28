@@ -313,6 +313,11 @@ static void rough_ways(void) {
   device_close(&d);
 }
 
+static void until_here(StreamSession *s, uint32_t number) {
+  for (int i = 0; i < 1600 && !s->here(s, world_id("track", number)); i++) aza_sleep(NULL, 5);
+  CHECK(s->here(s, world_id("track", number)));
+}
+
 static void ahead_and_kept(void) {
   Device d = device_open();
   // Room for two songs.
@@ -321,8 +326,7 @@ static void ahead_and_kept(void) {
   StreamOpened opened;
   AzaError error = {0};
   s->prepare(s, world_id("track", 120));
-  for (int i = 0; i < 500 && !world_asked(d.world, "AP key"); i++) aza_sleep(NULL, 10);
-  aza_sleep(NULL, 200);
+  until_here(s, 120);
   world_forget(d.world);
   CHECK(s->open(s, world_id("track", 120), false, &opened, NULL, &error));
   CHECK_INT(world_asked(d.world, "extended-metadata"), 0);
@@ -333,9 +337,9 @@ static void ahead_and_kept(void) {
   world_forget(d.world);
   s->prepare(s, world_id("track", 125));
   s->expect(s, world_id("track", 126));
-  aza_sleep(NULL, 400);
+  until_here(s, 125);
+  until_here(s, 126);
   world_forget(d.world);
-  CHECK(s->here(s, world_id("track", 125)));
   CHECK(s->open(s, world_id("track", 126), false, &opened, NULL, &error));
   CHECK_INT(world_asked(d.world, "extended-metadata"), 0);
   opened.bytes->close(opened.bytes);
@@ -346,7 +350,7 @@ static void ahead_and_kept(void) {
   uint64_t cold = aza_ticks_ms() - since;
   opened.bytes->close(opened.bytes);
   s->expect(s, world_id("track", 128));
-  aza_sleep(NULL, 600);
+  until_here(s, 128);
   since = aza_ticks_ms();
   CHECK(s->open(s, world_id("track", 128), false, &opened, NULL, &error));
   uint64_t warm = aza_ticks_ms() - since;
@@ -530,12 +534,15 @@ static void as_the_rust(void) {
   AzaStr found = aza_split(&theirs, AZA_STR("--- asked\n"));
   AzaBuf log = settled(&arena, aza_all(&d.world->log), d.world->base);
   AzaStr ours = aza_all(&told);
+  int spared = 0;
   for (int i = 0; i < 2; i++) {
     AzaStr a = i ? aza_all(&log) : ours;
     AzaStr b = i ? theirs : found;
     while (a.length || b.length) {
       AzaStr x = aza_split(&a, AZA_STR("\n"));
       AzaStr y = aza_split(&b, AZA_STR("\n"));
+      // Other releases of a song are looked for four at a time until one is found: the last of them may not have been asked for.
+      for (; i && spared < 3 && !aza_same(x, y) && aza_starts(y, AZA_STR("POST /extended-metadata")); spared++) y = aza_split(&b, AZA_STR("\n"));
       // The Rust client leaves out what kind of body it sends to two of them.
       ptrdiff_t kind = aza_find(x, AZA_STR(" content-type:application/x-protobuf"));
       if (kind >= 0 && (aza_starts(x, AZA_STR("POST /client-token")) || aza_starts(x, AZA_STR("POST /login5"))))

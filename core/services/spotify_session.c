@@ -324,7 +324,7 @@ static void expect(StreamSession *session, StreamId id) {
 static bool here(StreamSession *session, StreamId id) {
   StreamSpotify *spotify = of(session);
   pthread_mutex_lock(&spotify->lock);
-  bool whole = spotify->next && spotify->next_id == id && stream_sound_whole(spotify->next);
+  bool whole = (spotify->next && spotify->next_id == id && stream_sound_whole(spotify->next)) || (spotify->likely && spotify->likely_id == id && stream_sound_whole(spotify->likely));
   pthread_mutex_unlock(&spotify->lock);
   return whole;
 }
