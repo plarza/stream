@@ -59,6 +59,8 @@ final class Stage {
             host.fill(with: v)
         }
         ui_volume(Float(AppModel.shared.volume))
+        Self.ahead(after: 4)
+        Self.ahead(after: 64)   // and what the services brought since
         follow()
         az_wake()
         #if DEBUG
@@ -172,6 +174,29 @@ final class Stage {
         }
         all.notify(queue: .global(qos: .userInitiated)) {
             if let one = parts.together(Int(side)) { show(one, parts.best) } else { whole() }
+        }
+    }
+
+    /// Every cover of the library, made ready while nothing else is to be done: so that none is waited for the first time it comes into sight.
+    private nonisolated static func ahead(after seconds: Double) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+            var art = [CChar](repeating: 0, count: 512), i: Int32 = 0
+            while true {
+                az_lock()
+                let more = ui_cover_at(i, &art)
+                az_unlock()
+                guard more else { break }
+                i += 1
+                let name = String(cString: art)
+                guard !name.isEmpty, let kept = az_picture_kept(name, Int32(AZ_COVER)), !FileManager.default.fileExists(atPath: kept) else { continue }
+                let done = DispatchSemaphore(value: 0)
+                make(name, great: false, small: false, side: Int32(AZ_COVER)) { image, best in
+                    if best, let image { az_cover_keep(image, Int32(AZ_COVER), kept) }
+                    done.signal()
+                }
+                done.wait()
+            }
+            az_tell("\(i) covers ready")
         }
     }
 

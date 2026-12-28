@@ -35,6 +35,8 @@ typedef struct {
 
 AzApp ui_open(StreamCore *core, UiHost host, bool wide);
 void ui_close(void);
+// The covers of the library, one after the other, for whoever makes them ready before they are looked at; false past the last. With the lock.
+bool ui_cover_at(int i, char art[512]);
 void ui_pictured(int layer, const char *art, const Color *color);   // NULL: there is none
 void ui_forget_pictures(void);                                      // their memory was taken back
 void ui_me(UiMe me);

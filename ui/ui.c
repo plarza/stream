@@ -679,4 +679,11 @@ void ui_refresh(void) {
 void ui_new_playlist(bool import) {
   if (!core) return;
  name_playlist(0, NULL, import); }
+bool ui_cover_at(int i, char art[512]) {
+  int n = 0;
+  const StreamItem *all = core ? shelf(&n) : NULL;
+  if (i >= n) return false;
+  snprintf(art, 512, "%s", all[i].kind == STREAM_ARTIST ? all[i].art : art_of(all + i));
+  return true;
+}
 void ui_forget_pictures(void) { covers_forget(); }
