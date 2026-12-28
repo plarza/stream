@@ -126,7 +126,7 @@ app comes back a dead session is replaced rather than kept.
 ## New releases
 
 **Follow** on an artist's page follows them on Spotify. What they brought out in the last 32 days stands at the front of the wall after
-the pins, with a round **New** sticker, until it is opened or saved. Their pages are asked for news once a day, one after another.
+the pins, with a round **New** sticker, until it is opened or saved; the newest also stands over the songs on their page. Their pages are asked for news once a day, one after another.
 
 ## Your playlists
 

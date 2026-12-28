@@ -274,9 +274,20 @@ static float pills(const char *const *names, int n, unsigned has, int now, float
 }
 
 static bool finding(const Page *p) { return *p->feed->find || (p == staying() && az_typing_is("find")); }
+// What an artist brought out in the last weeks stands over their songs.
+static const float NEWEST = 84;
+static const StreamRelease *newest(const Page *p) {
+  const StreamPage *page = p->feed->page;
+  if (!of_artist(p) || !page || !page->release_count) return NULL;
+  char since[16];
+  time_t then = time(NULL) - 32 * 86400;
+  struct tm day;
+  strftime(since, sizeof since, "%Y-%m-%d", localtime_r(&then, &day));
+  return page->releases[0].date && strcmp(page->releases[0].date, since) >= 0 ? page->releases : NULL;
+}
 static bool grid_only(const Page *p) { return is_uploads(p) && p->feed->part; }
 static float band_height(const Page *p) {
-  return (is_uploads(p) || finding(p) ? 48 : 0) + (is_downloaded(p) && !finding(p) ? coming_height() : 0) + (of_artist(p) && feed_count(p->feed) ? 40 : 0);
+  return (is_uploads(p) || finding(p) ? 48 : 0) + (is_downloaded(p) && !finding(p) ? coming_height() : 0) + (newest(p) ? NEWEST : 0) + (of_artist(p) && feed_count(p->feed) ? 40 : 0);
 }
 static void draw_band(const Page *p, float x, float w, float y, float alpha) {
   if (is_uploads(p)) {
@@ -294,6 +305,22 @@ static void draw_band(const Page *p, float x, float w, float y, float alpha) {
     az_hot(r, H_FIND, 0, "Find");
     az_hot((Rect){r.x + r.w - 38, r.y, 38, 36}, H_FIND_END, 0, "Close");
   } else if (is_downloaded(p)) draw_coming(x, w, y + 4, alpha);
+  const StreamRelease *new_ = newest(p);
+  if (new_) {
+    static const char *const kinds_[] = {"Album", "Single", "EP", "Compilation"};
+    char when[32], line[64];
+    Rect r = {x - 10, y + 2, w + 20, NEWEST - 14};
+    float in = hand(H_NEWEST, 0);
+    if (in > 0 || over(r)) az_fill(r, 14, fade(WHITE, fmaxf(over(r) ? .06f : 0, .11f * in) * alpha));
+    cover_flat((Rect){x, y + 9, 56, 56}, 4, art_of(&new_->item), alpha, AZ_DISC);
+    day_text(when, new_->date);
+    snprintf(line, sizeof line, "%s  ·  %s", when, kinds_[new_->kind]);
+    az_text(x + 70, y + 34, new_->item.title, within(type(16.5f, 600, alpha), w - 110));
+    az_text(x + 70, y + 53, line, within(type(13.5f, 430, .56f * alpha), w - 110));
+    az_icon(AZ_RIGHT, x + w - 6, y + 37, 11, fade(WHITE, .3f * alpha));
+    if (alpha > .9f) az_hot(r, H_NEWEST, 0, kept(new_->item.title));
+    y += NEWEST;
+  }
   if (of_artist(p) && feed_count(p->feed)) az_text(x, y + 24, "Popular", display(19, alpha));
 }
 
@@ -868,6 +895,11 @@ bool page_key(int k) {
   return true;
 }
 
+void page_newest(float y) {
+  Page *p = staying();
+  const StreamRelease *r = p ? newest(p) : NULL;
+  if (r) page_open(&r->item, (Spot){.x = (on.wide ? column() + 20 : SIDE) + 28, .y = y, .size = 56});
+}
 const StreamItem *page_release_item(int n) { return staying() ? release(staying(), n) : NULL; }
 Spot page_cover_spot(void) {
   const Page *p = staying() ? staying() : top();

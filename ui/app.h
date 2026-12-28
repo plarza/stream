@@ -43,6 +43,7 @@ TextStyle at_right(TextStyle t);
 TextStyle numbers(TextStyle t);
 TextStyle within(TextStyle t, float max);
 void copy_text(char *to, size_t room, const char *s);
+void day_text(char out[32], const char *released);             // "Today", "3 Nov"
 void clock_text(char out[16], float seconds);
 float paragraph(float x, float y, float w, const char *s, TextStyle t, float step, bool draw);   // gives back its height
 float crawl(float x, float baseline, float w, const char *s, TextStyle t);   // one line; goes by if it is too long
@@ -105,7 +106,7 @@ enum {
   H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_BACK, H_CLOSE, H_CHOICE, H_AWAY, H_UNDO,
   H_CONNECT, H_FOLDERS, H_SONG_GRIP, H_SONG_OUT, H_DONE,
   H_ROW_NEXT, H_SEE_COVER, H_COVER_AWAY, H_PILL, H_FIND, H_FIND_END, H_BIO, H_AGAIN, H_STOP_DOWNLOADS, H_FORGET, H_FORGET_ALL, H_PROBLEM,
-  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP, H_SLEEVE,
+  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP, H_SLEEVE, H_NEWEST,
 };
 bool over(Rect r);                                            // the mouse is on it
 void about_to(StreamId song, bool touched);                   // it is under the mouse, or under a finger: so that it plays at once
@@ -258,6 +259,7 @@ bool page_is_pulled(void);
 void page_wheel(AzWheel how, float dy);
 void page_release(int n);
 void page_pill(int n);
+void page_newest(float y);                                    // opens it, out of its cover there
 const StreamItem *page_release_item(int n);
 Spot page_cover_spot(void);
 const char *page_art(void);

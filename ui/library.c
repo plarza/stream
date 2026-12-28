@@ -446,7 +446,7 @@ void song_grip(Feed *f, AzPhase phase, int n, float y, float high) {
   if (carried.n < count) stream_move_song(core, f->id, f->rows->rows[carried.n].key, before < count ? f->rows->rows[before].key : 0);
 }
 
-static void day_text(char out[32], const char *released) {     // "Today", "3 Nov", "3 Nov 2024"; sometimes only a year or a month is known
+void day_text(char out[32], const char *released) {     // "Today", "3 Nov", "3 Nov 2024"; sometimes only a year or a month is known
   static const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
   int y = 0, m = 0, d = 0, n = sscanf(released, "%d-%d-%d", &y, &m, &d);
   time_t now = time(NULL), before = now - 86400;

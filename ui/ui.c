@@ -346,6 +346,7 @@ static void act(AzHot h, float y) {
     break;
   case H_FOUND: search_open(h.n); break;
   case H_RELEASE: page_release(h.n); break;
+  case H_NEWEST: page_newest(h.r.y + h.r.h / 2); break;
   case H_ROW:
     if (f) press_row(f, h.n);
     break;

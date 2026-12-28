@@ -290,6 +290,10 @@ StreamPageFeed *stream_page_open(StreamCore *c, StreamId id) {
     for (int k = 0; k < 9; k++) f->releases[k] = (StreamRelease){album_items[(a + k * 5) % ALBUMS], STREAM_RELEASE_ALBUM, "2019"};
     asprintf(&f->detail, "31,204,118 listeners a month");
     for (int k = 0; k < 9; k++) f->releases[k].kind = k % 4;
+    static char lately[16];
+    time_t then = time(NULL) - 8 * 86400;
+    strftime(lately, sizeof lately, "%Y-%m-%d", localtime(&then));
+    f->releases[0].date = lately;
     static const StreamCity cities[] = {{"London", "GB", 812345}, {"Sydney", "AU", 640221}, {"Los Angeles", "US", 598002}};
     static const StreamArtist who = {.biography = "Grew up beside a railway line and has been making records about leaving ever since. The first was recorded in a borrowed kitchen over nine nights, the second in a studio that has since become a supermarket, and the third took six years and three different producers before it sounded like the first again. Between records there have been tours, a book of photographs, and a short film that nobody involved will talk about.", .monthly_listeners = 31204118, .followers = 9120334, .world_rank = 88, .cities = cities, .city_count = 3};
     f->page = (StreamPage){.item = artist_items[a], .detail = f->detail, .songs = 10, .releases = f->releases, .release_count = 9, .by = {0, ""}, .artist = &who};
