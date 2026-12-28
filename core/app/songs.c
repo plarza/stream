@@ -271,7 +271,12 @@ StreamTicket stream_hand_off(StreamCore *core, StreamId track, uint32_t ms, Stre
 static bool look_up(StreamAsk *ask, AzaError *error) {
   StreamId id = STREAM_WITH(Playing, ask)->id;
   StreamItem *item = AZA_PUT(&ask->arena, StreamItem);
-  if (!stream_library_item(ask->core->lib, &ask->arena, id, item)) return stream_fail_not_found(error);
+  if (!stream_library_item(ask->core->lib, &ask->arena, id, item)) {
+    // Nothing here knows it, but its service may: its page says what it is, or that it isn't there.
+    StreamKind kind = stream_kind_of(id);
+    if (kind == STREAM_TRACK || stream_source_of(id) == STREAM_LOCAL) return stream_fail_not_found(error);
+    *item = (StreamItem){.id = id, .kind = kind, .source = stream_source_of(id), .title = "", .subtitle = ""};
+  }
   ask->answer.item = item;
   if (item->kind != STREAM_TRACK) return true;
   StreamTrack *track = AZA_PUT(&ask->arena, StreamTrack);

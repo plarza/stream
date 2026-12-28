@@ -215,7 +215,7 @@ static void draw_queue(Rect r, float alpha) {
     stream_release(q);
     return;
   }
-  az_clip((Rect){r.x - 10, r.y, r.w + 20, r.h});
+  az_clip((Rect){r.x - 18, r.y, r.w + 36, r.h});
   int a_ = (int)q->up_next_count, b_ = (int)q->context_count;
   if (a_) queue_head(r, r.y - queue_.at, "Added by you", true, alpha);
   if (b_) {
@@ -237,7 +237,7 @@ static void draw_queue(Rect r, float alpha) {
     if (mid - QUEUED * 2 > r.y + r.h) break;
     const StreamTrack *t = queued(q, i)->track;
     float edge = 1 - ease(mid, r.y + r.h - 70, r.y + r.h), a = alpha * edge;
-    Rect row = {r.x - 8, mid - QUEUED / 2, r.w + 16, QUEUED};
+    Rect row = {r.x - 16, mid - QUEUED / 2 + 1, r.w + 32, QUEUED - 2};
     bool lit = over(row), carried_ = grip.on && i == grip.n;
     if (lit || pressed(H_JUMP, i) || carried_) az_fill(row, 12, fade(WHITE, (carried_ ? .16f : .08f) * a));
     float dx = swipe_draw(H_JUMP, i, row);
@@ -370,24 +370,25 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
   float in = in_.at, q = clampf(in, 0, 1), s = on.wide ? 50 : 48, apart = on.wide ? on.w * .8f : on.w;
   Spot from = {.x = (on.wide ? 20 : 14) + s / 2, .y = on.h - dock_height() + (on.wide ? 39 : 36), .size = s};
   float size = mix(from.size, to.size, in), x = mix(from.x, to.x, in) - on.w / 2 + pull.at * apart * q, y = on.h / 2 - mix(from.y, to.y, in);
-  int scene = az_scene_begin(on.w, on.h, room(on.wide ? 1500 : 1300)), first = next_body();
+  Room r = room(mix(1500, to.size * 3.4f, q));
+  r.before = (Vec2){(x + size * .2f) * q, y * q};             // in front of the jacket and its record, which turn as one thing does
+  int scene = az_scene_begin(on.w, on.h, r), first = next_body();
   float lean = on.wide && on.px >= 0 && in > .9f ? clampf(on.px / on.w - .5f, -.5f, .5f) * .18f : 0;
-  int front = sleeve(t->art, (Pose){.at = {x, y, 60 * sinf(q * PI)}, .yaw = (yaw + lean) * in}, size, mix(2, fmaxf(5, size * .018f), q), 1);
+  int front = sleeve(t->art, (Pose){.at = {x, y, 60 * sinf(q * PI)}, .yaw = (yaw + lean) * in}, size, 1);
   if (first != front) first = front;
-  Body b = *az_body_at(front);
-  float slide = size * out * ease(in, .55f, 1.02f);
-  if (slide > .5f) {
-    float under = fmaxf(5, size * .018f) * .5f + 2;
-    int r = record(t->art, (Pose){.at = {b.x.w + b.x.x * slide - b.z.x * under, b.y.w, b.z.w + b.x.z * slide - b.z.z * under}, .yaw = yaw + lean}, size * .965f, turn, 11);
-    az_behind_body(r, front);
-  }
+  float slide = out * ease(in, .55f, 1.02f);
+  if (slide > .002f) record(front, &(Disc){t->album_id, t->art, *t->album ? t->album : t->title, t->artist, 12}, slide, turn);
   if (fabsf(pull.at) > .001f) {
     const StreamTrack *other = pull.at > 0 ? p->before : p->after;
-    if (other) sleeve(other->art, (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, fmaxf(5, size * .018f), 1);
+    if (other) sleeve(other->art, (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1);
   }
   if (floor > 0) mirror_from(first, y - size / 2 - 2, size * .42f, .36f * q);
   az_scene_end();
-  if (floor <= 0 && fabsf(pull.at) < .001f) az_shadow((Rect){on.w / 2 + x - size / 2 + 4, on.h / 2 - y - size / 2 + 16, size, size}, 6, 30, fade(BLACK, .42f * ease(in, .3f, 1)));
+  if (floor <= 0 && fabsf(pull.at) < .001f) {
+    float px = on.w / 2 + x, py = on.h / 2 - y, seen_ = size * .90f, disc = size * .957f, k = ease(in, .3f, 1);
+    az_shadow((Rect){px - seen_ / 2 + 8, py - size / 2 + 24, seen_ - 8, size * .94f}, 8, 34, fade(BLACK, .40f * k));
+    if (slide > .1f) az_shadow((Rect){px + seen_ * slide - disc / 2 + 6, py - disc / 2 + 16, disc, disc}, disc / 2, 30, fade(BLACK, .32f * k));
+  }
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
   if (p->after && in > .9f) cover_soon(p->after->art, size);
 }
@@ -423,7 +424,7 @@ static void draw_phone(const StreamPlayer *p, float dt) {
 
   float foot = on.h - fmaxf(on.foot, 14), low = foot - 276, big = fminf(on.w * .68f, low - on.top - 86);
   Spot large = {.x = 28 + big / 2, .y = on.top + 40 + (low - on.top - 74) / 2, .size = big}, small = {.x = 28 + 29, .y = on.top + 56, .size = 58};
-  things(p, (Spot){.x = mix(large.x, small.x, z), .y = mix(large.y, small.y, z), .size = mix(large.size, small.size, z)}, mix(.40f, .24f, z), .12f, 0);
+  things(p, (Spot){.x = mix(large.x, small.x, z), .y = mix(large.y, small.y, z), .size = mix(large.size, small.size, z)}, mix(.42f, .24f, z), -.44f, 0);
   if (v > .9f && z < .1f) az_hot((Rect){20, on.top + 24, on.w - 40, low - on.top - 60}, H_COVER, 0, "Album");
 
   float tx = mix(28, 118, z), ty = mix(low, on.top + 53, z) + slide, tw = on.w - tx - 74;
@@ -439,8 +440,8 @@ static void draw_phone(const StreamPlayer *p, float dt) {
   else draw_queue(r, a);
 
   progress(t, 28, low + 80 + slide, on.w - 56, v, true, WHITE);
-  controls(p, m, low + 158 + slide, 1, (on.w - 84) / 3.64f, v, WHITE);
-  feet(42, on.w - 42, foot - 26, 21, v, WHITE);
+  controls(p, m, low + 158 + slide, 1, (on.w - 84) / 3.64f, v, AMBER);
+  feet(42, on.w - 42, foot - 26, 21, v, AMBER);
   az_fill((Rect){m - 18, on.top + 4, 36, 5}, 2.5f, fade(WHITE, .34f * v));
 }
 
@@ -454,9 +455,9 @@ static void draw_window(const StreamPlayer *p, float dt) {
     draw_colours(p, c, dark, RGB(0x8c8c8c));
     az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .15f * dark), fade(BLACK, .72f * dark), 0, 1);
   }
-  Color ink = ink_of(c.color);
+  Color ink = AMBER;
   float size = fminf(fminf(on.h * .50f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
-  things(p, (Spot){.x = m - size * .22f - on.w * .19f * z, .y = cy, .size = size}, .47f, .12f, !lit);
+  things(p, (Spot){.x = m - size * .22f - on.w * .19f * z, .y = cy, .size = size}, .48f, -.50f, !lit);
   if (v > .9f) az_hot((Rect){m - size * .72f - on.w * .19f * z, cy - size / 2, size * 1.45f, size}, H_COVER, 0, "Album");
   Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 280};
   float a = v * ease(side.at, .35f, 1);
@@ -549,10 +550,10 @@ bool player_step(float dt, bool held) {
   if (!(held && pulled)) moving |= az_spring(&in_, dt, in_.to > 0 ? .46f : .38f, in_.to > 0 ? .06f : 0);
   moving |= az_spring(&side, dt, .40f, 0);
   if (!pulls) moving |= az_spring(&pull, dt, .42f, 0);
-  // 33 and a third a minute. It takes a moment to come up to speed, and to stop.
+  // Eight turns a minute: a quarter of a real one's 33, which is restless to look at. It takes a moment to come up to speed, and to stop.
   static float speed;
-  speed = toward(speed, playing ? 3.4907f : 0, dt, playing ? 3 : 5);
-  if (speed < .01f && !playing) speed = 0;
+  speed = toward(speed, playing ? .8727f : 0, dt, playing ? 3 : 5);
+  if (speed < .004f && !playing) speed = 0;
   turn = fmodf(turn - speed * dt, 2 * PI);
   bool words_seen = in_.at > .4f ? mode == PLAYER_LYRICS : beside.to > 0 && beside_has == PLAYER_LYRICS, queue_seen = in_.at > .4f ? mode == PLAYER_QUEUE : beside.to > 0 && beside_has == PLAYER_QUEUE;
   if (in_.at > .4f) moving |= speed > 0;

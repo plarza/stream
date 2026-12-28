@@ -55,11 +55,13 @@ static void fill(StreamRows *r, int n, int seed, bool in_order) {
   *r = (StreamRows){(uint32_t)n, v};
 }
 
+// Some go by their real names, for how their records were pressed.
+static const char *pressed[ALBUMS] = {"1ezs1QD5SYQ6LtxpC9y5I2", "3STQHyw2nOlIbb1FSgPse8", "51WLEfPEEkzAWurvuY6Gco", [11] = "0U28P0QVB1QRxpqp5IHOlH", "79ONNoS4M9tfIA1mYLBYVX", [15] = "4inXqcdjG79gV4m2mU8dQh", "4jI9SU1GmpIVhHMuYZuvX7", "45ba6QAtNrdv6Ke4MFOKk9", [20] = "5siV9C6eK0NpAqER2FfCVA", [22] = "4HTy9WFTYooRjE9giTmzAF", [25] = "21xp7NdU1ajmO1CX0w2Egd", [27] = "4hP6GKbrQjCCeJ8B0MfBXQ"};
 void fake_open(void) {
   for (int a = 0; a < ALBUMS; a++) {
     const Album *al = albums + a;
     char *art = text("%d.jpg", a);
-    StreamId artist = stream_id(text("spotify:artist:%s", al->artist)), id = stream_id(text("spotify:album:%d", a));
+    StreamId artist = stream_id(text("spotify:artist:%s", al->artist)), id = stream_id(pressed[a] ? text("spotify:album:%s", pressed[a]) : text("spotify:album:%d", a));
     credits[a] = (StreamCredit){artist, al->artist};
     first_of[a] = track_n;
     for (int s = 0; s < al->songs && s < 32; s++) {
@@ -364,6 +366,7 @@ const StreamDownloads *stream_downloads(const StreamCore *c) {
   d = (StreamDownloads){.current = tracks[3].id, .progress = .4f, .queued = q, .queued_count = 12, .done = 3, .total = 16, .seconds_left = 140};
   return SNAP(&d);
 }
+StreamSource stream_source_of(StreamId id) { return STREAM_SPOTIFY; }
 ANSWERS(stream_play_next, StreamCore *c, StreamList l)
 ANSWERS(stream_play_later, StreamCore *c, StreamList l)
 ANSWERS(stream_add_songs, StreamCore *c, StreamId p, StreamList l)

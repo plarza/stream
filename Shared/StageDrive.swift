@@ -4,7 +4,7 @@ import QuartzCore
 import UniformTypeIdentifiers
 
 /// Drives the interface under test, on the real core, without a window anyone sees or a mouse anyone holds:
-/// `-uiTesting YES -drive "wait 2; shot /tmp/a.png; key r; tap 400 300; type kanye; name Play; pace"`.
+/// `-uiTesting YES -drive "wait 2; link network-aza-stream://open?id=…; shot /tmp/a.png; key r; tap 400 300; type kanye; name Play; pace"`.
 @MainActor
 enum StageDrive {
     static func run(_ script: String, _ app: AzApp, _ gpu: OpaquePointer, _ device: any MTLDevice) async {
@@ -23,6 +23,7 @@ enum StageDrive {
                 let p = az_pace()
                 print("pace: \(p.frames) frames, \(p.late) late, cpu \(p.cpu_ms) worst \(p.cpu_worst_ms), gpu \(p.gpu_ms) worst \(p.gpu_worst_ms) ms")
             case "shot": shot(step[1], app, gpu, device)
+            case "link": if let url = URL(string: step[1]) { await AppModel.shared.perform(url); print("link: done, said \(AppModel.shared.lastSaid)") }
             case "quit": exit(0)
             default: print("drive: no \(step[0])")
             }

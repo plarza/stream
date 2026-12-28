@@ -690,6 +690,25 @@ static void what_your_lists_hold_is_kept_up(void) {
   aza_remove_tree(path);
 }
 
+// Going from a song to its album or its artist works for what was never saved.
+static void an_album_only_a_song_mentions(void) {
+  char path[32];
+  AzaError error = {0};
+  AzaArena arena = {0};
+  StreamLibrary *lib = new_library(path, &error);
+  StreamStreamed row = some_song(&arena, 7);
+  row.album = "Never Saved";
+  row.album_id = stream_id("spotify:album:never");
+  stream_library_streamed(lib, &row, 1);
+  StreamItem item = {0};
+  CHECK(stream_library_item(lib, &arena, row.album_id, &item));
+  CHECK(item.kind == STREAM_ALBUM && item.id == row.album_id && strcmp(item.title, "Never Saved") == 0);
+  CHECK(!stream_library_item(lib, &arena, stream_id("spotify:album:nowhere"), &item));
+  aza_arena_free(&arena);
+  stream_library_close(lib);
+  aza_remove_tree(path);
+}
+
 typedef struct {
   int songs;
 } Filling;
@@ -795,6 +814,7 @@ int main(void) {
   RUN(a_disk_thats_unplugged_loses_nothing);
   RUN(pages_that_are_damaged);
   RUN(what_your_lists_hold_is_kept_up);
+  RUN(an_album_only_a_song_mentions);
   RUN(every_keystroke);
   return DONE();
 }

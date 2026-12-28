@@ -35,7 +35,12 @@ final class AppModel {
         return a[i + 1]
     }
 
-    private init() { opening = Task { await open() } }
+    private init() {
+        // The colour before this one, if it was only ever the app's own.
+        let d = UserDefaults.standard
+        if d.string(forKey: "accent") == "FF375F" { ["accent", "accent.own"].forEach(d.removeObject) }
+        opening = Task { await open() }
+    }
 
     // MARK: Opening
 
@@ -224,6 +229,7 @@ final class AppModel {
     /// nowplaying?mode=lyrics|queue · search?q=… · settings?page=Spotify · newplaylist[?name=…&from=…&copies=…|?import=<link>]
     func handle(url: URL) { Task { await perform(url) } }
 
+    @ObservationIgnored private(set) var lastSaid = ""
     /// Does what a link asks and returns once it's done: `play` once the song is playing, so a `seek` after it lands.
     func perform(_ url: URL) async {
         guard url.scheme == "network-aza-stream" else { return }
@@ -231,7 +237,10 @@ final class AppModel {
         guard core != nil else { return }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let value = { (name: String) in query.first { $0.name == name }?.value }
-        do { try await perform(url.host() ?? "", value) } catch { Stage.shared.say(error.localizedDescription) }
+        do { try await perform(url.host() ?? "", value) } catch {
+            lastSaid = error.localizedDescription
+            Stage.shared.say(lastSaid)
+        }
     }
 
     private func perform(_ what: String, _ value: (String) -> String?) async throws {

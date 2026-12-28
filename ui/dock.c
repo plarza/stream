@@ -84,9 +84,9 @@ void dock_draw(float away) {
   Rect all = {0, y, on.w, h + 40};
   az_behind(all);
   az_glass((Rect){-80, y, on.w + 160, h + 120}, 0, (Glass){.kind = GLASS_DARK});
-  az_fill(all, 0, fade(RGB(0x060607), .62f));
+  az_fill(all, 0, fade(RGB(0x060607), .74f));
   if (away < .05f) az_hot((Rect){0, y, on.w, h}, H_BAR, 0, "Now playing");
-  Color ink = ink_of(cover(t->art, 0).color);
+  Color ink = AMBER;
   bool playing = p->status == STREAM_PLAYING;
 
   // The edge.

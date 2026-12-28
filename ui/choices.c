@@ -8,6 +8,7 @@ typedef struct {
   char title[160];
   StreamId id;
   bool red, ticked;
+  char by[160], art[256];                                     // of a thing to open: what is known of it already
 } Choice;
 enum { MOST = 256 };
 static Choice choices[MOST];
@@ -33,6 +34,12 @@ static Choice *add(What what, AzIcon icon, const char *name) {
   *c = (Choice){.what = what, .icon = icon};
   snprintf(c->title, sizeof c->title, "%s", name);
   return c;
+}
+
+static void to_open(Choice *c, StreamId id, const char *name, const char *picture) {
+  c->id = id;
+  snprintf(c->by, sizeof c->by, "%s", name ? name : "");
+  snprintf(c->art, sizeof c->art, "%s", picture ? picture : "");
 }
 
 static void begin(const StreamItem *it) {
@@ -87,9 +94,9 @@ void choices_for_track(const StreamTrack *t, Feed *f, StreamId key) {
   add(DO_NEXT, AZ_FIRST, "Play next");
   add(DO_LATER, AZ_QUEUE, "Add to queue");
   add(DO_ADD, AZ_PLUS, "Add to playlist");
-  if (t->album_id && t->album_id != in_list) add(DO_OPEN, AZ_DISC, "Go to album")->id = t->album_id;
+  if (t->album_id && t->album_id != in_list) to_open(add(DO_OPEN, AZ_DISC, "Go to album"), t->album_id, t->album, t->art);
   for (uint32_t i = 0; i < t->artist_count && i < 4; i++)
-    if (t->artists[i].id != in_list) add(DO_OPEN, AZ_ARTIST, t->artists[i].name)->id = t->artists[i].id;
+    if (t->artists[i].id != in_list) to_open(add(DO_OPEN, AZ_ARTIST, t->artists[i].name), t->artists[i].id, t->artists[i].name, NULL);
   if (t->downloaded && (t->source != STREAM_LOCAL || t->remote)) add(DO_REMOVE_DOWNLOAD, AZ_SAVED, "Remove download");
   else if (!t->downloaded && (t->source != STREAM_LOCAL || t->remote)) add(DO_DOWNLOAD, AZ_SAVE, "Download");
   if (on.wide && (t->downloaded || (t->source == STREAM_LOCAL && !t->remote))) add(DO_SHOW_FILE, AZ_FOLDER, "Show in Finder");
@@ -122,7 +129,7 @@ void choices_for_item(const StreamItem *it) {
     if (!p || p->can_download) add(here ? DO_REMOVE_DOWNLOAD : DO_DOWNLOAD, here ? AZ_SAVED : AZ_SAVE, here ? "Remove download" : "Download");
     add(DO_SORT, AZ_SORT, "Sort");
   }
-  if (p && p->by.id) add(DO_OPEN, AZ_ARTIST, "Go to artist")->id = p->by.id;
+  if (p && p->by.id) to_open(add(DO_OPEN, AZ_ARTIST, "Go to artist"), p->by.id, p->by.name, NULL);
   if (it->kind == STREAM_ARTIST) {
     add(DO_SHUFFLE, AZ_SHUFFLE, "Shuffle");
     add(DO_SORT, AZ_SORT, "Sort");
@@ -186,11 +193,6 @@ static void file_found(void *context, const StreamAnswer *a) {
   (void)context;
   if (a->text) host.wish(UI_SHOW_FILE, a->text);
 }
-static void looked_up(void *context, const StreamAnswer *a) {
-  (void)context;
-  if (a->item) open_thing(a->item);
-  else if (a->error) say(a->message);
-}
 
 void choices_pick(int n) {
   if (n < 0 || n >= count) return;
@@ -215,7 +217,7 @@ void choices_pick(int n) {
   case DO_KEEP_SPOTIFY:
   case DO_KEEP_SOUNDCLOUD: stream_set_copy_on(core, subject.id, c.what == DO_KEEP_SPOTIFY ? STREAM_SPOTIFY : STREAM_SOUNDCLOUD, !c.ticked); break;
   case DO_FIND: page_find(); break;
-  case DO_OPEN: stream_look_up(core, c.id, looked_up, NULL); break;
+  case DO_OPEN: open_thing(&(StreamItem){.id = c.id, .kind = stream_kind_of(c.id), .source = stream_source_of(c.id), .title = c.by, .subtitle = "", .art = c.art}); break;
   case DO_DOWNLOAD: stream_download(core, songs, answered, NULL); break;
   case DO_REMOVE_DOWNLOAD: stream_remove_download(core, songs); say("Download removed"); break;
   case DO_SHOW_FILE: stream_file_path(core, subject.id, file_found, NULL); break;
@@ -264,12 +266,13 @@ void choices_draw(void) {
   float x = on.wide ? clampf(at_x < 0 ? on.w / 2 - w / 2 : at_x, 12, on.w - w - 12) : 10;
   float y = on.wide ? clampf(at_y < 0 ? on.h / 2 - h / 2 : at_y, 12, on.h - h - 12) : mix(on.h, on.h - foot - h, in_.at), a = on.wide ? ease(q, 0, 1) : 1;
   Rect box = {x, y, w, h};
-  float round = on.wide ? 16 : 32;
-  az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, (on.wide ? .25f : .55f) * q));
+  float round = on.wide ? 20 : 34;
+  az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, (on.wide ? .18f : .45f) * q));
   az_hot((Rect){0, 0, on.w, on.h}, H_AWAY, 0, "Close");
-  if (on.wide) az_shadow((Rect){x, y + 12, w, h}, round, 36, fade(BLACK, .6f * a));
-  az_fill(box, round, fade(RGB(0x17171a), a));
-  az_stroke(box, round, .5f, fade(WHITE, .14f * a));
+  if (on.wide) az_shadow((Rect){x, y + 14, w, h}, round, 40, fade(BLACK, .55f * a));
+  az_behind(box);
+  if (a > .4f) az_panel(box, round, a);
+  else az_fill(box, round, fade(RGB(0x161618), .8f * a));
   az_hot(box, H_NONE, 0, NULL);
   if (*title && *art) {
     cover_flat((Rect){x + 16, y + 14, 48, 48}, 5, art, a, AZ_NOTE);
@@ -282,7 +285,7 @@ void choices_draw(void) {
     if (m < y - HIGH || m > y + h + HIGH) continue;
     const Choice *c = choices + i;
     Rect r = {x + 6, m - HIGH / 2 + 1, w - 12, HIGH - 2};
-    Color ink = c->red ? RGB(0xff5c5c) : WHITE;
+    Color ink = c->red ? RED : WHITE;
     if (pressed(H_CHOICE, i)) az_fill(r, 12, fade(WHITE, .13f * a));
     else if (over(r)) az_fill(r, 12, fade(WHITE, .08f * a));
     az_icon(c->icon, x + 34, m, 16, fade(ink, (c->ticked || c->what != DO_SORTED ? .9f : .3f) * a));

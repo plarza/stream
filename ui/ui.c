@@ -42,6 +42,14 @@ void open_thing(const StreamItem *it) {
   page_open(it, place >= 0 && !pages_open() && !search_on() ? wall_spot(place) : (Spot){.x = on.w / 2, .y = on.h + 140, .size = 140});
 }
 
+// What a song says of its album or artist is enough to open them with: their pages know the rest, or ask for it.
+void open_album_of(const StreamTrack *t) {
+  if (t->album_id) open_thing(&(StreamItem){.id = t->album_id, .kind = STREAM_ALBUM, .source = stream_source_of(t->album_id), .title = t->album, .subtitle = t->artist, .art = t->art});
+}
+void open_artist(StreamId id, const char *name) {
+  if (id) open_thing(&(StreamItem){.id = id, .kind = STREAM_ARTIST, .source = stream_source_of(id), .title = name ? name : "", .subtitle = "Artist"});
+}
+
 // ---- the clipboard
 
 static char *copied;
@@ -185,7 +193,7 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   }
   if (player > .002f) player_draw();
   seen_cover_draw();
-  if (az_menu_is_open()) az_menu_draw(w, h, on.wide);
+  if (az_menu_is_open()) az_menu_draw(w, h, on.wide, safe);
   choices_draw();
   draw_said();
 }
@@ -274,10 +282,6 @@ static void play_feed(Feed *f, bool shuffled) {
   else stream_play(core, feed_list(f), feed_order(f), 0, f->page ? &f->page->item : NULL, shuffled, answered, NULL);
 }
 
-static void opened_artist(void *context, const StreamAnswer *a) {
-  (void)context;
-  if (a->item) open_thing(a->item);
-}
 
 static void act(AzHot h, float y) {
   Feed *f = open_feed();
@@ -362,14 +366,15 @@ static void act(AzHot h, float y) {
     if (t) choose_playlist(stream_these(&t->id, 1));
     break;
   case H_COVER:
-    if (t && t->album_id) stream_look_up(core, t->album_id, opened_artist, NULL);
+    if (t) open_album_of(t);
     break;
   case H_WHO_ELSE:
-    if (t && h.n < (int)t->artist_count) stream_look_up(core, t->artists[h.n].id, opened_artist, NULL);
+    if (t && h.n < (int)t->artist_count) open_artist(t->artists[h.n].id, t->artists[h.n].name);
     break;
   case H_WHO: {
-    StreamId who = player_is_open() || y > on.h - dock_height() ? t ? t->artist_id : 0 : f && f->page ? f->page->by.id : 0;
-    if (who) stream_look_up(core, who, opened_artist, NULL);
+    if (player_is_open() || y > on.h - dock_height()) {
+      if (t) open_artist(t->artist_id, t->artist_count ? t->artists[0].name : t->artist);
+    } else if (f && f->page) open_artist(f->page->by.id, f->page->by.name);
     break;
   }
   case H_LINE: player_line(h.n); break;
@@ -535,7 +540,7 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
 static void wheel(AzWheel how, float dx, float dy, float x, float y) {
   if (!core) return;
   if (choices_open()) choices_wheel(how, dy);
-  else if (az_menu_is_open()) az_menu_scroll(how == AZ_NOTCH ? dy * 24 : dy);
+  else if (az_menu_is_open()) az_menu_scroll(how == AZ_NOTCH ? dy * 24 : dy, x);
   else if (seeing_cover()) return;
   else if (player_is_open() || (beside_width() > 0 && x > on.page)) player_wheel(how, dy);
   else if (search_on_chips(y) && !pages_open() && fabsf(dx) > fabsf(dy)) search_chips_pull(-dx);

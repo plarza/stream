@@ -5,7 +5,7 @@ set -eu
 set -o pipefail
 cd "$(dirname "$0")/.."
 # What scripts/package.sh made of this commit, or that first.
-[ "$(cat build/ship/commit 2>/dev/null)" = "$(git rev-parse HEAD)" ] || scripts/package.sh "$@"
+[ "$(cat build/ship/commit-mac 2>/dev/null)" = "$(git rev-parse HEAD)" ] || scripts/package.sh mac "$@"
 app="$HOME/Applications/Stream.app"
 pkill -f "$app/Contents/MacOS/Stream" || true
 # The one before is kept by its build number, to go back to: move it back over this one.

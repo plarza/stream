@@ -64,13 +64,13 @@ static const char *last_part(const char *path) {
 static void first_page(const StreamAccount *a, const StreamPreferences *p, const StreamFiles *f, const StreamFolders *d) {
   static char sent[80], used[80], n[16];
   char x[32], y[32];
-  AzRow *who = row(AZ_ROW_PROFILE, "account", me.signed_in && *me_name ? me_name : "Sign in");
-  who->value = me.signed_in ? me_handle : "";
+  AzRow *who = row(AZ_ROW_PROFILE, "account", me.signed_in && *me_name ? me_name : me.asking ? "Signing in" : "Sign in with aza");
+  who->value = me.signed_in ? me_handle : "Your library on every device";
   who->art = me.picture ? "me" : "";
   gap();
-  page("Spotify", "Spotify", p->services_off & 1 << STREAM_SPOTIFY ? "Off" : a->spotify_web ? a->spotify_user : "", AZ_WAVE);
-  page("SoundCloud", "SoundCloud", p->services_off & 1 << STREAM_SOUNDCLOUD ? "Off" : a->soundcloud_user, AZ_PODCAST);
-  page("Last.fm", "Last.fm", a->lastfm_user, AZ_CLOCK);
+  page("Spotify", "Spotify", p->services_off & 1 << STREAM_SPOTIFY ? "Off" : a->spotify_web ? a->spotify_user : "", AZ_SPOTIFY);
+  page("SoundCloud", "SoundCloud", p->services_off & 1 << STREAM_SOUNDCLOUD ? "Off" : a->soundcloud_user, AZ_SOUNDCLOUD);
+  page("Last.fm", "Last.fm", a->lastfm_user, AZ_LASTFM);
   gap();
   toggle("loudness", "Normalise loudness", p->normalization, AZ_LOUD);
   toggle("autoplay", "Autoplay similar songs", p->autoplay, AZ_REPEAT);
@@ -376,6 +376,7 @@ static int picture(const char *art) { return cover(art, 0).layer; }
 
 void settings_frame(void) {
   az_menu_ask = opened;
+  az_menu_accent = AMBER;
   az_menu_did = did;
   az_menu_picture = picture;
   static uint64_t was;

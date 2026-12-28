@@ -410,6 +410,19 @@ static bool cover_by_id(AzaDb *db, AzaArena *arena, const char *table, AzaStr id
   return true;
 }
 
+// Something never saved or opened, but that a song here is on or by.
+static bool from_a_song(AzaDb *db, AzaArena *arena, StreamId id, StreamItem *item) {
+  StreamKind kind = stream_kind_of(id);
+  AzaStr text = stream_str(id);
+  AzaQuery *query = NULL;
+  if (kind == STREAM_ALBUM) query = SQL_ASK(db, "SELECT album, artist, art FROM tracks WHERE album_id = ?1 AND album <> '' LIMIT 1", v_str(text));
+  if (kind == STREAM_ARTIST) query = SQL_ASK(db, "SELECT artist, 'Artist', NULL FROM tracks WHERE artist_id = ?1 AND artists IS NULL LIMIT 1", v_str(text));
+  if (!query || !aza_next(query)) return false;
+  *item = (StreamItem){.id = id, .kind = kind, .source = stream_source_of(id), .title = aza_put_text(arena, aza_col_str(query, 0)), .subtitle = aza_put_text(arena, aza_col_str(query, 1)), .art = aza_col_str(query, 2).length ? aza_put_text(arena, aza_col_str(query, 2)) : NULL};
+  aza_done(query);
+  return true;
+}
+
 bool stream_db_item(AzaDb *db, AzaArena *arena, StreamId id, StreamItem *item) {
   AzaStr text = stream_str(id);
   AzaStr yours = AZA_STR("stream:playlist:");
@@ -523,7 +536,7 @@ bool stream_library_with_isrc(StreamLibrary *lib, AzaArena *arena, const char *i
 
 static bool read_item(AzaDb *db, void *context) {
   One *one = context;
-  one->found = stream_db_item(db, one->arena, one->id, one->item);
+  one->found = stream_db_item(db, one->arena, one->id, one->item) || from_a_song(db, one->arena, one->id, one->item);
   return aza_db_good(db);
 }
 

@@ -61,7 +61,9 @@ static float cover_size(const Page *p) {
   if (on.wide) return clampf(fminf(on.page * .25f, on.h - dock_height() - 400), 180, 380);
   return has_record(p) ? on.w * .62f : on.w * .66f;
 }
-static float cover_top(void) { return on.wide ? 76 : on.top + 34; }
+static float cover_top(const Page *p) { return on.wide ? 78 : on.top + (p->it.kind == STREAM_PLAYLIST ? 50 : 34); }   // under a stack's top
+static const char *by_of(const Page *p) { return p->feed->page && p->feed->page->by.name && *p->feed->page->by.name ? p->feed->page->by.name : NULL; }
+static float to_actions(const Page *p) { return by_of(p) ? 84 : 66; }   // from the foot of its name
 static float column(void) { return on.wide ? 44 + cover_size(&(Page){}) * 1.46f + 20 : 0; }   // past the record
 static float text_width(void) { return (on.wide ? column() - 44 : on.w) - SIDE * 2; }
 static float left_edge(void) { return SIDE + (on.wide ? 22 : 0); }
@@ -119,7 +121,7 @@ static float notes(const Page *p, float x, float y, float alpha, bool draw) {
     at += 26;
   }
   if (problem) {
-    if (draw) az_text(x, at + 13, problem, within((TextStyle){.size = 13, .weight = 500, .color = fade(RGB(0xff6b61), alpha)}, w));
+    if (draw) az_text(x, at + 13, problem, within((TextStyle){.size = 13, .weight = 500, .color = fade(RED, alpha)}, w));
     at += 26;
   }
   if (page->description && *page->description && !of_artist(p)) {
@@ -139,7 +141,7 @@ static float notes(const Page *p, float x, float y, float alpha, bool draw) {
 
 static float head_end(const Page *p) {
   float t = title_size(p->it.title);
-  return cover_top() + cover_size(p) + 26 + paragraph(0, 0, text_width(), p->it.title, display(t, 1), t * 1.12f, false) + 56 + 66 + 8 + notes(p, 0, 0, 1, false);
+  return cover_top(p) + cover_size(p) + 26 + paragraph(0, 0, text_width(), p->it.title, display(t, 1), t * 1.12f, false) + to_actions(p) + 46 + notes(p, 0, 0, 1, false);
 }
 
 // ---- above its songs: a field, or what kind of things to show, or what is on its way
@@ -415,10 +417,9 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   }
   PUT(p ? AZ_MORE : AZ_SORT, H_MORE, p ? "More" : "Sort", false);
 #undef PUT
-  Color ink = p ? ink_of(cover(p->item.art, 0).color) : WHITE;
   float room_ = text_width() - 104 - 10, step = fminf(46, (room_ - 14) / fmaxf(n - 1, 1) - 1);
   x += 104 + 30;
-  for (int i = 0; i < n; i++) button(all[i].icon, x + i * step, y, 17, fade(all[i].lit ? ink : WHITE, .92f * alpha), all[i].what, all[i].name);
+  for (int i = 0; i < n; i++) button(all[i].icon, x + i * step, y, 17, fade(all[i].lit ? AMBER : WHITE, .92f * alpha), all[i].what, all[i].name);
 }
 
 void table_head(const Feed *f, float x, float y, float w, float alpha) {
@@ -441,34 +442,43 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
   int place = shelf_place(p->it.id);
   if (place >= 0 && !search_on() && p == pages) from = wall_spot(place);
   float shown = from.size;
-  float x = mix(from.x, left_edge() + size / 2, in), y = mix(from.y, cover_top() + size / 2 + up, in), s = mix(shown, size, in);
+  float x = mix(from.x, left_edge() + size / 2, in), y = mix(from.y, cover_top(p) + size / 2 + up, in), s = mix(shown, size, in);
   if (y + s < -40) {
     az_scene_skip();
     return;
   }
-  int scene = az_scene_begin(on.w, on.h, room(on.wide ? fmaxf(on.w, on.h) * 1.05f : 1500));
-  float thick = mix(fmaxf(3, shown * .03f), fmaxf(5, size * .016f), q);
+  if (of_artist(p)) {
+    az_scene_skip();
+    cover_round(it->art, x, y, s, 1);
+    if (in > .98f) az_hot((Rect){x - s / 2, y - s / 2, s, s}, H_SEE_COVER, 0, "See the picture");
+    return;
+  }
+  // The camera comes to stand in front of the two of them, so that they turn as one thing does.
+  Room r = room(mix(on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100, size * 3.4f, q));
+  r.before = (Vec2){(x + s * .16f - on.w / 2) * q, (on.h / 2 - y) * q};
+  int scene = az_scene_begin(on.w, on.h, r);
   Rect here_ = {x - s / 2, y - s / 2, s, s};
-  Pose pose = {.at = {x - on.w / 2, on.h / 2 - y, 90 * sinf(q * PI)}, .yaw = mix(from.yaw, has_record(p) ? .10f : .05f, in), .pitch = mix(from.pitch, 0, in)};
+  float turned = has_record(p) ? .46f * q : 0;
+  x -= s * (1 - cosf(turned)) * .62f;                         // turned, its left edge still stands where the words begin
+  Pose pose = {.at = {x - on.w / 2, on.h / 2 - y, 90 * sinf(q * PI)}, .yaw = mix(from.yaw, has_record(p) ? -.46f : -.10f, in), .pitch = mix(from.pitch, 0, in)};
   if (on.wide && in > .98f && over(here_)) {                  // it leans after the mouse here too
     pose.yaw += clampf((on.px - x) / s, -.6f, .6f) * .22f;
     pose.pitch += clampf((on.py - y) / s, -.6f, .6f) * .22f;
   }
-  Stood front = stand(it, pose, s, thick, 1);
+  Stood front = stand(it, pose, s, 1);
   float out = has_record(p) ? ease(in, .62f, 1.02f) : 0;
   if (out > .01f) {
     bool now;
     bool here = plays_from(p->it.id, &now);
-    Body b = *az_body_at(front.front);
-    float slide = front.size * .46f * out, under = thick * .5f + 2;
-    Vec3 at = {b.x.w + b.x.x * slide - b.z.x * under, b.y.w + b.x.y * slide - b.z.y * under, b.z.w + b.x.z * slide - b.z.z * under};
-    int r = record(it->art, (Pose){.at = at, .yaw = pose.yaw, .pitch = pose.pitch}, front.size * .97f, here ? record_turn() : -1.1f * out, feed_count(p->feed));
-    az_behind_body(r, front.front);
+    Disc d = {p->it.kind == STREAM_ALBUM ? p->it.id : 0, art_of(it), it->title, p->feed->page && p->feed->page->by.name ? p->feed->page->by.name : it->subtitle, feed_count(p->feed)};
+    record(front.front, &d, .47f * out, here ? record_turn() : -1.1f * out);
     if (now) on.moving = true;
   }
   az_scene_end();
   float k = ease(in, .3f, 1);
-  az_shadow((Rect){x - s / 2 + 6, y - s / 2 + 18, s * 1.0f, s * .98f}, 6, 30, fade(BLACK, .50f * k));
+  float seen_ = s * cosf(turned), disc = s * .957f * out;
+  az_shadow((Rect){x - seen_ / 2 + 8, y - s / 2 + 24, seen_ - 8, s * .94f}, 8, 34, fade(BLACK, .42f * k));
+  if (disc > 1) az_shadow((Rect){x + seen_ * .47f - disc / 2 + 6, y - disc / 2 + 16, disc, disc}, disc / 2, 30, fade(BLACK, .34f * k));
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
   if (in > .98f) az_hot(here_, H_SEE_COVER, 0, "See the cover");
 }
@@ -488,10 +498,15 @@ static void draw_releases(const Page *p, float x, float y0, float alpha) {
     bool lit = over((Rect){cx - size / 2, cy - size / 2, size, size});
     float back = pressed(H_RELEASE, i) ? 30 : lit ? -20 : 0;
     Pose q = {.at = {cx - on.w / 2, on.h / 2 - cy, -back}, .yaw = lit ? clampf((on.px - cx) / size, -.5f, .5f) * .4f : 0, .pitch = lit ? clampf((on.py - cy) / size, -.5f, .5f) * .4f : 0};
-    stand(release(p, i), q, size, fmaxf(4, size * .03f), 1);
+    if (release(p, i)->kind != STREAM_ARTIST) stand(release(p, i), q, size, 1);
   }
   az_scene_end();
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, alpha);
+  for (int i = first; i < n; i++) {
+    float cy = y0 + top_ + i / c * step + size / 2;
+    if (cy - size / 2 > on.h) break;
+    if (release(p, i)->kind == STREAM_ARTIST) cover_round(release(p, i)->art, x + size / 2 + i % c * (size + 16), cy, size, alpha);
+  }
   if (!grid_only(p)) az_text(x, y0 + 36, "Albums", display(19, alpha));
   if (top_ > 90) pills(RELEASES, 4, kinds(p), p->feed->part, x - 6, y0 + 50, alpha);
   for (int i = first; i < n; i++) {
@@ -552,16 +567,16 @@ void page_draw(int i) {
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
   az_hot((Rect){0, 0, on.w, on.h}, H_NONE, 0, NULL);
   Cover c = cover(it.art, 0);
-  float deep_ = on.wide ? on.h : cover_top() + cover_size(p) * 1.75f;
+  float deep_ = on.wide ? on.h : cover_top(p) + cover_size(p) * 1.75f;
   if (c.layer >= 0 && up > -deep_) az_wash((Rect){0, on.wide ? 0 : up, on.w, deep_}, c.layer, c.color, .5f, fade(RGB(0x787878), dark * c.in), 1, NULL);
 
   float foot = on.h - dock_height(), size = title_size(it.title), left = left_edge();
-  float text_w = text_width(), y = cover_top() + cover_size(p) + 26 + size + (on.wide ? 0 : up) + slide;
+  float text_w = text_width(), y = cover_top(p) + cover_size(p) + 26 + size + (on.wide ? 0 : up) + slide;
   draw_cover(p, &it, in, on.wide ? 0 : up);
   if (on.wide) az_clip((Rect){0, 0, column(), foot});
   if (y > -260) {
     y += paragraph(left, y, text_w, it.title, display(size, v), size * 1.12f, true) - size * 1.12f;
-    const char *by = page && page->by.name && *page->by.name ? page->by.name : NULL;
+    const char *by = by_of(p);
     float w = 0;
     if (by) {
       w = az_text(left, y + 26, by, within(type(16.5f, 560, .92f * v), text_w));
@@ -569,8 +584,8 @@ void page_draw(int i) {
     }
     const char *detail = page ? page->detail : it.subtitle;
     if (detail) az_text(left, y + (by ? 46 : 26), detail, within(type(14, 430, .52f * v), text_w));
-    if (feed_count(p->feed) || *p->feed->find || (page && page->yours)) head_actions(p->feed, left, y + 84, v);
-    notes(p, left, y + 120, v, true);
+    if (feed_count(p->feed) || *p->feed->find || (page && page->yours)) head_actions(p->feed, left, y + to_actions(p), v);
+    notes(p, left, y + to_actions(p) + 36, v, true);
   }
   if (on.wide) az_unclip();
 
@@ -593,7 +608,6 @@ void page_draw(int i) {
       float ty = (stays ? 60 : fmaxf(60 + up, 34)) + band_height(p) + 16;
       if (stays || ty > 60) table_head(p->feed, x, ty, w, v);
     }
-    button(AZ_LEFT, 100, 26, 16, fade(WHITE, v), H_BACK, "Back");
   } else {
     draw_band(p, side, w - side * 2, y0 - band_height(p), v);
     draw_songs(p, 0, on.w, y0, 0, foot, v);
@@ -601,7 +615,7 @@ void page_draw(int i) {
     about(p, SIDE, on.w - SIDE * 2, below + releases_height(p), v, true);
     draw_nothing(p, 0, on.w, y0, v);
     // Its name goes with you once it has left the screen.
-    float gone = ease(p->scroll.at, cover_top() + cover_size(p) - on.top - 30, cover_top() + cover_size(p) + 40 - on.top) * v;
+    float gone = ease(p->scroll.at, cover_top(p) + cover_size(p) - on.top - 30, cover_top(p) + cover_size(p) + 40 - on.top) * v;
     if (p->scroll.at > 4) {
       Rect strip = {0, 0, on.w, on.top + 58};
       az_behind(strip);
@@ -660,7 +674,7 @@ void seen_cover_draw(void) {
   az_hot((Rect){0, 0, on.w, on.h}, H_COVER_AWAY, 0, "Close");
   if (on.wide && on.px >= 0) lean_x = (on.px / on.w - .5f) * .5f * q, lean_y = (on.py / on.h - .5f) * .4f * q;
   int scene = az_scene_begin(on.w, on.h, room(fmaxf(on.w, on.h) * 1.3f));
-  sleeve(seen.art, (Pose){.at = {mix(seen.from.x, on.w / 2, in) - on.w / 2, on.h / 2 - mix(seen.from.y, on.h / 2, in), 0}, .yaw = seen.yaw.at + lean_x, .pitch = seen.pitch.at + lean_y}, s, fmaxf(5, s * .016f), 1);
+  sleeve(seen.art, (Pose){.at = {mix(seen.from.x, on.w / 2, in) - on.w / 2, on.h / 2 - mix(seen.from.y, on.h / 2, in), 0}, .yaw = seen.yaw.at + lean_x, .pitch = seen.pitch.at + lean_y}, s, 1);
   az_scene_end();
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
 }
@@ -735,7 +749,7 @@ void page_wheel(AzWheel how, float dy) {
 const StreamItem *page_release_item(int n) { return top() ? release(top(), n) : NULL; }
 Spot page_cover_spot(void) {
   float s = cover_size(top());
-  return (Spot){.x = left_edge() + s / 2, .y = cover_top() + s / 2 - (on.wide ? 0 : top()->scroll.at), .size = s};
+  return (Spot){.x = left_edge() + s / 2, .y = cover_top(top()) + s / 2 - (on.wide ? 0 : top()->scroll.at), .size = s};
 }
 const char *page_art(void) {
   const StreamPage *g = top() ? top()->feed->page : NULL;

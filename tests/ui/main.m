@@ -5,6 +5,7 @@
 //   main window           how steadily frames come in a window, which nobody sees
 //   main play N           N random things a person could do, for the sanitizers to watch
 #import "view.h"
+#import "pictures.h"
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -29,6 +30,7 @@ static void picture(const char *art, int layer) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ picture_now(a.UTF8String, layer); });
 }
 static void picture_now(const char *art, int layer) {
+  CGImageRef made = gpu ? az_printed(@(art), layer >= AZ_FULL ? AZ_GREAT : layer >= AZ_SMALL ? AZ_THUMB : AZ_COVER) : NULL;
   NSString *path = [covers stringByAppendingPathComponent:strcmp(art, "me") ? @(art) : @"9.jpg"];
   if (!gpu) {
     Color c = {.3f, .5f, .7f, 1};
@@ -36,7 +38,7 @@ static void picture_now(const char *art, int layer) {
     return;
   }
   CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
-  CGImageRef image = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL;
+  CGImageRef image = made ?: s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL;
   if (s) CFRelease(s);
   if (!image) return ui_pictured(layer, art, NULL);
   __block Color color;
@@ -361,6 +363,19 @@ static void shots(void) {
   }
 }
 
+// The records of what was pressed in a colour.
+static void records(void) {
+  static const int which[] = {0, 1, 2, 11, 12, 15, 16, 17, 20, 22, 25, 27};
+  screen(true, 1200, 760, 2);
+  for (int i = 0; i < 12; i++) {
+    fake_play(which[i], 1, 30000);
+    look();
+    ui_player(0);
+    run(1.5);
+    settled([NSString stringWithFormat:@"r%02d", i]);
+  }
+}
+
 // What moves, every few hundredths of a second.
 static void film(NSString *name, double each, int n) {
   for (int i = 0; i < n; i++) {
@@ -612,6 +627,9 @@ int main(int argc, char **argv) {
     } else if (argc > 2 && !strcmp(argv[1], "shots")) {
       out = @(argv[2]);
       shots();
+    } else if (argc > 2 && !strcmp(argv[1], "records")) {
+      out = @(argv[2]);
+      records();
     } else if (argc > 1 && !strcmp(argv[1], "window")) window();
     else benches();
   }

@@ -10,6 +10,8 @@
 #include <time.h>
 
 #define PI 3.14159265f
+#define AMBER RGB(0xffb224)   // the one colour of the app's own: what is on, what plays, how far it is
+#define RED RGB(0xff453a)     // what can't be undone
 
 static inline float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static inline float mix(float a, float b, float t) { return a + (b - a) * t; }
@@ -45,7 +47,6 @@ void clock_text(char out[16], float seconds);
 float paragraph(float x, float y, float w, const char *s, TextStyle t, float step, bool draw);   // gives back its height
 float crawl(float x, float baseline, float w, const char *s, TextStyle t);   // one line; goes by if it is too long
 void paragraph_lit(float x, float y, float w, const char *s, TextStyle t, float step, float lit);
-Color ink_of(Color cover);                                    // a cover's colour, bright enough to read on black
 
 // ---- covers: asked for when first drawn, kept while there is room, the longest unseen going first
 typedef struct {
@@ -55,6 +56,7 @@ typedef struct {
 } Cover;
 Cover cover(const char *art, float points);
 void cover_soon(const char *art, float points);               // it will be wanted
+void cover_round(const char *art, float x, float y, float size, float alpha);   // an artist
 void cover_flat(Rect r, float radius, const char *art, float alpha, AzIcon none);
 void covers_frame(void);
 void covers_forget(void);
@@ -62,10 +64,22 @@ void cover_again(const char *art);                            // it is another p
 
 // ---- real things
 Room room(float distance);
-int sleeve(const char *art, Pose p, float size, float thick, float light);
-typedef struct { int front; float size; Vec3 at; } Stood;     // the body in front, how big it is, and where
-Stood stand(const StreamItem *it, Pose p, float size, float thick, float light);   // a playlist is a stack: what was added last looks out behind it
-int record(const char *art, Pose p, float size, float turn, int songs);
+int sleeve(const char *art, Pose p, float size, float light);
+typedef struct { int front; float size; } Stood;              // the body in front, and how big it is
+Stood stand(const StreamItem *it, Pose p, float size, float light);   // a playlist is a stack: what was added last looks out behind it
+const char *art_of(const StreamItem *it);                     // its picture, or plain card with its name
+
+typedef struct {
+  const char *album;       // "spotify:album:…"
+  Vinyl how;
+  uint32_t one, two, three;
+  const char *label;       // "rrggbb rrggbb": paper and ink; "@name": a picture of it; NULL: not known
+} Pressing;
+typedef struct { StreamId album; const char *art, *title, *by; int songs; } Disc;
+const Pressing *pressing_of(StreamId album);
+const char *label_of(const Disc *d, const Pressing *made);
+Color label_color(const Disc *d, const Pressing *made);
+int record(int front, const Disc *d, float out, float turn);  // out of the middle of that sleeve
 void mirror_from(int first_body, float floor, float reach, float strength);        // everything since that body
 int next_body(void);
 
@@ -300,4 +314,6 @@ void name_playlist(StreamId rename, const StreamList *songs, bool import);
 void hold(AzHot h);                                           // the choices for what a finger rests on
 void say(const char *text);                                   // for a moment, near the foot
 void answered(void *context, const StreamAnswer *a);          // a `done` that says what went wrong
+void open_album_of(const StreamTrack *t);
+void open_artist(StreamId id, const char *name);
 void open_thing(const StreamItem *it);                        // from anywhere: its page

@@ -48,6 +48,10 @@ targets:
         "-musicFolder $(SRCROOT)/tests/library/Music": true
     sources:
       - path: Shared
+        excludes: [Pressings]
+      - path: Shared/Pressings
+        type: folder
+        buildPhase: resources
       - path: iOS
       # The core: C, on protocol's.
       - path: core
@@ -130,6 +134,10 @@ targets:
     platform: macOS
     sources:
       - path: Shared
+        excludes: [Pressings]
+      - path: Shared/Pressings
+        type: folder
+        buildPhase: resources
       - path: macOS
       # The core: C, on protocol's.
       - path: core

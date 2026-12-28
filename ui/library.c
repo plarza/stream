@@ -180,8 +180,8 @@ float row_height(RowLook look) { return look == ROW_EPISODE ? 116 : look == ROW_
 
 RowLook row_look(const Feed *f, float w) {
   if (podcast(f)) return ROW_EPISODE;
-  if (f->page && f->page->item.kind == STREAM_ALBUM) return ROW_NUMBER;
-  if (f->page && f->page->item.kind == STREAM_ARTIST) return ROW_COVER;
+  if (stream_kind_of(f->id) == STREAM_ALBUM) return ROW_NUMBER;
+  if (stream_kind_of(f->id) == STREAM_ARTIST) return ROW_COVER;
   return on.wide && w > 620 ? ROW_TABLE : ROW_COVER;
 }
 
@@ -339,7 +339,7 @@ bool swipe_step(float dt) {
 float swipe_draw(int what, int n, Rect r) {
   if (swipe.n != n || abs(swipe.what) != what || fabsf(swipe.at) < .5f) return 0;
   bool far = fabsf(swipe.at) > FAR, next = swipe.at > 0;
-  Color c = next ? WHITE : RGB(0xff453a);
+  Color c = next ? WHITE : RED;
   Rect box = {next ? r.x + 6 : r.x + r.w + swipe.at + 6, r.y + 3, fabsf(swipe.at) - 12, r.h - 6};
   if (box.w < 4) return swipe.at;
   az_fill(box, fminf(14, box.w / 2), fade(c, far ? 1 : .22f));
@@ -401,7 +401,7 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   bool begun = e->resume_ms && !e->played;
   snprintf(left, sizeof left, begun ? "%s left" : "%s", long_);
   snprintf(line, sizeof line, "%s  ·  %s", when, e->played ? "Played" : left);
-  Color ink = heard_ ? ink_of(cover(t->art, 0).color) : WHITE;
+  Color ink = heard_ ? AMBER : WHITE;
   if (playing) dancing(x + 7, y + 20, fade(ink, alpha), true);
   float lx = playing ? x + 24 : x, wide = az_text(lx, y + 24, line, type(12.5f, 480, .50f * alpha));
   if (begun) {
@@ -439,9 +439,9 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   bool heard = p && p->track && p->track->id == t->id, playing = heard && p->status == STREAM_PLAYING;
   stream_release(p);
   bool lit = over(r), down = pressed(H_ROW, i);
-  if (row_picked(f, i)) az_fill((Rect){x + 4, r.y, w - 8, h}, 0, fade(WHITE, .17f * alpha));
+  if (row_picked(f, i)) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, h / 2, fade(WHITE, .17f * alpha));
   else if (lit || down) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, 10, fade(WHITE, (down ? .11f : .065f) * alpha));
-  Color ink = heard ? ink_of(cover(t->art, 0).color) : WHITE;
+  Color ink = heard ? AMBER : WHITE;
   float left = x + 20, right = x + w - 20, title = heard ? 640 : 480;
   char text[24];
 

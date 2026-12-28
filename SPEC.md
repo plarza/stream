@@ -7,7 +7,7 @@ own audio files as one library. Built for one user and sideloaded, never shipped
 - Name: **Stream** (App Store: azaStream)
 - Bundle ID: `network.aza.stream`
 - Platforms: iOS 27+, macOS 27+
-- Appearance: black
+- Appearance: black, with one colour of its own, a warm amber (`AMBER` in `ui/app.h`): what is on, what plays, how far it is. Never a cover's colour, never pink
 
 ## Architecture
 
@@ -257,15 +257,17 @@ No tabs, sidebars or menus of sections. No text that only explains or fills a ga
 | | |
 |---|---|
 | Library | The same wall as on iPhone. The cover under the mouse comes forward, leans after it, says its name and can be played; a pinch, or the window's width, sets how many there are |
-| Page | Its cover on the left, its songs on the right, a back arrow. Nothing is dragged down. ⇧ and ⌘ pick songs, to copy, cut, paste, delete or right-click together |
+| Page | Its cover on the left, its songs on the right, Esc goes back. Nothing is dragged down. ⇧ and ⌘ pick songs, to copy, cut, paste, delete or right-click together |
 | Player | The cover and its record alone on the floor, or in colours that move with the music |
 | Beside | Lyrics or the queue next to any page, from the bar |
 | Bar | Also volume, AirPlay and the artists' names |
 | Menu bar | What plays, its place and its buttons; closing the window keeps music playing |
-| Settings | A panel with back and close |
+| Settings | The whole window, on glass over the library; a page opens beside the one it came from |
 | Keys | Arrows and Return on the wall, Space pauses, Esc or ⌘[ goes back, ⌘F ⌘K search, ⌘, ⌘N ⌘I ⌘R ⌘L ⌘U, ⌘arrows skip and set the volume, ⌘+ ⌘- ⌘0 zoom |
 
-Glass only where something floats over the page: the search field and the bar.
+Glass only where something floats over the page: the search field, the bar, menus and settings, always dark enough to read on (`az_panel`). Whatever is long and low is a capsule: the engine sees to it.
+
+Records are records: a jacket of folded card with the disc between its two sheets, which comes out of it on a page and in the player, not in the library. How the most played ones were really pressed, and photographs of their labels, are in `ui/pressings.h` and `Shared/Pressings`; the rest are black with a printed label. Artists are flat circles.
 
 ## System integration
 

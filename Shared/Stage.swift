@@ -141,6 +141,12 @@ final class Stage {
             az_gpu_picture(gpu, layer, image) { @Sendable color in done(art, layer, color) }
         }
         if art == "me", let mine { return DispatchQueue.global(qos: .userInitiated).async { show(mine) } }
+        // What no one photographed is printed here; a real label comes with the app.
+        if let made = az_printed(art, Int32(side)) { return DispatchQueue.global(qos: .userInitiated).async { show(made) } }
+        if art.hasPrefix("press:") {
+            let file = Bundle.main.url(forResource: String(art.dropFirst(6)), withExtension: "webp", subdirectory: "Pressings")
+            return az_picture_get([file?.path ?? ""], Int32(side)) { @Sendable in show($0) }
+        }
         let whole = { @Sendable in az_picture_get(places(art, large: !small), Int32(side)) { @Sendable in show($0) } }
         guard !small, let four = four(art) else { return whole() }
         let parts = Parts(), all = DispatchGroup()

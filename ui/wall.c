@@ -17,9 +17,9 @@ static float most(void) { return on.wide ? 14 : 6; }
 
 static Spot in_columns(int i, int n) {
   float gap = on.wide ? clampf(34 - n, 18, 28) : n == 1 ? 0 : 13 - n, room_ = on.page - margin() * 2;
-  float size = n == 1 ? on.page * .78f : (room_ - gap * (n - 1)) / n, step_y = on.wide ? size + gap + 18 : n == 1 ? size + 88 : size + gap + 5;
+  float size = n == 1 ? on.page * .78f : (room_ - gap * (n - 1)) / n, step_y = on.wide ? size * 1.03f + gap + 32 : n == 1 ? size * 1.04f + 88 : size * 1.05f + gap + 2;   // a stack looks out over its front
   float x = n == 1 ? on.page / 2 : margin() + size / 2 + (i % n) * (size + gap);
-  return (Spot){.x = x, .y = head_height() + (on.wide ? 16 : 10) + size / 2 + (i / n) * step_y, .size = size};
+  return (Spot){.x = x, .y = head_height() + (on.wide ? 14 : 6) + size * .09f + size / 2 + (i / n) * step_y, .size = size};
 }
 
 // Where one stands on the wall before it is scrolled. Between two sizes it is on its way from one to the other.
@@ -81,7 +81,7 @@ static void beat(float x, float y, float r, StreamId id) {    // a small round b
 void wall_draw(float leaving, StreamId hole) {
   int n;
   const StreamItem *all = shelf(&n);
-  float back = -340 * leaving, t = columns.at - floorf(columns.at), size = place(0).size, thick = fmaxf(3, size * .05f);
+  float back = -340 * leaving, t = columns.at - floorf(columns.at), size = place(0).size;
   bool still = leaving < .01f;
   int scene = az_scene_begin(on.w, on.h, room(on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100));
   for (int i = 0; i < n; i++) {
@@ -89,33 +89,21 @@ void wall_draw(float leaving, StreamId hole) {
     if (s.y > on.h + s.size * 1.6f) break;
     if (all[i].id == hole || s.y < -s.size * 1.6f) continue;
     if (s.y > on.h + s.size * .6f || s.y < -s.size * .6f) {   // just out of sight: its cover is fetched before it is seen
-      cover_soon(all[i].art && *all[i].art ? all[i].art : newest_in(all[i].id)[0], s.size);
+      cover_soon(art_of(all + i), s.size);
       continue;
     }
-    float up = i < 1024 ? raised[i] : 0;
-    bool here = plays_from(all[i].id, NULL);
-    Pose p = stands(i, s, back, t);
-    Stood stood = stand(all + i, p, s.size, thick, 1 - (on.wide ? .30f : .62f) * away_at(s.y));
-    // What plays has its record a little out, and further under the mouse, as any has.
-    float out = on.wide && all[i].kind != STREAM_ARTIST ? fmaxf(here ? .10f : 0, .30f * ease(up, .2f, 1)) : 0;
-    if (out > .01f) {
-      Body b = *az_body_at(stood.front);
-      float slide = stood.size * out, under = thick * .5f + 1.5f;
-      Vec3 at = {b.x.w + b.x.x * slide - b.z.x * under, b.y.w + b.x.y * slide - b.z.y * under, b.z.w + b.x.z * slide - b.z.z * under};
-      int r = record(all[i].art && *all[i].art ? all[i].art : newest_in(all[i].id)[0], (Pose){.at = at, .yaw = p.yaw, .pitch = p.pitch}, stood.size * .96f, here ? record_turn() : -1.1f, 11);
-      az_behind_body(r, stood.front);
-    }
+    if (all[i].kind != STREAM_ARTIST) stand(all + i, stands(i, s, back, t), s.size, 1 - (on.wide ? .30f : .62f) * away_at(s.y));
     if (still) az_hot((Rect){s.x - s.size / 2 - 4, s.y - s.size / 2 - 4, s.size + 8, s.size + 8}, H_ITEM, i, kept(all[i].title));
   }
   az_scene_end();
-  az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1 - ease(leaving, .05f, .9f));
-
-  for (int i = 0; i < n && leaving < .4f; i++) {             // an album without a picture says what it is, as a plain sleeve does
-    if (all[i].kind == STREAM_PLAYLIST || (all[i].art && *all[i].art) || all[i].id == hole) continue;
+  float here = 1 - ease(leaving, .05f, .9f);
+  az_scene_image((Rect){0, 0, on.w, on.h}, scene, here);
+  for (int i = 0; i < n && here > 0; i++) {                   // an artist isn't a record: only a picture of them, and flat
+    if (all[i].kind != STREAM_ARTIST || all[i].id == hole) continue;
     Spot s = wall_spot(i);
-    if (s.y < -s.size || s.y > on.h + s.size || s.size < 60) continue;
-    float type_ = clampf(s.size * .10f, 10, 26), a = (1 - ease(leaving, 0, .4f)) * (1 - away_at(s.y));
-    paragraph(s.x - s.size * .40f, s.y - s.size * .40f + type_, s.size * .8f, all[i].title, display(type_, .92f * a), type_ * 1.15f, true);
+    if (s.y < -s.size || s.y > on.h + s.size) continue;
+    float k = 1 + (i < 1024 ? raised[i] : 0) * .03f - (i == pressed_at ? press.at * .05f : 0);
+    cover_round(all[i].art, s.x, s.y, s.size * k, here * (1 - .62f * away_at(s.y)));
   }
 
   if (on.wide && still)                                       // its name under it, and what plays it on it

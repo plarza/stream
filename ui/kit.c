@@ -130,15 +130,6 @@ float crawl(float x, float y, float w, const char *s, TextStyle t) {
   return w;
 }
 
-Color ink_of(Color c) {
-  float most = fmaxf(c.r, fmaxf(c.g, c.b)), least = fminf(c.r, fminf(c.g, c.b));
-  if (most < .08f || most - least < .10f) return WHITE;       // a grey cover has nothing to say
-  float k = 1 / most;                                         // as bright as it goes
-  c = (Color){c.r * k, c.g * k, c.b * k, 1};
-  float light = .2126f * c.r + .7152f * c.g + .0722f * c.b, white = clampf((.62f - light) / (1 - light + .001f), 0, 1);
-  return (Color){mix(c.r, 1, white), mix(c.g, 1, white), mix(c.b, 1, white), 1};
-}
-
 // ---- covers
 
 // Three sizes of each, by how many pixels it is seen at. The next smaller one stands in for a large one that is on its way.
@@ -240,6 +231,8 @@ void cover_flat(Rect r, float radius, const char *art, float alpha, AzIcon none)
   az_stroke(r, radius, .5f, fade(WHITE, .10f * alpha));       // a black cover still has an edge
 }
 
+void cover_round(const char *art, float x, float y, float size, float alpha) { cover_flat((Rect){x - size / 2, y - size / 2, size, size}, size / 2, art, alpha, AZ_PERSON); }
+
 // ---- the real things
 
 Room room(float distance) { return (Room){.distance = distance, .light = 1, .sway = on.sway}; }
@@ -256,10 +249,14 @@ static Color card(StreamId id) {
 static int bodies;
 int next_body(void) { return bodies; }
 
-int sleeve(const char *art, Pose p, float size, float thick, float light) {
+// Two sheets of card, folded: about a hundredth as thick as it is wide.
+static float card_thick(float size) { return fmaxf(1.8f, size * .014f); }
+
+int sleeve(const char *art, Pose p, float size, float light) {
   Cover c = cover(art, size);
-  Color side = {c.color.r * .8f, c.color.g * .8f, c.color.b * .8f, c.in};
-  int b = az_body(SLEEVE, p, (Vec3){size / 2, size / 2, thick / 2}, fminf(thick * .45f, size * .006f), side, c.layer);
+  float thick = card_thick(size);
+  Color side = {c.color.r * .86f, c.color.g * .86f, c.color.b * .86f, c.in};
+  int b = az_body(SLEEVE, p, (Vec3){size / 2, size / 2, thick / 2}, fminf(thick * .32f, size * .005f), side, c.layer);
   az_body_at(b)->shade.x = light;
   bodies = b + 1;
   return b;
@@ -269,45 +266,68 @@ static Vec3 beside(const Body *b, float x, float y, float z) {   // a place told
   return (Vec3){b->x.w + b->x.x * x + b->y.x * y + b->z.x * z, b->y.w + b->x.y * x + b->y.y * y + b->z.y * z, b->z.w + b->x.z * x + b->y.z * y + b->z.z * z};
 }
 
-static void blank(int body, StreamId id) {
-  Color c = card(id);
-  az_body_at(body)->side = (Color){powf(c.r, 2.2f), powf(c.g, 2.2f), powf(c.b, 2.2f), 1};
+// Without a picture of its own a thing is a sleeve of plain card; an album's has its name printed on it.
+const char *art_of(const StreamItem *it) {
+  if (it->art && *it->art) return it->art;
+  if (it->kind == STREAM_PLAYLIST) {
+    const char *first = newest_in(it->id)[0];
+    if (first && *first) return first;
+  }
+  static char name[8][512];
+  static int at;
+  char *n = name[at = (at + 1) % 8];
+  Color c = card(it->id);
+  bool album = it->kind != STREAM_PLAYLIST;
+  snprintf(n, sizeof *name, "card:%02x%02x%02x:%s%s%s", (int)(c.r * 255), (int)(c.g * 255), (int)(c.b * 255), album ? it->title : "", album ? "\t" : "", album ? it->subtitle : "");
+  return n;
 }
 
-Stood stand(const StreamItem *it, Pose p, float size, float thick, float light) {
-  if (it->kind != STREAM_PLAYLIST) {
-    int b = sleeve(it->art, p, size, thick, light);
-    if (!it->art || !*it->art) blank(b, it->id);
-    return (Stood){b, size, p.at};
-  }
-  // The whole pile is as big as an album is.
+// Every front is as big and stands as high as any other. A playlist's newest albums look out over the top of it.
+Stood stand(const StreamItem *it, Pose p, float size, float light) {
+  const char *art = art_of(it);
+  int front = sleeve(art, p, size, light), last = front;
+  if (it->kind != STREAM_PLAYLIST) return (Stood){front, size};
   const char *const *behind = newest_in(it->id);
-  float s = size * .86f, step = size * .047f;
-  p.at.y -= (size - s) / 2;
-  const char *front_art = it->art && *it->art ? it->art : behind[0];
-  int front = sleeve(front_art, p, s, thick, light), last = front;
-  if (!front_art || !*front_art) blank(front, it->id);
   Body body = *az_body_at(front);
+  float step = size * .036f, apart = card_thick(size) + size * .016f;
   int back = 0;
   for (int i = 0; behind[i] && back < 3; i++) {
-    if (front_art && !strcmp(behind[i], front_art)) continue;
+    if (!strcmp(behind[i], art)) continue;
     back++;
-    float k = 1 - .05f * back, lean = (stream_id(behind[i]) & 1 ? 1 : -1) * .010f * back;
-    Pose q = {beside(&body, (stream_id(behind[i]) & 2 ? 1 : -1) * s * .006f, step * back + s * (1 - k) / 2, -(thick + 5) * back), p.yaw, p.pitch, p.roll + lean};
-    int b = sleeve(behind[i], q, s * k, thick, light * (1 - .10f * back));
+    float k = 1 - .035f * back, lean = (stream_id(behind[i]) & 1 ? 1 : -1) * .006f * back;
+    Pose q = {beside(&body, (stream_id(behind[i]) & 2 ? 1 : -1) * size * .004f, step * back + size * (1 - k) / 2, -apart * back), p.yaw, p.pitch, p.roll + lean};
+    int b = sleeve(behind[i], q, size * k, light * (1 - .10f * back));
     az_behind_body(b, last);
     last = b;
   }
-  return (Stood){front, s, p.at};
+  return (Stood){front, size};
 }
 
-int record(const char *art, Pose p, float size, float turn, int songs) {
-  Cover c = cover(art, 0);
-  int b = az_body(RECORD, p, (Vec3){size / 2, size / 2, 1.1f}, .8f, (Color){c.color.r, c.color.g, c.color.b, c.in}, c.layer);
+// Out of the middle of its sleeve, between the two sheets of card, by `out` of its width.
+int record(int front, const Disc *d, float out, float turn) {
+  Body j = *az_body_at(front);
+  float size = j.half.x * 2, wide = size * .957f, share = d->songs > 18 ? 18 : d->songs;
+  const Pressing *made = pressing_of(d->album);
+  const char *label = label_of(d, made);
+  Cover c = cover(label, wide * .33f);
+  Color base = label_color(d, made);
+  int b = az_body(RECORD, (Pose){.at = beside(&j, size * out, 0, 0)}, (Vec3){wide / 2, wide / 2, fminf(j.half.z * .42f, 1.2f)}, fminf(j.half.z * .3f, .8f), (Color){base.r, base.g, base.b, c.in}, c.layer);
   Body *r = az_body_at(b);
+  float x = r->x.w, y = r->y.w, z = r->z.w;
+  r->x = j.x, r->y = j.y, r->z = j.z;                         // it lies as the sleeve does
+  r->x.w = x, r->y.w = y, r->z.w = z;
   r->turn = (Vec4){cosf(turn), sinf(turn), 0, 0};
-  int n = songs / 2 > 9 ? 9 : songs / 2;                      // a side's worth
-  for (int i = 0; i < n - 1; i++) r->gaps[i] = (i + 1.f) / n + .018f * sinf(i * 5.f + songs);
+  r->id[2] |= LABEL;
+  if (made) {
+    az_vinyl(b, made->how, made->one, made->two, made->three);
+    if (made->how == VINYL_PICTURE) {
+      Cover whole = cover(d->art, wide);
+      if (whole.layer >= 0) r->id[1] = whole.layer, r->id[2] &= ~(uint32_t)BLANK, r->side.a = whole.in;
+    }
+  }
+  int n = (int)share / 2;                                     // a side's worth
+  for (int i = 0; i < n - 1 && i < 8; i++) r->gaps[i] = (i + 1.f) / n + .018f * sinf(i * 5.f + d->songs);
+  az_behind_body(b, front);
   bodies = b + 1;
   return b;
 }

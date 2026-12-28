@@ -231,20 +231,20 @@ static void draw_rows(float alpha) {
     StreamItem it = *search_item(i);
     if (it.kind == STREAM_ARTIST) continue;
     float y = y0 + row_y(i) + h / 2, size = 54;
-    stand(&it, (Pose){.at = {left + 16 + size / 2 - on.w / 2 + (swipe.what == H_FOUND && swipe.n == i ? swipe.at : 0), on.h / 2 - y, 0}, .yaw = .30f}, size, 4, 1);
+    stand(&it, (Pose){.at = {left + 16 + size / 2 - on.w / 2 + (swipe.what == H_FOUND && swipe.n == i ? swipe.at : 0), on.h / 2 - y, 0}, .yaw = .30f}, size, 1);
   }
   az_scene_end();
   for (int i = first; i < last; i++) {
     StreamItem it = *search_item(i);
     float y = y0 + row_y(i), m = y + h / 2, x = left + 88, right = left + w - 20;
-    Rect r = {left + (on.wide ? 0 : 6), y + 2, w - (on.wide ? 0 : 12), h - 4};
+    Rect r = {left + (on.wide ? -10 : 3), y + 2, w - (on.wide ? -20 : 6), h - 4};
     if (pressed(H_FOUND, i) || i == keyed) az_fill(r, 14, fade(WHITE, .11f * alpha));
     else if (over(r)) az_fill(r, 14, fade(WHITE, .06f * alpha));
     if (it.kind == STREAM_TRACK) x += swipe_draw(H_FOUND, i, r);
     if (it.kind == STREAM_ARTIST) cover_flat((Rect){left + 16, m - 27, 54, 54}, 27, it.art, alpha, AZ_PERSON);
     bool heard = p && p->track && p->track->id == it.id;
     TextStyle name = type(16.5f, 560, alpha);
-    if (heard) name.color = fade(ink_of(cover(it.art, 0).color), alpha);
+    if (heard) name.color = fade(AMBER, alpha);
     char text[256];
     under(text, &it);
     if (in_history()) {
@@ -326,8 +326,7 @@ void head_draw(float alpha) {
   float w = on.wide ? mix(300, 520, open) : on.w - 32 - h - 10;
   Rect r = {on.wide ? on.page / 2 - w / 2 : 16, y, w, h};
   bool typing = az_typing_is("search");
-  az_glass(r, h / 2, (Glass){.kind = GLASS_DARK});
-  az_fill(r, h / 2, fade(BLACK, .30f * alpha));
+  az_panel(r, h / 2, alpha);
   float m = y + h / 2, x = r.x + h * .5f;
   az_icon(AZ_SEARCH, x + 2, m, on.wide ? 13 : 16, fade(WHITE, (typing ? .95f : .60f) * alpha));
   TextStyle t = type(on.wide ? 14.5f : 16.5f, 480, (*query ? 1 : .46f) * alpha);
@@ -343,7 +342,7 @@ void head_draw(float alpha) {
   Cover c = cover("me", h);
   if (c.layer >= 0) az_image(me, h / 2, c.layer, alpha * c.in);
   else {
-    az_glass(me, h / 2, (Glass){.kind = GLASS_DARK});
+    az_panel(me, h / 2, alpha);
     az_icon(AZ_PERSON, me.x + h / 2, m, h * .40f, fade(WHITE, .8f * alpha));
   }
   az_stroke(me, h / 2, over(me) ? 1.5f : .5f, fade(WHITE, (over(me) ? .5f : .18f) * alpha));
