@@ -290,6 +290,14 @@ static void downloads_move_with_their_folder_and_leave_none_behind(void) {
   char *root = stream_downloads_folder(p.phone->core);
   stream_library_set(p.phone->core->lib, "downloads.leaving", root);
   stream_library_set(p.phone->core->lib, "downloads.folder", to);
+  // First to where nothing can be put: they stay, and it isn't forgotten.
+  CHECK(aza_make_folders(in_dir(p.phone, "elsewhere"), NULL) && chmod(in_dir(p.phone, "elsewhere"), 0500) == 0);
+  device_again(p.phone);
+  for (int i = 0; i < 16; i++) aza_sleep(NULL, 16);
+  char *still = stream_library_get(p.phone->core->lib, "downloads.leaving");
+  CHECK(aza_exists(from) && still && strcmp(still, root) == 0);
+  free(still);
+  chmod(in_dir(p.phone, "elsewhere"), 0700);
   free(root);
   device_again(p.phone);
   for (int i = 0; i < 512 && aza_exists(from); i++) aza_sleep(NULL, 16);

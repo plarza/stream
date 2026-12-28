@@ -89,6 +89,18 @@ struct PlayingTests {
         await until("resumed by voice") { model.player.isPlaying }
     }
 
+    @Test func resumeWorksAfterAnInterruptionThatNeverEnded() async throws {
+        await playing()
+        siri(.began)
+        await until("paused") { model.player.status == STREAM_PAUSED }
+        model.toggle()
+        await until("played by hand") { model.player.isPlaying }
+        model.toggle()
+        await until("paused by hand") { model.player.status == STREAM_PAUSED }
+        _ = try await ResumeIntent().perform()
+        await until("resumed by voice") { model.player.isPlaying }
+    }
+
     @Test func unpluggedHeadphonesPause() async {
         await playing()
         model.audio.moved([AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue])

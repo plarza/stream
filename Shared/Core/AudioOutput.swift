@@ -123,7 +123,10 @@ final class AudioOutput {
         #if os(iOS)
         do { try AVAudioSession.sharedInstance().setActive(true) } catch { return false }
         #endif
-        if engine.isRunning { return true }
+        if engine.isRunning {
+            haveIt()
+            return true
+        }
         engine.prepare()
         do { try engine.start() } catch {
             // The device went away between two songs: once more on whatever is there now.
@@ -132,6 +135,7 @@ final class AudioOutput {
         }
         // AirPlay takes about two seconds to the ear, a cable a few milliseconds.
         tellDevice()
+        haveIt()
         return true
     }
 
@@ -231,6 +235,8 @@ final class AudioOutput {
         return true
     }
     private var askedFor = false
+    /// The sound is ours again, whether or not anyone said that the interruption ended.
+    private func haveIt() { (interruptedNow, askedFor) = (false, false) }
 
     private func listen() {
         let on = { [weak self] (name: Notification.Name, object: AnyObject?, does: @escaping @MainActor (AudioOutput, Notification) -> Void) in
@@ -271,7 +277,9 @@ final class AudioOutput {
         guard let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         let options = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
         if type == .began {
-            interruptedNow = true
+            // Unplugged headphones are one too, which no end follows.
+            let why = (info[AVAudioSessionInterruptionReasonKey] as? UInt).flatMap(AVAudioSession.InterruptionReason.init)
+            interruptedNow = why != .routeDisconnected
             playedBefore = Playing(core).isPlaying
             stream_pause(core)
         } else {

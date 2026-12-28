@@ -196,7 +196,9 @@ static bool read_kept(AzaDb *db, void *context) {
   return aza_db_good(db);
 }
 
-static void move_from(StreamCore *core, const char *from) {
+// False if any is still there.
+static bool move_from(StreamCore *core, const char *from) {
+  bool all = true;
   Kept kept = {0};
   AzaBuf new = {0};
   stream_library_read(core->lib, read_kept, &kept);
@@ -209,6 +211,7 @@ static void move_from(StreamCore *core, const char *from) {
         prune(from, name);
       } else {
         aza_log("a download couldn't be moved");
+        all = false;
       }
     }
     free(file);
@@ -217,6 +220,7 @@ static void move_from(StreamCore *core, const char *from) {
   free(kept.ids.items);
   free(kept.names.items);
   aza_arena_free(&kept.arena);
+  return all;
 }
 
 #define LEAVING "downloads.leaving"  // the folders they are still being moved out of, a line each: the app may be gone in the middle of it
@@ -229,8 +233,8 @@ void stream_finish_moving(StreamCore *core) {
   while (rest.at && rest.length) {
     char *from = aza_text(aza_split(&rest, AZA_STR("\n")));
     if (from[0] && strcmp(from, here) != 0) {
-      if (aza_exists(from)) move_from(core, from);
-      else aza_add_format(&left, "%s%s", left.length ? "\n" : "", from);  // on a disk that isn't there now
+      // On a disk that isn't there now, or to one that takes nothing: again at the next start.
+      if (!aza_exists(from) || !move_from(core, from)) aza_add_format(&left, "%s%s", left.length ? "\n" : "", from);
     }
     free(from);
   }

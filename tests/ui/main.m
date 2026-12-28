@@ -1148,7 +1148,28 @@ static void the_caret_is_where_it_is(void) {
   longer[250] = 0;
   typed(longer);
   frame();
-  SO(az_caret_at().x < 900);                                 // a long one is scrolled
+  SO(az_caret_at().x < 900);
+  az_type("secret", "abcd", true);
+  TextStyle t = {.size = 16, .weight = 450, .color = WHITE};
+  float at[3];
+  for (int i = 0; i < 3; i++) {
+    az_text_selected(i * 2, i * 2);
+    az_begin(1280, 900, 2, now);
+    az_field(100, 100, "••••", t);
+    at[i] = az_caret_at().x;
+    az_end();
+  }
+  SO(at[0] < at[1] && at[1] < at[2]);
+  az_type("mixed", "abc שלום def", false);
+  for (int i = 0; i < 3; i++) {
+    az_text_selected(6 + i * 2, 6 + i * 2);
+    az_begin(1280, 900, 2, now);
+    az_field(100, 100, "abc שלום def", t);
+    at[i] = az_caret_at().x;
+    az_end();
+  }
+  SO(at[0] > at[1] && at[1] > at[2]);
+
   az_type_end();
 }
 static int check(void) {
