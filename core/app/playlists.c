@@ -356,6 +356,7 @@ typedef struct {
   AZA_LIST(AzaValue) values;
   AZA_LIST(StreamSong) songs;
   StreamTexts hashes;
+  AZA_LIST(StreamId) ids;
 } Candidates;
 
 static bool read_candidates(AzaDb *db, void *context) {
@@ -363,6 +364,7 @@ static bool read_candidates(AzaDb *db, void *context) {
   AzaQuery *query = aza_query_values(db, its->sql.at, its->values.items, its->values.count);
   while (aza_next(query)) {
     AZA_PUSH(&its->hashes, aza_put_str(&its->arena, aza_col_str(query, 0)));
+    AZA_PUSH(&its->ids, stream_id_str(aza_col_str(query, 4)));
     AZA_PUSH(&its->songs, ((StreamSong){.title = aza_put_text(&its->arena, aza_col_str(query, 1)), .artist = aza_put_text(&its->arena, aza_col_str(query, 2)), .duration_ms = (uint32_t)aza_col_int(query, 3)}));
   }
   return aza_db_good(db);
@@ -373,27 +375,31 @@ static StreamSong tags_of(const Song *song) {
 }
 
 // Your file that's this song, by its hash; or NULL. Looked for by its title, or by the words of both in any field.
-static const char *find_file(StreamCore *core, AzaArena *arena, const Song *song) {
+// With `id` any file will do, one just found too, whose hash isn't known yet: "" then.
+static const char *find_file(StreamCore *core, AzaArena *arena, const Song *song, StreamId *id) {
   Candidates c = {0};
   const char *title = stream_sorting(&c.arena, aza_str(song->title));
   AzaStr words = aza_put_format(&c.arena, "%s %s", stream_sorting(&c.arena, first_artist(song->artist)), title);
   AZA_PUSH(&c.values, v_text(title));
-  aza_add_text(&c.sql, "SELECT hash, title, artist, ms FROM tracks WHERE source = 0 AND hash IS NOT NULL AND (k_title = ?1 OR (");
+  aza_add_text(&c.sql, id ? "SELECT coalesce(hash, ''), title, artist, ms, id FROM tracks WHERE source = 0 AND (k_title = ?1 OR ("
+                          : "SELECT hash, title, artist, ms, id FROM tracks WHERE source = 0 AND hash IS NOT NULL AND (k_title = ?1 OR (");
   while (words.at && c.values.count < 9) {
     AzaStr word = aza_split(&words, AZA_STR(" "));
     if (word.length < 2) continue;
     AZA_PUSH(&c.values, v_str(aza_put_str(&c.arena, word)));
     aza_add_format(&c.sql, "%sinstr(k_artist || ' ' || k_title, ?%zu) > 0", c.values.count > 2 ? " AND " : "", c.values.count);
   }
-  aza_add_text(&c.sql, c.values.count > 1 ? ")) LIMIT 64" : "0)) LIMIT 64");
+  aza_add_text(&c.sql, c.values.count > 1 ? ")) ORDER BY path IS NULL LIMIT 64" : "0)) ORDER BY path IS NULL LIMIT 64");
   stream_library_read(core->lib, read_candidates, &c);
   StreamSong want = tags_of(song);
   ptrdiff_t best = stream_best_match(&want, c.songs.items, c.songs.count);
   const char *hash = best < 0 ? NULL : aza_put_text(arena, c.hashes.items[best]);
+  if (hash && id) *id = c.ids.items[best];
   aza_free(&c.sql);
   free(c.values.items);
   free(c.songs.items);
   free(c.hashes.items);
+  free(c.ids.items);
   aza_arena_free(&c.arena);
   return hash;
 }
@@ -411,7 +417,7 @@ static Song song_of(StreamCore *core, AzaArena *arena, const StreamTrack *track)
   if (track->source == STREAM_LOCAL) song.there[STREAM_LOCAL] = stream_hash_now(core, arena, track->id);
   else song.there[track->source] = stream_text(track->id);
   // The same song among your files plays from there when that's the better copy.
-  if (!song.there[STREAM_LOCAL]) song.there[STREAM_LOCAL] = find_file(core, arena, &song);
+  if (!song.there[STREAM_LOCAL]) song.there[STREAM_LOCAL] = find_file(core, arena, &song, NULL);
   return song;
 }
 
@@ -962,8 +968,8 @@ bool stream_elsewhere(StreamCore *core, AzaArena *arena, const StreamTrack *trac
   Song song = {.title = track->title, .artist = track->artist, .album = "", .duration_ms = track->duration_ms, .there = {[STREAM_SOUNDCLOUD] = stream_text(track->id)}};
   if (track->source != STREAM_SOUNDCLOUD) song.there[STREAM_SOUNDCLOUD] = NULL;
   song.isrc = isrc_of(core, arena, &song, cancel);
-  const char *hash = stream_is_on(core, STREAM_LOCAL) ? find_file(core, arena, &song) : NULL;
-  bool found = hash && stream_library_with_hash(core->lib, arena, hash, other);
+  StreamId file;
+  bool found = stream_is_on(core, STREAM_LOCAL) && find_file(core, arena, &song, &file) && stream_library_track(core->lib, arena, file, other);
   const char *there = NULL;
   StreamTrack spotify;
   if (!stream_is_on(core, STREAM_SPOTIFY) || !find_on_spotify(core, arena, &song, &there, cancel, NULL) || !there) return found;
