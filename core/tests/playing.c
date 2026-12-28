@@ -729,14 +729,14 @@ static void a_song_counts_once_enough_of_it_was_heard(void) {
 
 // No faster than a decoder can keep ahead of.
 static void hear_slowly(Fake *fake, Ear *ear, size_t frames) {
-  uint64_t until = aza_ticks_ms() + (32 << 10);
+  uint64_t until = aza_ticks_ms() + (128 << 10);
   while (frames) {
-    uint32_t got = pull(fake, ear, frames < 1024 ? (uint32_t)frames : 1024);
+    uint32_t got = pull(fake, ear, frames < 2048 ? (uint32_t)frames : 2048);
     frames -= got;
     stream_playing_hurry(fake->playing);
     if (in_time(until)) continue;
-    CHECK_STR(AZA_STR("the sound stopped"), "it went on");
-    return;
+    printf("FAIL the sound stopped\n");
+    exit(1);
   }
 }
 

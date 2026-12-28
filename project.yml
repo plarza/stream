@@ -21,6 +21,9 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEAD_CODE_STRIPPING: YES
+    # Half of what ships was the names of functions: they are in the dSYM, for a crash to be read by.
+    DEPLOYMENT_POSTPROCESSING[config=Release]: YES
+    STRIP_STYLE[config=Release]: non-global
     SWIFT_COMPILATION_MODE: wholemodule
     # The interface: C, on aza's engine.
     SWIFT_OBJC_BRIDGING_HEADER: ui/Bridging.h
