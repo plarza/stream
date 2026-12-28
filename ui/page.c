@@ -9,7 +9,9 @@ typedef struct {
   Spot from;
   Spring in;
   Held held;
-  Scroll scroll;
+  AzScroll scroll;
+  double chosen_at, found_at;
+  float found_from;                                           // where it stood when a song was looked for
   int chosen;                                                 // of what is under its songs, by the arrow keys: and one more than it
 } Page;
 static Page pages[DEEP];
@@ -22,6 +24,12 @@ static Page *staying(void) {                                  // the uppermost t
   return NULL;
 }
 bool page_is_open(void) { return staying(); }
+int pages_staying(void) {
+  int n = 0;
+  for (int i = 0; i < deep; i++) n += pages[i].in.to > 0;
+  return n;
+}
+const char *page_name(int i) { return i < deep && pages[i].in.to > 0 ? *pages[i].it.title ? pages[i].it.title : " " : NULL; }
 Feed *page_keyed(void) { return page_is_open() ? staying()->feed : NULL; }
 float page_in(int i) { return i >= deep ? 0 : on.wide || held_far(&pages[i].held) < .001f ? pages[i].in.at : fminf(pages[i].in.at, .98f); }
 static bool in_hand(const Page *p) { return held_far(&p->held) > .001f; }
@@ -59,6 +67,7 @@ void page_open(const StreamItem *it, Spot from) {
   }
   if (deep == DEEP) {                                         // the one opened first is let go of
     drop(pages);
+    az_scroll_forget(pages, sizeof pages);
     memmove(pages, pages + 1, (DEEP - 1) * sizeof *pages);
     pages[--deep] = (Page){};
   }
@@ -84,6 +93,14 @@ void page_back(void) {
       pages[i].in.to = 0;
       return;
     }
+}
+
+void page_find_end(void) {
+  Page *p = staying();
+  if (!p) return;
+  feed_find(p->feed, "");
+  find_end();
+  if (p->scroll.by_hand < p->found_at) az_scroll_to(&p->scroll, p->found_from);
 }
 
 static bool has_record(const Page *p) { return p->it.kind == STREAM_ALBUM || p->it.kind == STREAM_PLAYLIST; }
@@ -168,8 +185,8 @@ static float notes(const Page *p, float x, float y, float alpha, bool draw) {
       az_clip((Rect){x, at, w + 4, most + 4});
       paragraph(x, at + 14, w, page->description, t, 19, true);
       az_unclip();
-      if (high > most + 1) az_text(x, at + most + 18, "More", type(13.5f, 620, .9f * alpha));
-      if (high > 57 && alpha > .9f) az_hot((Rect){x, at, w, most + 24}, H_BIO, 0, "More");
+      if (high > 57) az_text(x, at + most + 18, p->feed->all ? "Less" : "More", type(13.5f, 620, (az_under_mouse(H_BIO, 0) ? 1 : .8f - .4f * az_press(H_BIO, 0)) * alpha));
+      if (high > 57 && alpha > .9f) az_hot((Rect){x, at, w, most + 24}, H_BIO, 0, p->feed->all ? "Less" : "More");
     }
     at += most + (high > most + 1 ? 30 : 12);
   }
@@ -238,7 +255,7 @@ static void draw_coming(float x, float w, float y, float alpha) {
   if (d->seconds_left) time_left(left, d->seconds_left);
   az_text(x + w - 60, y + 20, left, at_right(type(13, 450, .5f * alpha)));
   Rect stop = {x + w - 48, y + 2, 48, 28};
-  az_text(x + w, y + 20, "Stop", at_right(type(14, 600, (over(stop) ? 1 : .8f) * alpha)));
+  az_text(x + w, y + 20, "Stop", at_right(type(14, 600, (az_over(stop) ? 1 : .8f) * alpha)));
   if (alpha > .9f) az_hot(stop, H_STOP_DOWNLOADS, 0, "Stop");
   az_fill((Rect){x, y + 36, w, 4}, 2, fade(WHITE, .14f * alpha));
   az_fill((Rect){x, y + 36, fmaxf(4, w * clampf((d->done + d->progress) / d->total, 0, 1)), 4}, 2, fade(WHITE, .92f * alpha));
@@ -268,7 +285,8 @@ static float pills(const char *const *names, int n, unsigned has, int now, float
     TextStyle t = type(14, 560, (i == now ? 1 : .55f) * alpha);
     float w = az_text_width(names[i], t) + 26;
     Rect r = {x, y, w, 32};
-    if (i == now || over(r)) az_fill(r, 16, fade(WHITE, (i == now ? .16f : .07f) * alpha));
+    float in = fmaxf(az_over(r) ? .07f : 0, .10f * az_press(H_PILL, i));
+    if (i == now || in > 0) az_fill(r, 16, fade(WHITE, ((i == now ? .16f : 0) + in) * alpha));
     az_text(x + 13, y + 21, names[i], t);
     if (alpha > .9f) az_hot(r, H_PILL, i, names[i]);
     x += w + 4;
@@ -304,17 +322,17 @@ static void draw_band(const Page *p, float x, float w, float y, float alpha) {
     az_icon(AZ_SEARCH, x + 19, y + 21, 13, fade(WHITE, .6f * alpha));
     if (!typing || !*p->feed->find) az_text(x + 35, y + 26.5f, *p->feed->find ? p->feed->find : "Find", within(type(15, 480, (*p->feed->find ? 1 : .45f) * alpha), r.w - 76));
     if (typing) az_field(x + 35, y + 26.5f, p->feed->find, within(type(15, 480, alpha), r.w - 76));
-    az_icon(AZ_CLEAR, r.x + r.w - 19, y + 21, 11, fade(WHITE, .6f * alpha));
+    az_icon(AZ_CLEAR, r.x + r.w - 19, y + 21, 11 * (1 - .2f * az_press(H_FIND_END, 0)), fade(WHITE, (az_under_mouse(H_FIND_END, 0) ? 1 : .6f) * alpha));
     az_hot(r, H_FIND, 0, "Find");
-    az_hot((Rect){r.x + r.w - 38, r.y, 38, 36}, H_FIND_END, 0, "Close");
+    az_hot((Rect){r.x + r.w - 44, r.y - 4, 44, 44}, H_FIND_END, 0, "Close");
   } else if (is_downloaded(p)) draw_coming(x, w, y + 4, alpha);
   const StreamRelease *new_ = newest(p);
   if (new_) {
     static const char *const kinds_[] = {"Album", "Single", "EP", "Compilation"};
     char when[32], line[64];
     Rect r = {x - 10, y + 2, w + 20, NEWEST - 14};
-    float in = hand(H_NEWEST, 0);
-    if (in > 0 || over(r)) az_fill(r, 14, fade(WHITE, fmaxf(over(r) ? .06f : 0, .11f * in) * alpha));
+    float in = az_press(H_NEWEST, 0);
+    if (in > 0 || az_over(r)) az_fill(r, 14, fade(WHITE, fmaxf(az_over(r) ? .06f : 0, .11f * in) * alpha));
     cover_flat((Rect){x, y + 9, 56, 56}, 4, art_of(&new_->item), alpha, AZ_DISC);
     day_text(when, new_->date);
     snprintf(line, sizeof line, "%s  ·  %s", when, kinds_[new_->kind]);
@@ -393,8 +411,8 @@ static float about(const Page *p, float x, float w, float y, float alpha, bool d
       az_clip((Rect){x, at, w + 4, most + 4});
       paragraph(x, at + 16, w, a->biography, t, 22, true);
       az_unclip();
-      if (high > most + 1) az_text(x, at + most + 20, "More", type(14, 620, .95f * alpha));
-      if (high > 88 && alpha > .9f) az_hot((Rect){x, at, w, most + 28}, H_BIO, 0, "More");
+      if (high > 88) az_text(x, at + most + 20, p->feed->all ? "Less" : "More", type(14, 620, (az_under_mouse(H_BIO, 0) ? 1 : .8f - .4f * az_press(H_BIO, 0)) * alpha));
+      if (high > 88 && alpha > .9f) az_hot((Rect){x, at, w, most + 28}, H_BIO, 0, p->feed->all ? "Less" : "More");
     }
     at += most + (high > most + 1 ? 40 : 18);
   }
@@ -451,12 +469,12 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   plays_from(f->id, &playing);
   Rect play = {x, y - 22, 104, 44};
   if (f->editing) {
-    az_fill(play, 22, fade(WHITE, (.94f - .24f * hand(H_DONE, 0)) * alpha));
+    az_fill(play, 22, fade(WHITE, (.94f - .24f * az_press(H_DONE, 0) + (az_over(play) ? .06f : 0)) * alpha));
     az_text(x + 52, y + 5.5f, "Done", in_middle((TextStyle){.size = 15.5f, .weight = 640, .color = fade(BLACK, alpha)}));
     if (alpha > .5f) az_hot(play, H_DONE, 0, "Done");
     return;
   }
-  az_fill(play, 22, fade(WHITE, (.94f - .24f * hand(H_PLAY, 0) + (over(play) ? .06f : 0)) * alpha));
+  az_fill(play, 22, fade(WHITE, (.94f - .24f * az_press(H_PLAY, 0) + (az_over(play) ? .06f : 0)) * alpha));
   az_icon(playing ? AZ_PAUSE : AZ_PLAY, x + 28, y, 15, fade(BLACK, alpha));
   az_text(x + 43, y + 5.5f, playing ? "Pause" : "Play", (TextStyle){.size = 15.5f, .weight = 640, .color = fade(BLACK, alpha)});
   if (alpha > .5f) az_hot(play, H_PLAY, 0, playing ? "Pause" : "Play");
@@ -486,7 +504,7 @@ void head_actions(Feed *f, float x, float y, float alpha) {
     const char *name = p->saved ? "Following" : "Follow";
     float wide = az_text_width(name, type(15.5f, 620, 1)) + 40;
     Rect r = {x + 10, y - 22, wide, 44};
-    az_fill(r, 22, fade(WHITE, (p->saved ? .10f + .08f * over(r) : .18f + .08f * over(r) + .10f * hand(H_SAVE, 0)) * alpha));
+    az_fill(r, 22, fade(WHITE, (p->saved ? .10f + .08f * az_over(r) : .18f + .08f * az_over(r) + .10f * az_press(H_SAVE, 0)) * alpha));
     az_text(r.x + wide / 2, y + 5.5f, name, in_middle(type(15.5f, 620, (p->saved ? .72f : 1) * alpha)));
     if (alpha > .5f) az_hot(r, H_SAVE, 0, name);
     x += wide + 10;
@@ -499,7 +517,7 @@ void head_actions(Feed *f, float x, float y, float alpha) {
     step = fminf(46, (room_ - 14) / fmaxf(n - 1, 1) - 1);
   }
   x += 30;
-  for (int i = 0; i < n; i++) button_in(fminf(44, step), all[i].icon, x + i * step, y, 17, fade(WHITE, (all[i].lit ? 1 : .66f) * alpha), all[i].what, all[i].name);
+  for (int i = 0; i < n; i++) button_in(clampf(step, 36, 44), all[i].icon, x + i * step, y, 17, fade(WHITE, (all[i].lit ? 1 : .66f) * alpha), all[i].what, all[i].name);
 }
 
 void table_head(const Feed *f, float x, float y, float w, float alpha) {
@@ -508,7 +526,8 @@ void table_head(const Feed *f, float x, float y, float w, float alpha) {
   float at[] = {0, left, left + room_ * .42f, left + room_ * .70f, x + w - 20};
   for (int s = STREAM_BY_TITLE; s <= STREAM_BY_LENGTH; s++) {
     bool on_ = f->sort == s;
-    TextStyle t = type(12.5f, on_ ? 620 : 480, (on_ ? .9f : .38f) * alpha);
+    TextStyle t = type(12.5f, on_ ? 620 : 480, (on_ ? .9f : az_under_mouse(H_SORT, s) ? .85f : .46f) * alpha);
+    if (on_ && az_under_mouse(H_SORT, s)) t.color.a = alpha;
     if (s == STREAM_BY_LENGTH) t = at_right(t);
     float wide = az_text(at[s], y, names[s], t), from = s == STREAM_BY_LENGTH ? at[s] - wide : at[s];
     if (on_) az_icon(f->reversed ? AZ_RISE : AZ_DOWN, s == STREAM_BY_LENGTH ? from - 12 : from + wide + 11, y - 4, 9, fade(WHITE, .7f * alpha));
@@ -534,7 +553,9 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
   }
   if (of_artist(p)) {
     az_scene_skip();
-    cover_round(it->art, x, y, s, 1);
+    float in_hand_ = az_press(H_SEE_COVER, 0);
+    cover_round(it->art, x, y, s * (1 - .03f * in_hand_), 1);
+    if (in > .98f && az_under_mouse(H_SEE_COVER, 0)) az_stroke((Rect){x - s / 2, y - s / 2, s, s}, s / 2, 1.5f, fade(WHITE, .5f));
     if (in > .98f) az_hot((Rect){x - s / 2, y - s / 2, s, s}, H_SEE_COVER, 0, "See the picture");
     return;
   }
@@ -545,8 +566,8 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
   Rect here_ = {x - s / 2, y - s / 2, s, s};
   float turned = has_record(p) ? .46f * q : 0;
   x -= s * (1 - cosf(turned)) * .62f;                         // turned, its left edge still stands where the words begin
-  Pose pose = {.at = {x - on.w / 2, on.h / 2 - y, on.wide ? 90 * sinf(q * PI) : 0}, .yaw = mix(from.yaw, has_record(p) ? -.46f : -.10f, in), .pitch = mix(from.pitch, 0, in)};
-  if (on.wide && in > .98f && over(here_)) {                  // it leans after the mouse here too
+  Pose pose = {.at = {x - on.w / 2, on.h / 2 - y, (on.wide ? 90 * sinf(q * PI) : 0) - s * .12f * az_press(H_SEE_COVER, 0)}, .yaw = mix(from.yaw, has_record(p) ? -.46f : -.10f, in), .pitch = mix(from.pitch, 0, in)};
+  if (on.wide && in > .98f && az_over(here_)) {                  // it leans after the mouse here too
     pose.yaw += clampf((on.px - x) / s, -.6f, .6f) * .22f;
     pose.pitch += clampf((on.py - y) / s, -.6f, .6f) * .22f;
   }
@@ -580,8 +601,8 @@ static void draw_releases(const Page *p, float x, float y0, float alpha) {
   for (int i = first; i < n; i++) {
     float cx = x + size / 2 + i % c * (size + 16), cy = y0 + top_ + i / c * step + size / 2;
     if (cy - size / 2 > on.h) break;
-    bool lit = over((Rect){cx - size / 2, cy - size / 2, size, size}) || i == p->chosen - 1;
-    float back = hand(H_RELEASE, i) * (on.wide ? 30 : 84) + (lit && on.wide ? -20 : 0);
+    bool lit = az_over((Rect){cx - size / 2, cy - size / 2, size, size}) || i == p->chosen - 1;
+    float back = az_press(H_RELEASE, i) * (on.wide ? 30 : 84) + (lit && on.wide ? -20 : 0);
     Pose q = {.at = {cx - on.w / 2, on.h / 2 - cy, -back}, .yaw = lit && on.px >= 0 ? clampf((on.px - cx) / size, -.5f, .5f) * .4f : 0, .pitch = lit && on.px >= 0 ? clampf((on.py - cy) / size, -.5f, .5f) * .4f : 0};
     if (release(p, i)->kind != STREAM_ARTIST) stand(release(p, i), q, size, 1);
   }
@@ -631,7 +652,7 @@ static void draw_nothing(const Page *p, float x, float w, float y, float alpha) 
   const char *name = f->no_spotify ? "Connect Spotify" : "Try again";
   float wide = az_text_width(name, type(15.5f, 620, 1)) + 44;
   Rect r = {m - wide / 2, y + 84, wide, 42};
-  az_fill(r, 21, fade(WHITE, (over(r) ? .22f : .14f) * alpha));
+  az_fill(r, 21, fade(WHITE, (az_over(r) ? .22f : .14f) * alpha));
   az_text(m, y + 110.5f, name, in_middle(type(15.5f, 620, alpha)));
   if (alpha > .9f) az_hot(r, f->no_spotify ? H_CONNECT : H_AGAIN, 0, name);
 }
@@ -655,7 +676,7 @@ void page_draw(int i) {
     az_scene_skip();
     az_scene_skip();
     fades(in);
-    if (p->in.to > 0) az_hot((Rect){0, 0, on.w, on.h}, H_NONE, 0, NULL);
+    if (p->in.to > 0) az_cover(false);
     return;
   }
   p->in.at = 1;
@@ -681,11 +702,11 @@ static void page_draw_there(int i) {
     way = card_of(&p->held, cut, of_artist(p) ? small / 2 : 3, (Vec2){left_edge() + big / 2, cover_top(p) + big / 2 - p->scroll.at}, (Vec2){from.x, from.y}, from.size / big, p->in.at);
     card_shade(&way, ease(p->in.at, 0, .2f));
   }
-  int before = 0, card = on.wide ? 0 : az_card_begin();
-  az_hots(&before);
+  int card = on.wide ? 0 : az_card_begin();
+  AzMark before = az_mark();
   float in = p->in.at, dark = on.wide ? ease(in, .04f, .80f) : 1, v = on.wide ? ease(in, .42f, 1) : 1, up = -p->scroll.at, slide = 44 * (1 - v);
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
-  az_hot((Rect){0, 0, on.w, on.h}, H_NONE, 0, NULL);
+  az_cover(false);
   Cover c = cover(it.art, 0);
   float deep_ = on.wide ? on.h : cover_top(p) + cover_size(p) * 1.75f;
   // The lighter the cover the darker its colours are laid, for the words on them.
@@ -700,10 +721,10 @@ static void page_draw_there(int i) {
   if (y > -260) {
     y += paragraph(left, y, text_w, it.title, display(size, v), size * 1.12f, true) - size * 1.12f;
     const char *by = by_of(p);
-    float w = 0;
     if (by) {
-      w = az_text(left, y + 26, by, within(type(16.5f, 560, .92f * v), text_w));
-      if (page->by.id && v > .9f) az_hot((Rect){left - 6, y + 8, w + 12, 28}, H_WHO, 0, by);
+      TextStyle s = within(type(16.5f, 560, .92f * v), text_w);
+      if (page->by.id && v > .9f) az_link(left, y + 26, by, s, H_WHO, 0);
+      else az_text(left, y + 26, by, s);
     }
     const char *detail = page ? page->detail : it.subtitle;
     if (detail) az_text(left, y + (by ? 46 : 26), detail, within(type(14, 430, .52f * v), text_w));
@@ -745,28 +766,30 @@ static void page_draw_there(int i) {
       az_edge(strip, 14, fade(BLACK, .5f * v), 0, -1);
       az_fill((Rect){0, 0, on.w, on.top + 30}, 0, fade(BLACK, gone));
       az_gradient((Rect){0, on.top + 30, on.w, 28}, 0, fade(BLACK, gone), fade(BLACK, 0), 0, 1);
-      az_text(on.w / 2, on.top + 22, it.title, within(in_middle(type(16, 650, gone)), on.w - 80));
+      az_text(on.w / 2, on.top + 22, it.title, within(in_middle(type(16, 650, gone * (1 - .5f * az_press(H_TOP, 0)))), on.w - 80));
       if (gone > .5f) az_hot((Rect){0, 0, on.w, on.top + 40}, H_TOP, 0, "Back to the top");   // and nothing under it is touched
     }
     az_fill((Rect){on.w / 2 - 18, on.top + 4, 36, 5}, 2.5f, fade(WHITE, .34f * v * (1 - ease(p->scroll.at, 0, 24))));
     card_end(card, &way, ease(p->in.at, 0, .2f));
   }
-  if (p->in.to <= 0) az_hots_keep(before);                    // on its way back nothing on it is touched any more
-  else scroll_bar(1, &p->scroll, on.wide ? on.page : on.w, on.wide ? 60 : on.top + 60, on.h - dock_height() - 4, end(p));
+  p->scroll.head = on.wide ? 60 : on.top + 60;
+  if (p->in.to <= 0) az_unmark(before);                       // on its way back nothing on it is touched any more
+  else az_scroll_area(&p->scroll, (Rect){0, 0, on.page, on.h - dock_height()}, end(p));
 }
 
 void page_pill(int n) {
   Page *p = staying();
   if (!p) return;
   p->feed->part = n;
-  if (is_uploads(p)) p->scroll = (Scroll){};
+  if (is_uploads(p)) az_scroll_reset(&p->scroll);
 }
 void page_find(void) {
   Page *p = staying();
   if (!p || !p->feed->songs_feed) return;
   if (grid_only(p)) p->feed->part = 0;
+  p->found_from = p->scroll.at, p->found_at = on.now;
   az_type("find", p->feed->find, false);
-  if (!on.wide) p->scroll.at = fminf(fmaxf(p->scroll.at, head_end(p) - on.top - 70), fmaxf(end(p), 0));
+  if (!on.wide && p->scroll.at < head_end(p) - on.top - 70) az_scroll_to(&p->scroll, head_end(p) - on.top - 70);
 }
 
 // ---- one cover, as large as it goes. It turns under a finger.
@@ -799,7 +822,7 @@ void seen_cover_draw(void) {
   if (az_still) in = 1;
   float size = fminf(on.w * (on.wide ? .8f : .90f), on.h * .86f), s = mix(seen.from.size, size, in), lean_x = 0, lean_y = 0;
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .96f * ease(q, 0, .8f)));
-  if (seen.in.to > 0) az_hot((Rect){0, 0, on.w, on.h}, H_COVER_AWAY, 0, "Close");
+  if (seen.in.to > 0) az_cover(true);
   if (on.wide && on.px >= 0) lean_x = (on.px / on.w - .5f) * .5f * q, lean_y = (on.py / on.h - .5f) * .4f * q;
   int scene = az_scene_begin(on.w, on.h, room(fmaxf(on.w, on.h) * 1.3f));
   sleeve(seen.art, (Pose){.at = {mix(seen.from.x, on.w / 2, in) - on.w / 2, on.h / 2 - mix(seen.from.y, on.h / 2, in), 0}, .yaw = seen.yaw.at + lean_x, .pitch = seen.pitch.at + lean_y}, s, 1);
@@ -815,24 +838,22 @@ static void drop(Page *p) {
   picked_clear(p->feed);
   feed_let_go(p->feed);
   free(p->words);
+  az_scroll_forget(p, sizeof *p);
   *p = (Page){};
 }
 
-bool page_step(float dt, bool held) {
+bool page_step(float dt) {
   bool moving = false;
   for (int i = 0; i < deep; i++) {
-    bool finger = held && pages + i == staying();
-    if (on.wide && finger) continue;
+    bool finger = pulled && pages + i == staying();
     moving |= az_spring(&pages[i].in, dt, pages[i].in.to > 0 ? .44f : .38f, pages[i].in.to > 0 ? on.wide ? .08f : .10f : on.wide ? 0 : .06f);
     if (pages[i].in.to > 0) moving |= held_step(&pages[i].held, dt, finger);
     else held_drift(&pages[i].held, dt);                      // going back it goes on as it was thrown
   }
-  while (deep && pages[deep - 1].in.to == 0 && pages[deep - 1].in.at < .004f && !(held && on.wide)) {
+  while (deep && pages[deep - 1].in.to == 0 && pages[deep - 1].in.at < .004f) {
     drop(pages + --deep);
     moving = true;
   }
-  Page *p = staying();
-  if (p) moving |= scroll_step(&p->scroll, end(p), dt);
   return moving;
 }
 
@@ -853,22 +874,9 @@ void pages_close(void) {
 void page_pull(float dx, float dy, float x0, float y0) {
   Page *p = staying();
   if (!p) return;
-  if (!pulled) scroll_let_go(false);
   pulled = true;
   if (held_far(&p->held) < .0001f) p->held.fx = x0, p->held.fy = y0;
   held_drag(&p->held, dx, dy);
-}
-void page_drag(float dx, float dy, float x0, float y0, float v) {
-  Page *p = staying();
-  if (!p) return;
-  if (!pulled && (dy < 0 || p->scroll.at > 0)) {
-    scroll_catch(&p->scroll);
-    scroll_drag(&p->scroll, dy, v, end(p), on.h);
-    if (p->scroll.at >= 0) return;
-    p->scroll = (Scroll){};
-  }
-  p->scroll = (Scroll){};
-  page_pull(dx, dy, x0, y0);
 }
 void page_drop(float across, float v, bool gone) {
   Page *p = staying();
@@ -886,29 +894,20 @@ void page_drop(float across, float v, bool gone) {
   pulled = false;
 }
 void page_top(void) {
-  Scroll *s = page_scroll();
-  if (!s) return;
-  s->at = fminf(s->at, on.h * 2);
-  scroll_to(s, 0);
+  if (staying()) az_scroll_to(&staying()->scroll, 0);
 }
-Scroll *page_scroll(void) { return staying() ? &staying()->scroll : NULL; }
+AzScroll *page_scroll(void) { return staying() ? &staying()->scroll : NULL; }
 void page_gone(StreamId id) {
   for (int i = 0; i < deep; i++)
     if (pages[i].it.id == id) pages[i].in.to = 0, pulled = false;
   find_end();
 }
-bool page_is_pulled(void) { return pulled; }
-void page_wheel(AzWheel how, float dy) {
-  Page *p = staying();
-  if (p) p->chosen = 0;
-  if (p) scroll_wheel(&p->scroll, how, dy, end(p));
-}
-
 // The song that return plays is the one that is picked; up and down pick the one beside it, and bring it into sight.
 bool page_key(int k) {
   Page *p = staying();
   int n = p ? feed_count(p->feed) : 0;
-  if (p && scroll_page(&p->scroll, k, on.h - dock_height() - 120, end(p))) return true;
+  if (p && p->scroll.by_hand > p->chosen_at) p->chosen = 0;
+  if (p) p->chosen_at = on.now;
   if (!p || (k != 'u' && k != 'd' && k != 'l' && k != 'r' && k != '\n')) return false;
   int records = on.wide ? releases(p) : 0, c = release_columns();
   if (p->chosen > records) p->chosen = 0;
@@ -928,9 +927,9 @@ bool page_key(int k) {
       if (to < 0 || to >= records) return true;
       p->chosen = to + 1;
       picked_clear(p->feed);
-      float size = release_size(), y = list_top(p) + songs_height(p) + releases_top(p) + to / c * (size + 58), low = y + size + 60 + dock_height() - on.h, high = y - 80;
-      scroll_to(&p->scroll, clampf(clampf(p->scroll.at, low, fmaxf(low, high)), 0, end(p)));
-      on.px = on.py = -1;
+      float size = release_size(), y = list_top(p) + songs_height(p) + releases_top(p) + to / c * (size + 58);
+      az_scroll_show(&p->scroll, y - 20, y + size + 60);
+      az_mouse_away();
       return true;
     }
   }
@@ -946,10 +945,8 @@ bool page_key(int k) {
   if (i < 0 || i >= n) return true;
   if (az_shift && any) pick_to(f, i);
   else pick_only(f, i);
-  float low = over_ + (i + 1) * h + 24 + dock_height() - on.h, high = over_ + i * h - list_top(p) - 8;
-  float to = clampf(clampf(p->scroll.at, low, fmaxf(low, high)), 0, end(p));
-  scroll_to(&p->scroll, to);
-  on.px = on.py = -1;
+  az_scroll_show(&p->scroll, over_ + i * h - (on.wide ? list_top(p) - p->scroll.head - 8 : 0), over_ + (i + 1) * h + 24);
+  az_mouse_away();
   return true;
 }
 

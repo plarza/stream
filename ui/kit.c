@@ -137,7 +137,7 @@ float crawl(float x, float y, float w, const char *s, TextStyle t) {
   // Once after it came, and then only under the mouse: a line that never rests would keep the whole screen awake.
   bool middle = t.flags & TEXT_CENTER;
   float gap = 40, rest = 4, go = (wide + gap) / 32, long_ = (float)(on.now - all[at].from), now = fmodf(long_, rest + go);
-  if (over((Rect){middle ? x - w / 2 : x, y - t.size * 1.2f, w, t.size * 1.7f})) {
+  if (az_over((Rect){middle ? x - w / 2 : x, y - t.size * 1.2f, w, t.size * 1.7f})) {
     if (long_ >= rest + go) all[at].from = on.now - rest + .3;
   } else if (long_ >= rest + go) return az_text(x, y, s, within(t, w));
   float by = now < rest ? 0 : (now - rest) * 32;
@@ -407,144 +407,6 @@ void mirror_from(int first, float floor, float reach, float strength) {
   bodies = end + (end - first);
 }
 
-// ---- lists that scroll, as a phone's do
-
-static const float SLOWS = 2.0f;     // a flick loses this much of its speed, by e, a second
-
-static Scroll *caught;
-static bool wheels;                                           // by two fingers on the pad
-bool scroll_catch(Scroll *s) {
-  bool moved = s && fabsf(s->speed) > 64;
-  if (s && s != caught) s->speed = 0;
-  if (s) s->goes = false;
-  caught = s;
-  return moved;
-}
-void scroll_slows(float speed) {
-  if (caught && caught->speed) caught->speed = speed;
-}
-bool scroll_caught(const Scroll *s) { return caught == s; }
-void scroll_let_go(bool thrown) {
-  if (wheels) return;
-  if (caught && !thrown) caught->speed = 0;
-  caught = NULL;
-}
-bool scroll_step(Scroll *s, float end, float dt) {
-  if (s == caught) return false;
-  if (s->goes) {
-    s->at = toward(s->at, s->to, dt, 16);
-    s->speed = 0;
-    if (fabsf(s->at - s->to) < .3f) s->at = s->to, s->goes = false;
-    return true;
-  }
-  float to = clampf(s->at, s->from, fmaxf(end, s->from)), past = s->at - to;
-  if (fabsf(past) > .2f) {                                    // beyond the end: a spring, that takes on what speed there is
-    Spring back = {past, 0, clampf(s->speed, -3000, 3000)};
-    az_spring(&back, dt, .42f, 0);
-    s->at = to + back.at;
-    s->speed = back.speed;
-    return true;
-  }
-  if (fabsf(s->speed) < 6) {
-    s->speed = 0;
-    s->at = to;
-    return false;
-  }
-  float left = expf(-SLOWS * dt);
-  s->at += s->speed * (1 - left) / SLOWS;
-  s->speed *= left;
-  return true;
-}
-
-// Past the end it gives way less and less.
-void scroll_drag(Scroll *s, float dy, float speed, float end, float view) {
-  float out = s->at < s->from ? s->from - s->at : s->at > end ? s->at - end : 0;
-  bool further = (s->at < s->from && dy > 0) || (s->at > end && dy < 0);
-  s->at -= further ? dy * .55f * powf(fmaxf(1 - out / view, 0), 2) : dy;
-  s->speed = -speed;
-}
-
-void scroll_to(Scroll *s, float to) {
-  s->to = to;
-  s->goes = true;
-}
-
-void scroll_wheel(Scroll *s, AzWheel how, float dy, float end) {
-  if (dy) on.moving = true;                                   // by a hand: all the frames there are
-  s->goes = false;
-  if (how == AZ_NOTCH) {                                      // a wheel that clicks: each click a push
-    s->speed = clampf(s->speed + dy * 90, -6000, 6000);
-    return;
-  }
-  if (how == AZ_FINGERS) {                                    // past its end it gives way, as under a finger
-    scroll_catch(s);
-    wheels = true;
-    return scroll_drag(s, -dy, 0, end, on.h);
-  }
-  if (how == AZ_LIFTED) {
-    wheels = false;
-    s->speed = 0;
-    if (caught == s) caught = NULL;
-    return;
-  }
-  static bool bounced;
-  if (how == AZ_STILL) return (void)(bounced = false);
-  float low = s->from, high = fmaxf(end, s->from);
-  if (s->at + dy >= low && s->at + dy <= high) {
-    s->speed = 0;
-    s->at += dy;
-    bounced = false;
-  } else if (!bounced) {                                      // what is left of the push goes into the spring
-    bounced = true;
-    s->at = clampf(s->at + dy, low, high) + (dy > 0 ? .5f : -.5f);
-    s->speed = clampf(dy * 60, -1800, 1800);
-  }
-}
-
-// ---- how far down one is
-
-static struct { Scroll *s; float at, top, foot, end; double seen; } bars[4];
-static int bar_held = -1;
-static float bar_grip;
-static float bar_high(int i) { return fmaxf(36, (bars[i].foot - bars[i].top) * (bars[i].foot - bars[i].top) / fmaxf(bars[i].end + bars[i].foot - bars[i].top, 1)); }
-void scroll_bar(int i, Scroll *s, float x, float top, float foot, float end) {
-  bool another = bars[i].s != s || fabsf(bars[i].end - end) > 1;
-  if (!another && fabsf(bars[i].at - s->at) > .5f) bars[i].seen = on.now;
-  bars[i] = (typeof(*bars)){s, s->at, top, foot, end, another ? -9 : bars[i].seen};
-  if (end < 1 || foot - top < 80) return;
-  Rect strip = {x - 14, top, 14, foot - top};
-  bool on_it = on.wide && (bar_held == i || (over(strip) && on.now - bars[i].seen < 1.6));
-  if (on_it) bars[i].seen = on.now;
-  float ago = (float)(on.now - bars[i].seen), a = 1 - ease(ago, .8f, 1.1f);
-  if (a <= 0) return;
-  if (ago > .75f) on.moving = true;
-  else az_wake_in(.8f - ago);
-  float past = s->at < 0 ? -s->at : s->at > end ? s->at - end : 0, high = fmaxf(12, bar_high(i) - past * .4f), wide = on_it ? 7 : on.wide ? 5 : 3;
-  float y = s->at < 0 ? top : s->at > end ? foot - high : top + (foot - top - high) * s->at / end;
-  az_fill((Rect){x - wide - 3, y, wide, high}, wide / 2, fade(WHITE, (on_it ? .60f : .38f) * a));
-  if (on.wide) az_hot(strip, H_SCROLL, i, NULL);
-}
-void scroll_bar_touch(AzPhase phase, int i, float y) {
-  Scroll *s = bars[i].s;
-  if (!s) return;
-  float room_ = fmaxf(bars[i].foot - bars[i].top - bar_high(i), 1), at = bars[i].top + room_ * clampf(s->at / fmaxf(bars[i].end, 1), 0, 1);
-  if (phase == AZ_TOUCH) {
-    bar_held = i;
-    bar_grip = y >= at && y < at + bar_high(i) ? y - at : bar_high(i) / 2;
-  }
-  s->speed = 0;
-  s->goes = false;
-  s->at = clampf((y - bar_grip - bars[i].top) / room_, 0, 1) * bars[i].end;
-  if (phase >= AZ_UP) bar_held = -1;
-}
-bool scroll_page(Scroll *s, int key, float view, float end) {
-  if (!s || (key != 'P' && key != 'N' && key != 'H' && key != 'E')) return false;
-  float to = key == 'H' ? 0 : key == 'E' ? end : clampf(s->at + (key == 'N' ? view : -view), 0, end), far = to - s->at;
-  if (fabsf(far) > 4000) s->at = to - copysignf(4000, far);   // a long way is a short one, seen at its end
-  scroll_to(s, to);
-  return true;
-}
-
 // ---- a song that is about to be played
 
 void about_to(StreamId song, bool touched) {
@@ -559,64 +421,15 @@ void about_to(StreamId song, bool touched) {
 
 // ---- what can be touched
 
-bool over(Rect r) { return !on.covered && on.px >= r.x && on.px < r.x + r.w && on.py >= r.y && on.py < r.y + r.h; }
-
-static struct { char name[64]; Rect r; double since; uint32_t seen; } tipped;
-static uint32_t tips = 1;                                     // frames: there may be a long time between two
-void tip(Rect r, const char *name) {
-  if (!name) return;
-  if (strncmp(tipped.name, name, sizeof tipped.name - 1) || tipped.seen + 1 != tips) {
-    copy_text(tipped.name, sizeof tipped.name, name);
-    tipped.since = on.now;
-  }
-  tipped.r = r;
-  tipped.seen = tips;
-}
-void tip_draw(void) {
-  static const float RESTS = .7f;
-  if (tipped.seen != tips++ || !on.wide) return;
-  float t = (float)(on.now - tipped.since), a = ease(t, RESTS, RESTS + .12f);
-  if (t < RESTS) return az_wake_in(RESTS - t);
-  if (a < 1) on.moving = true;
-  TextStyle s = {.size = 12, .weight = 540, .color = fade(WHITE, .92f * a)};
-  float w = az_text_width(tipped.name, s) + 18, x = clampf(tipped.r.x + tipped.r.w / 2 - w / 2, 8, on.w - w - 8), y = tipped.r.y > on.h / 2 ? tipped.r.y - 26 : tipped.r.y + tipped.r.h + 4;
-  az_fill((Rect){x, y, w, 24}, 12, fade(RGB(0x2a2a2e), a));
-  az_text(x + 9, y + 16.5f, tipped.name, s);
-}
-
-// Pressed in at once, and out again a little slower, so that the shortest touch is seen.
-float hand(int what, int n) {
-  static struct { int what, n; float at; double seen; } all[32];
-  int free_ = 0;
-  for (int i = 0; i < 32; i++) {
-    if (all[i].what == what && all[i].n == n) {
-      free_ = i;
-      break;
-    }
-    if (all[i].seen < all[free_].seen) free_ = i;
-  }
-  bool in = pressed(what, n);
-  if (all[free_].what != what || all[free_].n != n) {
-    if (!in) return 0;
-    all[free_] = (typeof(*all)){what, n, 0, on.now};
-  }
-  float dt = clampf((float)(on.now - all[free_].seen), 0, 1 / 16.f), to = in;
-  all[free_].at = toward(all[free_].at, to, dt, in ? 40 : 12);
-  all[free_].seen = on.now;
-  if (fabsf(all[free_].at - to) > .004f) on.moving = true;
-  else all[free_].at = to;
-  return all[free_].at;
-}
 void button(AzIcon icon, float x, float y, float size, Color c, int what, const char *name) { button_in(44, icon, x, y, size, c, what, name); }
 void button_in(float wide, AzIcon icon, float x, float y, float size, Color c, int what, const char *name) {
   Rect r = {x - wide / 2, y - 22, wide, 44};
-  float in = hand(what, 0), k = (over(r) ? 1.08f : 1) * (1 - .16f * in);
-  if (on.wide && !over(r)) c.a *= .86f;
-  if (in > .01f && !on.wide) az_fill((Rect){x - 24, y - 24, 48, 48}, 24, fade(WHITE, .12f * in * c.a));
-  if (what == H_TOGGLE) play_or_pause(icon == AZ_PAUSE, x, y, size * k, c);
-  else az_icon(icon, x, y, size * k, c);
-  if (c.a > .3f) az_hot(r, what, 0, name);
-  if (on.wide && over(r) && c.a > .3f) tip(r, name);
+  if (on.wide && !az_over(r)) c.a *= .86f;
+  if (what != H_TOGGLE) return az_button(r, icon, size, c, what, name);
+  play_or_pause(icon == AZ_PAUSE, x, y, size * (az_over(r) ? 1.08f : 1) * (1 - .16f * az_press(what, 0)), c);
+  if (c.a <= .3f) return;
+  az_hot(r, what, 0, name);
+  if (az_over(r)) az_tip(r, name);
 }
 // One goes as the other comes, a little further than it ends.
 void play_or_pause(bool playing, float x, float y, float size, Color c) {

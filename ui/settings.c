@@ -96,8 +96,9 @@ static void first_page(const StreamAccount *a, const StreamPreferences *p, const
   }
   if (f->used || f->songs) {
     size_text(x, f->used);
-    snprintf(used, sizeof used, "%u songs · %s", f->songs, x);
-    value("Your files", used);
+    if (f->songs) snprintf(used, sizeof used, "%u %s · %s", f->songs, f->songs == 1 ? "song" : "songs", x);
+    else snprintf(used, sizeof used, "%s", x);
+    value(f->songs ? "Your files" : "Account storage", used);
   }
   if (f->problem) value("Sync", f->problem);
   else if (f->full) value("Sync", "Account full");
@@ -120,8 +121,8 @@ static void spotify_page(const StreamAccount *a, const StreamPreferences *p) {
   if (a->spotify_web) {
     toggle("spotify", "Use Spotify", !(p->services_off & 1 << STREAM_SPOTIFY), 0);
     value("Account", a->spotify_user ? a->spotify_user : "");
-    value("Plan", a->spotify_premium ? "Premium" : "Free");
-    value("Playback", a->spotify_playback ? "Connected" : a->spotify_premium ? "Not connected" : "Needs Premium");
+    if (a->spotify_premium || a->spotify_free) value("Plan", a->spotify_premium ? "Premium" : "Free");
+    value("Playback", a->spotify_playback ? "Connected" : a->spotify_free ? "Needs Premium" : "Not connected");
   } else field("client", "Client ID", client, false)->off = signing;
   gap();
   if (signing) {
@@ -361,13 +362,13 @@ void settings_link(const char *text) {
   dirty = true;
 }
 void settings_open(const char *p) {
-  finger_ends();
+  az_hand_ends();
   az_type_end();
   az_menu_open("", "Settings");
   if (p && *p) az_menu_open(p, p);
 }
 void name_playlist(StreamId rename, const StreamList *songs, bool import) {
-  finger_ends();
+  az_hand_ends();
   if (import) {
     az_menu_open("import", "Import playlist");
     return;

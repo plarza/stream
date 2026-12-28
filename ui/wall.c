@@ -3,7 +3,7 @@
 #include "app.h"
 
 static Spring columns, lean, press;
-static Scroll scroll;
+static AzScroll scroll;
 static float want;                                            // in a window: how wide a cover is to be, whatever the window's size
 static float drawn_speed;
 static int held = -1, pressed_at = -1, chosen = -1;           // chosen: by the arrow keys
@@ -72,7 +72,7 @@ static void beat(float x, float y, float r, StreamId id) {    // a small round b
   bool now;
   plays_from(id, &now);
   Rect round = {x - r, y - r, r * 2, r * 2};
-  float k = over(round) ? 1.08f : 1;
+  float k = az_over(round) ? 1.08f : 1;
   az_shadow((Rect){x - r, y - r + 3, r * 2, r * 2}, r, 10, fade(BLACK, .45f));
   az_fill((Rect){x - r * k, y - r * k, r * 2 * k, r * 2 * k}, r * k, WHITE);
   az_icon(now ? AZ_PAUSE : AZ_PLAY, x + (now ? 0 : r * .06f), y, r * .92f, BLACK);
@@ -80,7 +80,7 @@ static void beat(float x, float y, float r, StreamId id) {    // a small round b
 
 // The round sticker a new record comes with.
 static void sticker(Vec2 at, float size, float alpha) {
-  float r = clampf(size * .145f, 11, 25);
+  float r = clampf(size * .145f, 15, 25);
   az_shadow((Rect){at.x - r, at.y - r + 1.5f, r * 2, r * 2}, r, 5, fade(BLACK, .40f * alpha));
   az_fill((Rect){at.x - r, at.y - r, r * 2, r * 2}, r, fade(WHITE, alpha));
   az_text(at.x, at.y + r * .245f, "New", in_middle((TextStyle){.size = r * .70f, .weight = 760, .color = fade(BLACK, alpha)}));
@@ -165,7 +165,7 @@ void wall_draw(float leaving) {
     az_text(on.w / 2, y, all[i].title, within(in_middle(display(20, a)), on.w - 60));
     az_text(on.w / 2, y + 21, all[i].subtitle, within(in_middle(type(14, 450, .55f * a)), on.w - 60));
   }
-  if (leaving < .5f) scroll_bar(0, &scroll, on.page, head_height() + 4, on.h - dock_height() - 4, end());
+  az_scroll_area(&scroll, (Rect){0, head_height(), on.page, on.h - dock_height() - head_height()}, end());
 }
 
 static int nearest(float x, float y) {
@@ -213,7 +213,7 @@ void wall_pinch(AzPhase phase, float scale, float x, float y) {
     held = nearest(x, y);
     pinching = true;
     pinch_y = y;
-    scroll.speed = 0;
+    if (az_scroll_moves(&scroll)) az_scroll_to(&scroll, scroll.at);
   }
   if (!pinching) return;
   float c = began / fmaxf(scale, .05f);
@@ -229,7 +229,7 @@ void wall_pinch(AzPhase phase, float scale, float x, float y) {
   keep_size();
 }
 
-static const float PULLED = 84;
+static const float PULLED = 84;                               // so far down, and let go of: what is new on Spotify
 static bool refreshing;
 static void refreshed(void *context, const StreamAnswer *a) {
   (void)context;
@@ -243,28 +243,18 @@ void wall_refresh(void) {
   stream_refresh_library(core, true, refreshed, NULL);
 }
 
-void wall_drag(float dy, float speed) {
-  scroll_catch(&scroll);
-  bool was = scroll.at < -PULLED;
-  scroll_drag(&scroll, dy, speed, end(), on.h);
-  if ((scroll.at < -PULLED) != was) host.wish(UI_FELT, NULL);  // from here on letting go asks what is new
+static void pull_step(void) {
+  static bool far, had;
+  bool has = az_scroll_held(&scroll) && !scroll.pad;
+  if (has && (scroll.at < -PULLED) != far) far = !far, host.wish(UI_FELT, NULL);   // from here on letting go asks what is new
+  if (had && !has && far && !scroll.taken) wall_refresh();
+  if (!has) far = false;
+  had = has;
 }
 void wall_pointed(void) { by_key = false; }
-Scroll *wall_scroll(void) { return &scroll; }
-void wall_drop(void) {
-  if (!pages_open() && scroll.at < -PULLED) wall_refresh();       // pulled down far enough: what is new on Spotify
-}
-void wall_wheel(AzWheel how, float dy) {
-  chosen = -1;
-  scroll_wheel(&scroll, how, dy, end());
-}
-void wall_top(void) {
-  scroll.at = fminf(scroll.at, on.h * 2);
-  scroll_to(&scroll, 0);
-}
+AzScroll *wall_scroll(void) { return &scroll; }
 
 bool wall_key(int k) {
-  if (scroll_page(&scroll, k, on.h - dock_height() - head_height(), end())) return true;
   int n, c = (int)lroundf(columns.to);
   const StreamItem *all = shelf(&n);
   if (!n) return false;
@@ -280,10 +270,8 @@ bool wall_key(int k) {
   if (chosen < 0) chosen = nearest(on.page / 2, head_height() + 80);
   else if (chosen + by >= 0 && chosen + by < n) chosen += by;
   Spot s = place(chosen);
-  float top = s.y - s.size / 2 - head_height() - 24, low = s.y + s.size / 2 + 48 + dock_height() - on.h;
-  float to = clampf(clampf(scroll.at, low, fmaxf(low, top)), 0, end());
-  scroll_to(&scroll, to);
-  on.px = on.py = -1;
+  az_scroll_show(&scroll, s.y - s.size / 2 - head_height() - 24, s.y + s.size / 2 + 48 - head_height());
+  az_mouse_away();
   return true;
 }
 
@@ -315,7 +303,7 @@ bool wall_step(float dt) {
     if (c.at != columns.at) zoom_to(c.at);
     columns.speed = c.speed;
   }
-  moving |= scroll_step(&scroll, end(), dt);
+  pull_step();
   // The covers lag behind the wall a little, and catch up.
   static float seen;
   float speed = dt > 0 ? (scroll.at - seen) / dt : 0;
@@ -326,13 +314,13 @@ bool wall_step(float dt) {
   int n, down = -1, up = chosen;
   shelf(&n);
   for (int i = 0; i < n && down < 0; i++)
-    if (pressed(H_ITEM, i)) down = i;
+    if (az_pressed(H_ITEM, i)) down = i;
   if (down >= 0) pressed_at = down;
   press.to = down >= 0;
   moving |= az_spring(&press, dt, press.to > 0 ? .16f : .34f, press.to > 0 ? 0 : .25f);
   if (on.wide) {
-    const AzHot *h = on.px >= 0 && !pages_open() && !player_is_open() && !search_on() && !az_menu_is_open() && !choices_open() ? az_hot_at(on.px, on.py) : NULL;
-    if (h && (h->what == H_ITEM || h->what == H_ITEM_PLAY) && over(h->r) && fabsf(drawn_speed) < 900) up = chosen = h->n, by_key = false;
+    const AzHot *h = az_under();
+    if (h && (h->what == H_ITEM || h->what == H_ITEM_PLAY) && fabsf(drawn_speed) < 900) up = chosen = h->n, by_key = false;
     else {
       if (!by_key) chosen = -1;                               // what the mouse has left isn't chosen any more
       up = on.px >= 0 ? -1 : chosen;
@@ -353,7 +341,7 @@ bool wall_step(float dt) {
 void wall_close(void) {
   set = pinching = refreshing = by_key = false;
   chosen = held = pressed_at = -1;
-  scroll = (Scroll){};
+  az_scroll_reset(&scroll);
   columns = (Spring){};
   memset(raised, 0, sizeof raised);
 }

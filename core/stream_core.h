@@ -609,7 +609,8 @@ typedef enum : uint8_t {
 typedef struct {
   bool spotify_web;       // signed in for the library and search
   bool spotify_playback;  // and for playback
-  bool spotify_premium;
+  bool spotify_premium;   // it said so, or it plays, which only Premium can
+  bool spotify_free;      // it said so. Neither: Spotify doesn't always tell
   bool lastfm_key;        // your own Last.fm key is there
   StreamSignIn sign_in;
   uint8_t sign_in_step;

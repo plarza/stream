@@ -84,6 +84,14 @@ interface() {
     budget 64 "interface" $T/interface.log tests/ui/run.sh check || { rm -f $T/.interface; tail -20 $T/interface.log; return 1; }
     touch $T/.interface
   else echo "· the interface is as it was when it passed"; fi
+  [[ $MODE == quick ]] && return 0
+  # Somebody who has all day opens all there is, at seven sizes, and a list moves as the system's do.
+  if fresh $T/.robot ui tests/ui core/stream_core.h deps.lock; then
+    local e=.deps/ui/engine
+    budget 100 "robot" $T/robot.log tests/ui/run.sh robot 160 || { rm -f $T/.robot; grep -v '^[0-9]' $T/robot.log | head -40; return 1; }
+    clang -std=gnu23 -fobjc-arc -w -I$e/src $e/tests/scroll.m $e/src/*.c -framework AppKit -o $T/scroll && $T/scroll || return 1
+    touch $T/.robot
+  else echo "· the robot found nothing the last time, and nothing changed"; fi
 }
 
 app_tests() {

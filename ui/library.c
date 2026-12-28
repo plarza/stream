@@ -446,9 +446,15 @@ int song_in_hand(const Feed *f) { return carried.on && carried.list == f->id && 
 // Songs of a playlist of yours, in their own order, all of them.
 bool song_can_move(const Feed *f) { return f && f->page && f->page->yours && f->rows && f->sort == STREAM_OWN_ORDER && !f->reversed && !*f->find; }
 int song_goes_to(void) { return carried.on ? carried.to : -1; }
+static float carried_to(Feed *f) {                             // how far it is from where it stood
+  float gone = carried.y - carried.from + (page_scroll() ? page_scroll()->at - carried.scrolled : 0);   // the list may be scrolled under it
+  if (f && carried.h > 0) carried.to = (int)clampf(carried.n + roundf(gone / carried.h), 0, feed_count(f) - 1);
+  return gone;
+}
 void song_grip(Feed *f, AzPhase phase, int n, float y, float high) {
   if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = high, .scrolled = page_scroll() ? page_scroll()->at : 0, .on = true};
   carried.y = y;
+  carried_to(f);
   if (phase < AZ_UP || !carried.on) return;
   carried.on = false;
   if (phase != AZ_UP || !f || f->id != carried.list || !f->rows || carried.to == carried.n) return;
@@ -484,8 +490,8 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   stream_release(p);
   if (alpha > .9f) az_hot(r, H_ROW, i, t->title);
   bool picked = row_picked(f, i);
-  float in = hand(H_ROW, i);
-  if (picked || over(r) || in > 0) az_fill((Rect){r.x + 4, r.y + 2, r.w - 8, r.h - 4}, 12, fade(WHITE, (picked ? .14f : fmaxf(over(r) ? .06f : 0, .11f * in)) * alpha));
+  float in = az_press(H_ROW, i);
+  if (picked || az_over(r) || in > 0) az_fill((Rect){r.x + 4, r.y + 2, r.w - 8, r.h - 4}, 12, fade(WHITE, (picked ? .14f : fmaxf(az_over(r) ? .06f : 0, .11f * in)) * alpha));
   float x = r.x + 20, w = r.w - 40, y = r.y;
   char when[32], left[40], long_[32], line[96];
   day_text(when, e->released);
@@ -507,7 +513,7 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   az_unclip();
 }
 
-static bool row_lit(int i) { return !on.wide || under_mouse(H_ROW, i) || under_mouse(H_ROW_MORE, i) || under_mouse(H_ROW_NEXT, i); }
+static bool row_lit(int i) { return !on.wide || az_under_mouse(H_ROW, i) || az_under_mouse(H_ROW_MORE, i) || az_under_mouse(H_ROW_NEXT, i); }
 void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook look) {
   if (look == ROW_EPISODE) return episode_row(f, i, (Rect){x, mid - row_height(look) / 2, w, row_height(look)}, alpha);
   const StreamTrack *t = feed_track(f, i);
@@ -517,9 +523,8 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   bool editing = f->editing && f->rows;
   if (carried.on && carried.list == f->id) {
     carried.h = h;
-    float gone = carried.y - carried.from + (page_scroll() ? page_scroll()->at - carried.scrolled : 0);   // the list may be scrolled under it
-    int by = (int)roundf(gone / h), to = (int)clampf(carried.n + by, 0, feed_count(f) - 1);
-    carried.to = to;
+    float gone = carried_to(f);
+    int to = carried.to;
     if (i == carried.n) mid += gone;
     else if (i > carried.n && i <= to) mid -= h;
     else if (i < carried.n && i >= to) mid += h;
@@ -532,8 +537,8 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   const StreamPlayer *p = stream_player(core);
   bool heard = p && p->track && p->track->id == t->id, playing = heard && p->status == STREAM_PLAYING;
   stream_release(p);
-  bool lit = row_lit(i) && over(r), down = pressed(H_ROW, i);
-  float in = hand(H_ROW, i);
+  bool lit = row_lit(i) && az_over(r), down = az_pressed(H_ROW, i);
+  float in = az_press(H_ROW, i);
   if ((lit && on.wide) || down) about_to(t->id, down);
   if (row_picked(f, i)) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, h / 2, fade(WHITE, .17f * alpha));
   else if (lit || in > 0) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, 10, fade(WHITE, fmaxf(lit ? .065f : 0, .11f * in) * alpha));
@@ -562,17 +567,17 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   // What is on the right: how long it is, and whether it is on this device.
   clock_text(text, t->duration_ms / 1000.f);
   if (editing) {
-    az_icon(AZ_GRIP, right - 6, mid, 15, fade(WHITE, .5f * alpha));
-    az_icon(AZ_CLEAR, right - 46, mid, 11, fade(WHITE, .5f * alpha));
+    az_icon(AZ_GRIP, right - 6, mid, 15, fade(WHITE, (az_under_mouse(H_SONG_GRIP, i) ? .9f : .5f) * alpha));
+    az_icon(AZ_CLEAR, right - 46, mid, 11 * (1 - .2f * az_press(H_SONG_OUT, i)), fade(WHITE, (az_under_mouse(H_SONG_OUT, i) ? .9f : .5f) * alpha));
     az_hot((Rect){right - 24, r.y, 44, h}, H_SONG_GRIP, i, "Move");
     az_hot((Rect){right - 66, r.y, 40, h}, H_SONG_OUT, i, "Remove from playlist");
     right -= 24;
   } else if (on.wide && lit) {
     Rect more = {right - 34, mid - 16, 40, 32};
-    az_icon(AZ_MORE, right - 12, mid, 15, fade(WHITE, (over(more) ? 1 : .6f) * alpha));
+    az_icon(AZ_MORE, right - 12, mid, 15, fade(WHITE, (az_over(more) ? 1 : .6f) * alpha));
     az_hot(more, H_ROW_MORE, i, "More");
     Rect next = {right - 74, mid - 16, 38, 32};
-    az_icon(AZ_FIRST, right - 54, mid, 14, fade(WHITE, (over(next) ? 1 : .6f) * alpha));
+    az_icon(AZ_FIRST, right - 54, mid, 14, fade(WHITE, (az_over(next) ? 1 : .6f) * alpha));
     az_hot(next, H_ROW_NEXT, i, "Play next");
     if (look != ROW_TABLE) right -= 40;
   } else az_text(right, mid + 5, text, at_right(numbers(type(13.5f, 420, .40f * alpha))));

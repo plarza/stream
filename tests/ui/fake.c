@@ -143,7 +143,11 @@ void stream_set_music_folders(StreamCore *c, const char *const *f, uint32_t n) {
 
 // ---- playing
 
-const StreamPlayer *stream_player(const StreamCore *c) { return (void)c, SNAP(&now_playing); }
+bool fake_silent;
+const StreamPlayer *stream_player(const StreamCore *c) {
+  if (fake_silent) now_playing.status = STREAM_PAUSED;
+  return (void)c, SNAP(&now_playing);
+}
 uint32_t stream_position_ms(const StreamCore *c) {
   (void)c;
   if (!now_playing.track) return 0;

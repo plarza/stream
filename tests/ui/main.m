@@ -14,6 +14,9 @@
 #include "app.h"
 #undef Rect
 #include "fake.h"
+#define Rect AzRect
+#include "robot.h"
+#undef Rect
 
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
@@ -538,6 +541,31 @@ static void window_ways(void) {                               // what only a win
   app.key(27, false), run(1), ui_show(playlist(3)), run(1.5), look();
   save(@"y8-small-list");
 }
+static void menus(void) {                                     // the parts that are the engine's
+  for (int wide = 1; wide >= 0; wide--) {
+    screen(wide, wide ? 1040 : 402, wide ? 760 : 874, wide ? 2 : 3);
+    fake_play(9, 2, 63000);
+    look(), run(1), look();
+    NSString *w = wide ? @"mac" : @"phone";
+    ui_settings(""), run(1), look(), save([w stringByAppendingString:@"-1"]);
+    touch_named("Spotify"), run(1), look();
+    if (wide) app.key('\t', false), run(.3), look(), app.key('d', false), run(.3), look();
+    save([w stringByAppendingString:@"-2"]);
+    app.key(27, false), run(1), look();
+    if (wide) app.wheel(AZ_FINGERS, 0, 130, 520, 400), run(.02), look(), app.wheel(AZ_LIFTED, 0, 0, 520, 400), run(.05), look();
+    else drag(200, 600, 0, -190, true), run(.3), look();
+    save([w stringByAppendingString:@"-3"]);
+    ui_settings("Last.fm"), run(1), look(), save([w stringByAppendingString:@"-4"]);
+    app.key(27, false), app.key(27, false), run(1), look();
+    ui_show(playlist(1)), run(1.5), look();
+    if (wide) app.pointer(700, 300), app.secondary(700, 300);
+    else touch_named("More");
+    run(1), look(), save([w stringByAppendingString:@"-5"]);
+    touch_named("Sort"), run(1), look(), save([w stringByAppendingString:@"-6"]);
+    app.key(27, false), run(1), look(), app.key(27, false), run(1), look();
+    if (wide) app.pointer(-1, -1), app.key('\t', false), run(.2), look(), app.key('\t', false), run(.2), look(), save(@"mac-7");
+  }
+}
 static void window_flows(void) {
   enum { EACH = 8 };
   const double T = 1 / 20.0;
@@ -726,7 +754,7 @@ static void what_is_out_of_sight_cant_be_touched(void) {
   tap(x, foot + 20);                                         // under the box
   run(1);
   SO(!strstr(fake_did, "add"));
-  SO(!choices_open());
+  SO(!az_choices_are_open());
 }
 static void a_choice_is_made_once(void) {
   anew(true, 1280, 800);
@@ -815,8 +843,8 @@ static void a_search_is_seen_when_it_is_typed_in(void) {
 }
 static void the_bar_opens_wherever_it_is_touched(void) {
   anew(false, 402, 874);
-  AzRect r = named("Position")->r;
-  tap(200, r.y + r.h / 2 + 6);
+  AzRect r = named("Now playing")->r;
+  tap(200, r.y + 3);
   run(.5);
   SO(player_is_open());
 }
@@ -1046,7 +1074,7 @@ static void a_list_stands_still_under_a_finger(void) {
   anew(false, 402, 874);
   see(11);
   frame();
-  Scroll *s = page_scroll();
+  AzScroll *s = page_scroll();
   for (int k = 0; k < 2; k++) {
     app.touch(AZ_TOUCH, 200, 600, now);                      // thrown
     for (int i = 1; i <= 8; i++) run(.01), app.touch(AZ_MOVE, 200, 600 - i * 24, now);
@@ -1078,7 +1106,7 @@ static void up_scrolls_and_down_puts_away(void) {
     else ui_player(2);
     run(1);
     frame();
-    Scroll *s = k < 2 ? page_scroll() : k < 4 ? search_scroll() : player_scroll(200, 400);
+    AzScroll *s = k < 2 ? page_scroll() : k < 4 ? search_scroll() : player_scroll();
     float up = k % 2 ? 1 : -1;
     drag(200, 400, 0, up * 240, true);
     SO(up > 0 || s->at > 100);
@@ -1152,9 +1180,9 @@ static void a_menu_goes_with_its_library(void) {
   AzRect r = named("IGOR")->r;
   app.secondary(r.x + 40, r.y + 40);
   run(.5);
-  SO(choices_open());
+  SO(az_choices_are_open());
   anew(true, 1280, 900);
-  SO(!choices_open());
+  SO(!az_choices_are_open());
 }
 static void a_tap_is_of_what_was_touched(void) {
   anew(true, 1280, 900);
@@ -1460,7 +1488,7 @@ static void a_song_is_only_moved_through_on_purpose(void) {
 static void words_stay_where_they_are_touched(void) {
   phone();
   fake_play(9, 2, 0), ui_player(1), go(1.5);
-  Scroll *w = player_scroll(200, 400);
+  AzScroll *w = player_scroll();
   SO(w != NULL);
   if (!w) return;
   float was = w->at;
@@ -1485,11 +1513,11 @@ static void a_held_finger_goes_on_to_a_choice(void) {
   AzRect r = nth(H_ROW, 1).r;
   *fake_did = 0;
   app.touch(AZ_TOUCH, r.x + 100, r.y + 20, now), go(.8);
-  SO(choices_open());
+  SO(az_choices_are_open());
   AzRect c = named("Play next")->r;
   for (int i = 1; i <= 8; i++) run(1 / 60.0), app.touch(AZ_MOVE, mix(r.x + 100, c.x + 60, i / 8.f), mix(r.y + 20, c.y + 20, i / 8.f), now);
   app.touch(AZ_UP, c.x + 60, c.y + 20, now), go(.6);
-  SO(!choices_open());
+  SO(!az_choices_are_open());
   SO(strstr(fake_did, "next"));
 }
 static void nothing_moves_nothing_is_drawn(void) {
@@ -1541,7 +1569,7 @@ static void a_click_is_where_it_ends(void) {
   window_();
   AzRect c = named("IGOR")->r;
   app.touch(AZ_TOUCH, c.x + 60, c.y + 60, now), go(.8), app.touch(AZ_MOVE, c.x + 80, c.y + 70, now), app.touch(AZ_UP, c.x + 80, c.y + 70, now), go(1);
-  SO(page_is_open() && !choices_open());                      // held long, and not quite still
+  SO(page_is_open() && !az_choices_are_open());                      // held long, and not quite still
   page_back(), run(.05);
   click(c.x + 60, c.y + 60, 1), go(1);                        // and the wall answers while the page goes
   SO(page_is_open());
@@ -1584,10 +1612,10 @@ static void the_keys_reach_everything(void) {
   SO(page_keyed()->picked_n == 3);
   AzRect r = nth(H_ROW, 1).r;
   app.secondary(r.x + 200, r.y + 10), go(.5);
-  SO(choices_open());
+  SO(az_choices_are_open());
   *fake_did = 0;
   app.key('d', false), app.key('\n', false), go(.4);
-  SO(!choices_open() && strstr(fake_did, "next"));
+  SO(!az_choices_are_open() && strstr(fake_did, "next"));
   ui_settings(""), go(1);
   app.key('d', false), app.key('d', false), app.key('\n', false), go(1);
   frame();
@@ -1624,7 +1652,7 @@ static void nothing_lights_up_under_a_menu(void) {
   for (int i = 0; i < n; i++) more |= all[i].what == H_ROW_MORE;
   SO(!more);
   app.secondary(q.x + q.w - 200, q.y + 20), go(.5);
-  SO(choices_open());                                         // it goes there
+  SO(az_choices_are_open());                                         // it goes there
   app.key(27, false), go(.5);
 }
 static void a_screen_reader_does_what_it_says(void) {
@@ -1637,7 +1665,7 @@ static void a_screen_reader_does_what_it_says(void) {
   app.nudge(H_SCRUB, 0, 1);
   SO(strstr(fake_did, "seek"));
   ui_settings(""), go(1), frame();
-  int n, from = az_hots_above(1280, 800);
+  int n, from = az_hots_above();
   const AzHot *all = az_hots(&n);
   for (int i = from; i < n; i++) SO(all[i].what >= AZ_MENU);
   app.key(27, false), go(1);
@@ -1653,7 +1681,7 @@ static void the_end_of_a_list_gives_way(void) {
   window_();
   see(11), go(1);
   for (int i = 0; i < 10; i++) app.wheel(AZ_FINGERS, 0, -30, 900, 400), run(1 / 60.0);
-  SO(page_scroll()->at < -20);
+  SO(page_scroll()->at < -10 && page_scroll()->at > -20);     // by a twentieth, as AppKit has it
   app.wheel(AZ_LIFTED, 0, 0, 900, 400), go(1);
   SO(fabsf(page_scroll()->at) < 1);
   app.wheel(AZ_FINGERS, -1, 0, 900, 400), run(1 / 60.0);      // a little to the side at first, and then down
@@ -1687,7 +1715,31 @@ static void with_less_motion_nothing_flies(void) {
   az_still = false;
 }
 
+static void escape_is_one_step(void) {
+  AzLayer all[32];
+  for (int wide = 0; wide < 2; wide++) {
+    anew(wide, wide ? 1280 : 402, wide ? 800 : 874), go(.5);
+    ui_settings("Spotify"), go(1);
+    SO(az_layers(all, 32) == 2);
+    app.key(27, false), go(1);
+    SO(az_layers(all, 32) == 1 && !strcmp(all[0].name, "Settings") && named("SoundCloud"));   // off Spotify, not out of the settings
+    app.key(27, false), app.key(27, false), go(1);            // twice at once is twice
+    SO(!az_menu_is_open() && !app.key(27, false));
+  }
+  see(11), go(1), ui_beside(2), go(1);                        // what was opened last goes first
+  app.key(27, false), go(1);
+  SO(page_is_open() && !beside_open());
+  AzRect r = nth(H_ROW, 1).r;
+  app.secondary(r.x + 200, r.y + 10), go(.5), press("Add to playlist"), go(.5);
+  SO(az_choices_are_open() && named("New playlist"));
+  app.key(27, false), go(.5);
+  SO(az_choices_are_open() && named("Play next"));            // back to the list it came from
+  app.key(27, false), go(.5);
+  SO(!az_choices_are_open() && page_is_open());
+}
+
 static int check(void) {
+  escape_is_one_step();
   with_less_motion_nothing_flies();
   two_clicks_mean_one();
   a_click_is_where_it_ends();
@@ -1824,6 +1876,31 @@ static void play(int n, int seed) {
   printf("%d things done, %ld shapes drawn, %ld snapshots left over\n", n, shapes, fake_held);
 }
 
+// ---- somebody who has all day, and misses nothing
+
+static double what_time(void) { return now; }
+static void anew_(void) {
+  az_menu_close(), az_choices_close(), see_cover_end(), player_close(), beside_close(), pages_back(), search_end();
+  az_type_end();
+  run(1), frame();
+  wall_scroll()->at = 0;
+  frame();
+}
+static void draw_one(void) { frame(); }
+static int robot(int steps, int only) {
+  static const struct { bool wide; float w, h; } sizes[] = {{true, 1280, 800}, {true, 720, 520}, {true, 1920, 1100}, {false, 402, 874}, {false, 375, 667}, {true, 980, 640}, {false, 320, 693}};
+  int all = 0;
+  fake_silent = true;
+  for (int i = 0; i < 7; i++) {
+    if (only >= 0 && i != only) continue;
+    anew(sizes[i].wide, sizes[i].w, sizes[i].h);
+    printf("%.0f x %.0f\n", W, H);
+    all += az_robot(&(AzRobot){.app = app, .wide = sizes[i].wide, .w = W, .h = H, .run = run, .look = draw_one, .now = what_time, .fresh = anew_}, steps, 7);
+  }
+  ui_close();
+  return all > 0;
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -1834,6 +1911,7 @@ int main(int argc, char **argv) {
     az_system_letters();
     fake_open();
     if (argc > 1 && !strcmp(argv[1], "check")) return check();
+    if (argc > 1 && !strcmp(argv[1], "robot")) return robot(argc > 2 ? atoi(argv[2]) : 256, argc > 3 ? atoi(argv[3]) : -1);
     if (argc > 2 && !strcmp(argv[1], "play")) return play(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 7), 0;
     dev = MTLCreateSystemDefaultDevice();
     queue = [dev newCommandQueue];
@@ -1854,6 +1932,9 @@ int main(int argc, char **argv) {
     } else if (argc > 2 && !strcmp(argv[1], "window-ways")) {
       out = @(argv[2]);
       window_ways();
+    } else if (argc > 2 && !strcmp(argv[1], "menus")) {
+      out = @(argv[2]);
+      menus();
     } else if (argc > 2 && !strcmp(argv[1], "shots")) {
       out = @(argv[2]);
       shots();

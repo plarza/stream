@@ -88,14 +88,8 @@ void volume_mute(void) {
   louder(volume > 0 ? 0 : before_mute, true);
 }
 static void draw_volume(float x, float y, float w) {
-  Rect r = {x - 10, y - 16, w + 20, 32};
-  bool lit = over(r) || pressed(H_VOLUME, 0);
-  float thick = lit ? 6 : 4;
   button(volume > 0 ? AZ_LOUD : AZ_MUTE, x - 26, y, 14, fade(WHITE, .8f), H_MUTE, volume > 0 ? "Mute" : "Unmute");
-  az_fill((Rect){x, y - thick / 2, w, thick}, thick / 2, fade(WHITE, .20f));
-  az_fill((Rect){x, y - thick / 2, fmaxf(thick, w * volume), thick}, thick / 2, fade(WHITE, lit ? 1 : .8f));
-  if (lit) az_fill((Rect){x + w * volume - 6, y - 6, 12, 12}, 6, WHITE);
-  az_hot(r, H_VOLUME, 0, "Volume");
+  az_slider((Rect){x - 10, y - 16, w + 20, 32}, volume, 1, H_VOLUME, "Volume");
 }
 
 bool dock_step(float dt) {
@@ -127,7 +121,8 @@ void dock_draw(float away) {
   az_behind(all);
   az_glass((Rect){-80, y, on.w + 160, h + 120}, 0, (Glass){.kind = GLASS_DARK});
   az_fill(all, 0, fade(RGB(0x060607), .74f));
-  float in = on.wide ? 0 : hand(H_BAR, 0);
+  float in = on.wide ? 0 : az_press(H_BAR, 0);
+  if (on.wide && az_under_mouse(H_BAR, 0)) in = .5f;
   if (in > 0) az_fill((Rect){0, y, on.w, h}, 0, fade(WHITE, .06f * in));
   if (away < .05f) az_hot((Rect){0, y, on.w, h}, H_BAR, 0, "Now playing");
   bool playing = p->status == STREAM_PLAYING;
@@ -136,7 +131,7 @@ void dock_draw(float away) {
   float total = fmaxf(t->duration_ms / 1000.f, 1), at = clampf(song_at() / total, 0, 1), thick = mix(2, 5, grown.at);
   az_fill((Rect){0, y - thick / 2, on.w, thick}, 0, fade(WHITE, .14f));
   az_fill((Rect){0, y - thick / 2, on.w * at, thick}, 0, WHITE);
-  if (away < .05f) az_hot((Rect){0, y - 12, on.w, 26}, H_SCRUB, 0, "Position");
+  if (on.wide && away < .05f) az_hot((Rect){0, y - 12, on.w, 26}, H_SCRUB, 0, "Position");   // a finger moves through the song in the player
   if (grown.at > .02f) {
     char text[16];
     float to = scrubs ? at : clampf(on.px / on.w, 0, 1), x = clampf(on.w * to, 40, on.w - 40);
@@ -177,7 +172,7 @@ void dock_draw(float away) {
   if (!on.wide) az_unclip();
   if (on.wide && away < .05f) {                               // under the mouse its cover says that it opens
     Rect art = {left, m - s / 2, s, s};
-    if (over(art)) {
+    if (az_over(art)) {
       az_fill(art, 5, fade(BLACK, .45f));
       az_icon(AZ_RISE, left + s / 2, m, 18, WHITE);
     }

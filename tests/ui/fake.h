@@ -14,3 +14,4 @@ StreamItem fake_playlist(int playlist);
 void fake_lose(int playlist);  // its first song is gone
 void fake_duet(const char *all, const char *a, const char *b);   // who the song that plays is by
 extern uint64_t fake_moved;    // the last song moved in the queue
+extern bool fake_silent;       // nothing plays, whatever is asked for

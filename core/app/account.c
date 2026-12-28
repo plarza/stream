@@ -128,6 +128,7 @@ static void put_web(StreamCore *core, StreamWeb *web) {
 static void set_playback(StreamCore *core, bool on) {
   pthread_mutex_lock(&core->links->lock);
   core->links->account.spotify_playback = on;
+  if (on && !core->links->account.spotify_free) core->links->account.spotify_premium = true;
   pthread_mutex_unlock(&core->links->lock);
 }
 
@@ -267,7 +268,10 @@ static bool who(StreamCore *core, AzaCancel *cancel, AzaError *error) {
     if (!name.at) name = aza_json_str(aza_json_get(me, "id"));
     pthread_mutex_lock(&core->links->lock);
     put_text(&core->links->spotify_user, name.at);
-    core->links->account.spotify_premium = aza_same(aza_json_str(aza_json_get(me, "product")), AZA_STR("premium"));
+    AzaStr plan = aza_json_str(aza_json_get(me, "product"));
+    bool paid = aza_same(plan, AZA_STR("premium"));
+    core->links->account.spotify_free = plan.length && !paid;
+    core->links->account.spotify_premium = paid || (!plan.length && core->links->account.spotify_playback);
     pthread_mutex_unlock(&core->links->lock);
     tell_account(core);
   }
@@ -413,7 +417,7 @@ static bool sign_out(StreamAsk *ask, AzaError *error) {
   stream_set_secret(core, STREAM_PLAYBACK_LOGIN, NULL);
   StreamLinks *links = core->links;
   pthread_mutex_lock(&links->lock);
-  links->account.spotify_web = links->account.spotify_playback = links->account.spotify_premium = false;
+  links->account.spotify_web = links->account.spotify_playback = links->account.spotify_premium = links->account.spotify_free = false;
   links->account.sign_in = STREAM_SIGN_IN_IDLE;
   put_text(&links->spotify_user, NULL);
   put_text(&links->problem, NULL);
