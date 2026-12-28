@@ -44,8 +44,8 @@ What Stream leaves out, and why, is in [SPEC.md](SPEC.md).
 Needs Xcode 27 and XcodeGen. The whole app builds in seconds, and a changed line in the core in half of one.
 
 ```sh
-scripts/test.sh core       # the core, plain and under the sanitizers: put most tests here
-scripts/test.sh            # the core, then the app in the simulator
+scripts/test.sh quick      # while working: the core, plain, and the interface; seconds
+scripts/test.sh            # everything: the core under the sanitizers too, and the app in the simulator
 tests/ui/run.sh shots OUT  # every screen on a made-up library, as pictures; also bench, films, window, play N, web
 scripts/release-mac.sh  # signed, notarized Mac release
 ```

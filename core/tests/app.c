@@ -1,4 +1,5 @@
 // What the core works out by itself, against the Rust's own answers (tests/core/vectors).
+#include "tests/large.h"
 #include "tests/test.h"
 
 #include <time.h>
@@ -852,24 +853,28 @@ static void time_keystrokes(int songs) {
 
 static void every_keystroke(void) {
   time_keystrokes(4000);
-  time_keystrokes(100000);
+  if (large()) time_keystrokes(100000);
 }
 
-int main(void) {
-  RUN(names);
-  RUN(matching);
-  RUN(ranking);
-  RUN(spellings);
-  RUN(lengths);
-  RUN(nonsense);
-  RUN(the_same_schema);
-  RUN(a_library_of_the_rust);
-  RUN(numbers_and_descriptions_read_well);
-  RUN(a_disk_thats_unplugged_loses_nothing);
-  RUN(pages_that_are_damaged);
-  RUN(what_your_lists_hold_is_kept_up);
-  RUN(an_album_only_a_song_mentions);
-  RUN(what_is_new_by_those_you_follow);
-  RUN(every_keystroke);
-  return DONE();
+#include "tests/aside.h"
+
+int main(int count, char **words) {
+  static const Aside ALL[] = {
+      ASIDE(names),
+      ASIDE(matching),
+      ASIDE(ranking),
+      ASIDE(spellings),
+      ASIDE(lengths),
+      ASIDE(nonsense),
+      ASIDE(the_same_schema),
+      ASIDE(a_library_of_the_rust),
+      ASIDE(numbers_and_descriptions_read_well),
+      ASIDE(a_disk_thats_unplugged_loses_nothing),
+      ASIDE(pages_that_are_damaged),
+      ASIDE(what_your_lists_hold_is_kept_up),
+      ASIDE(an_album_only_a_song_mentions),
+      ASIDE(what_is_new_by_those_you_follow),
+      ASIDE(every_keystroke),
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, words);
 }

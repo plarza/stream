@@ -49,9 +49,13 @@ static void ids_from_many_threads(void) {
   CHECK_INT(wrong, 0);
 }
 
-int main(void) {
-  RUN(ids);
-  RUN(ids_from_many_threads);
-  RUN(json);
-  return DONE();
+#include "tests/aside.h"
+
+int main(int count, char **words) {
+  static const Aside ALL[] = {
+      ASIDE(ids),
+      ASIDE(ids_from_many_threads),
+      ASIDE(json),
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, words);
 }

@@ -140,7 +140,11 @@ static void made_up_songs_come_back(void) {
   static const char *const bits[] = {"love", "Love", "LOVE", " ", " ", " ", ", ", "the", "é", "’", "'", "夜", "ก", "-", "9", "\t", "(", "rAnDoM", "ǅ", "a"};
   const char *path = fresh("made-up");
   Verses *v = verses_open(path);
+#if __has_feature(thread_sanitizer)
+  enum { SONGS = 256 };
+#else
   enum { SONGS = 1200 };
+#endif
   static StreamLyrics all[SONGS];
   AzaArena arena = {0};
   for (int i = 0; i < SONGS; i++) {
@@ -157,7 +161,7 @@ static void made_up_songs_come_back(void) {
     char name[32];
     snprintf(name, sizeof name, "local:track:%d", i);
     verses_put(v, aza_str(name), &all[i], 0);
-    if (i == 900) verses_close(v), v = verses_open(path);
+    if (i == SONGS * 3 / 4) verses_close(v), v = verses_open(path);
   }
   int wrong = 0;
   for (int i = 0; i < SONGS; i++) {
@@ -292,7 +296,11 @@ static void a_full_disk_costs_nothing(void) {
   put_some(v, 0, 2000);
   CHECK_INT(still_there(v, 2000), 2000);
   verses_close(v);
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)  // how fast it is
   CHECK(aza_ticks_ms() - since < 4096);
+#else
+  (void)since;
+#endif
   chmod(folder, 0700);
   v = verses_open(path);
   CHECK_INT(still_there(v, 2000), 2000);
@@ -304,19 +312,24 @@ static void a_full_disk_costs_nothing(void) {
 
 // Songs go in, come out and are looked for while a new file is made of those before them.
 static void it_is_packed_beside_everything_else(void) {
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+  enum { EACH = 128, TIMES = 4 };
+#else
+  enum { EACH = 512, TIMES = 20 };
+#endif
   const char *path = fresh("beside");
   Verses *v = verses_open(path);
   dispatch_apply(8, DISPATCH_APPLY_AUTO, ^(size_t part) {
-    put_some(v, (uint32_t)part * 500, (uint32_t)part * 500 + 500);
+    put_some(v, (uint32_t)part * EACH, (uint32_t)part * EACH + EACH);
     AzaArena arena = {0};
     Verse found[4];
-    for (int i = 0; i < 20; i++) verses_find(v, &arena, "song 77 goes on", found, 4);
+    for (int i = 0; i < TIMES; i++) verses_find(v, &arena, "song 77 goes on", found, 4);
     aza_arena_free(&arena);
   });
-  CHECK_INT(still_there(v, 4000), 4000);
+  CHECK_INT(still_there(v, 8 * EACH), 8 * EACH);
   verses_close(v);
   v = verses_open(path);
-  CHECK_INT(still_there(v, 4000), 4000);
+  CHECK_INT(still_there(v, 8 * EACH), 8 * EACH);
   verses_close(v);
   gone(path);
 }
@@ -344,14 +357,18 @@ static void odd_words_and_the_right_time(void) {
   gone(path);
 }
 
-int main(void) {
-  a_damaged_file_harms_nothing();
-  a_file_that_cant_be_read_stays();
-  a_full_disk_costs_nothing();
-  it_is_packed_beside_everything_else();
-  odd_words_and_the_right_time();
-  all_of_it_comes_back();
-  a_line_is_found();
-  made_up_songs_come_back();
-  return DONE();
+#include "tests/aside.h"
+
+int main(int count, char **words) {
+  static const Aside ALL[] = {
+      ASIDE(a_damaged_file_harms_nothing),
+      ASIDE(a_file_that_cant_be_read_stays),
+      ASIDE(a_full_disk_costs_nothing),
+      ASIDE(it_is_packed_beside_everything_else),
+      ASIDE(odd_words_and_the_right_time),
+      ASIDE(all_of_it_comes_back),
+      ASIDE(a_line_is_found),
+      ASIDE(made_up_songs_come_back),
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, words);
 }

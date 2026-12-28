@@ -171,11 +171,14 @@ static void no_tag_makes_it_crash(void) {
   }
 }
 
-int main(void) {
+#include "tests/aside.h"
+
+int main(int count, char **words) {
   CHECK(aza_read_file(&list, "tests/sound/tagged.txt", NULL));
-  RUN(every_kind_of_tag_says_what_it_said);
-  RUN(more_than_it_said);
-  RUN(no_tag_makes_it_crash);
-  aza_free(&list);
-  return DONE();
+  static const Aside ALL[] = {
+      ASIDE(every_kind_of_tag_says_what_it_said),
+      ASIDE(more_than_it_said),
+      ASIDE(no_tag_makes_it_crash),
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, words);
 }

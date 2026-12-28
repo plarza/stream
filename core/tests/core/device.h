@@ -116,7 +116,8 @@ StreamItem item_named(Device *d, StreamShelfKind kind, const char *title);  // t
 StreamTrack song_named(Device *d, const char *title);                       // of your files
 StreamId row_key(Device *d, StreamList list, uint32_t at);
 StreamTrack row_track(Device *d, StreamList list, uint32_t at);
-const StreamPage *page_of(Device *d, StreamId id);  // a snapshot, once one is known; or NULL after half a second
+const StreamPage *page_of(Device *d, StreamId id);  // a snapshot, once one is known
+bool no_page_of(Device *d, StreamId id);             // none is known, or soon none
 bool wait_page(Device *d, StreamId id, bool (*so)(const StreamPage *page));
 const char *playing(Device *d);  // the title, for good
 StreamStatus status(Device *d);

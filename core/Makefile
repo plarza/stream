@@ -19,7 +19,7 @@ LIBS := -lsqlite3 -lz -licucore -framework Foundation -framework Security -frame
 
 SOURCES := $(wildcard *.c $(PARTS:%=%/*.c) $(PARTS:%=%/*.m))
 OBJECTS := $(SOURCES:%=$(OUT)/%.o)
-TESTS := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/*.c))
+TESTS := $(patsubst tests/%.c,$(OUT)/tests/%,$(filter-out tests/run.c tests/flush.c,$(wildcard tests/*.c)))
 
 all: $(OUT)/libstream.a
 
@@ -50,6 +50,8 @@ $(OUT)/tests/%: tests/%.c $(OUT)/libstream.a $(AZA_OUT)/libaza.a
 $(OUT)/bench: bench/bench.c $(OUT)/libstream.a $(AZA_OUT)/libaza.a
 	$(CC) $(FLAGS) -MMD -MP $< $(OUT)/libstream.a $(AZA_OUT)/libaza.a $(LIBS) -o $@
 
+tests: $(TESTS)
+
 # Each by itself, so `make -j4 test` runs them side by side; what one says comes in one piece.
 test: $(TESTS:=.run)
 $(TESTS:=.run): %.run: %
@@ -62,6 +64,6 @@ clean:
 	rm -rf build
 
 FORCE:
-.PHONY: all test clean FORCE $(TESTS:=.run)
+.PHONY: all tests test clean FORCE $(TESTS:=.run)
 .SECONDARY:
 -include $(OBJECTS:.o=.d) $(TESTS:=.d)

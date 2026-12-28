@@ -19,7 +19,9 @@ static float *drums(double seconds, double bpm, double offset, float pitch, floa
     double in = t - n * period;
     double quick = fmod(t, period / 2);
     bool down = fmod(n, 4) == 0;
-    double x = (down ? 0.6 : 0.3) * sin(2 * M_PI * 60 * in) * exp(-in * 14) + 0.25 * sin(2 * M_PI * pitch * in) * exp(-in * 60) + 0.05 * sin(2 * M_PI * 7000 * quick) * exp(-quick * 200);
+    double x = (down ? 0.6 : 0.3) * sin(2 * M_PI * 60 * in) * exp(-in * 14);
+    if (in < .25) x += 0.25 * sin(2 * M_PI * pitch * in) * exp(-in * 60);  // later it is too quiet to count
+    if (quick < .0625) x += 0.05 * sin(2 * M_PI * 7000 * quick) * exp(-quick * 200);
     double left = seconds - (double)i / RATE;
     if (fade_from > 0 && left < fade_from) x *= left / fade_from;
     out[2 * i] = out[2 * i + 1] = (float)x;
@@ -65,9 +67,9 @@ static double strikes(const float *stereo, size_t frames, double about, double p
   return place;
 }
 
-static void both_play_on_the_same_beat(void) {
+static void both_play_on_the_same_beat(size_t i) {
   static const double tempos[][2] = {{120, 126}, {126, 120}, {100, 100}, {140, 148}, {87, 174}};
-  for (size_t i = 0; i < 5; i++) {
+  {
     size_t a_frames;
     size_t b_frames;
     float *a = drums(40, tempos[i][0], 0.21, 900, 3, &a_frames);
@@ -101,6 +103,12 @@ static void both_play_on_the_same_beat(void) {
   }
 }
 
+static void a_faster_song_comes_in_on_the_beat(void) { both_play_on_the_same_beat(0); }
+static void a_slower_song_comes_in_on_the_beat(void) { both_play_on_the_same_beat(1); }
+static void a_song_as_fast_comes_in_on_the_beat(void) { both_play_on_the_same_beat(2); }
+static void quick_songs_meet_on_the_beat(void) { both_play_on_the_same_beat(3); }
+static void a_song_twice_as_fast_comes_in_on_the_beat(void) { both_play_on_the_same_beat(4); }
+
 static void songs_that_dont_go_together_arent_forced(void) {
   size_t a_frames;
   size_t b_frames;
@@ -127,9 +135,17 @@ static void songs_that_dont_go_together_arent_forced(void) {
   free(b);
 }
 
-int main(void) {
-  RUN(the_beat_is_found_to_a_thousandth);
-  RUN(both_play_on_the_same_beat);
-  RUN(songs_that_dont_go_together_arent_forced);
-  return DONE();
+#include "tests/aside.h"
+
+int main(int count, char **words) {
+  static const Aside ALL[] = {
+      ASIDE(the_beat_is_found_to_a_thousandth),
+      ASIDE(a_faster_song_comes_in_on_the_beat),
+      ASIDE(a_slower_song_comes_in_on_the_beat),
+      ASIDE(a_song_as_fast_comes_in_on_the_beat),
+      ASIDE(quick_songs_meet_on_the_beat),
+      ASIDE(a_song_twice_as_fast_comes_in_on_the_beat),
+      ASIDE(songs_that_dont_go_together_arent_forced),
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, words);
 }

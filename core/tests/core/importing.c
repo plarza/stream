@@ -1,5 +1,6 @@
 // What the Stream before this one left on a device and in the account, invented in its shape.
 #include "device.h"
+#include "tests/large.h"
 
 #include <sqlite3.h>
 
@@ -329,6 +330,7 @@ static uint64_t tick(void) {
 }
 
 static void five_years_of_music_open_at_once(void) {
+  if (!large()) return;
   Device *d = device_new((Setup){.phone = true, .before = five_years});
   // The whole of History, every row of it, off the main thread.
   uint64_t since = tick();

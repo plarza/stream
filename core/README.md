@@ -16,8 +16,9 @@ Nothing but what macOS and iOS bring: SQLite, zlib, ICU, NSURLSession, Network, 
 The app compiles these files itself (`project.yml`), and protocol's through the package at `.deps/kit/protocol`, which is
 also AzaUI's `AzaKit`. There is nothing to run before it but `deps.sh`.
 
-By itself: `make`, with `../../protocol/c` where that checkout is, else `.deps`. `make -j4 test` runs the tests side by
-side, and again with `SAN=address,undefined` and `SAN=thread`; `../scripts/test.sh core` does all three at once. While
+By itself: `make`, with `../../protocol/c` where that checkout is, else `.deps`. `make -j4 test` runs the tests,
+and again with `SAN=address,undefined` and `SAN=thread`; `../scripts/test.sh core` runs each test of all three as a process
+of its own, as many at once as there is room for (`tests/run.c`). While
 several people write, each builds a part for themselves: `make run-services WHO=me PARTS=services AZA_PARTS=`.
 
 ## Held against the Rust

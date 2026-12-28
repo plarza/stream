@@ -42,13 +42,7 @@ targets:
         script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
         basedOnDependencyAnalysis: false
     platform: iOS
-    scheme:
-      testTargets: [StreamTests-iOS]
-      # The app the unit tests are in: the fixture library, silent, nothing kept. (UI tests start their own.)
-      commandLineArguments:
-        "-uiTesting YES": true
-        "-signInAnswered YES": true
-        "-musicFolder $(SRCROOT)/tests/library/Music": true
+    scheme: {}
     sources:
       - path: Shared
         excludes: [Pressings]
@@ -113,20 +107,6 @@ targets:
         # aza sign-ins come back as universal links to stream.aza.network/aza.
         com.apple.developer.associated-domains:
           - applinks:stream.aza.network
-  StreamTests-iOS:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - path: tests/AppTests
-    dependencies:
-      - target: Stream-iOS
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: network.aza.stream.tests
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Stream.app/Stream
-        BUNDLE_LOADER: $(TEST_HOST)
-        GENERATE_INFOPLIST_FILE: YES
-        TARGETED_DEVICE_FAMILY: "1"
   Stream-macOS:
     type: application
     preBuildScripts:

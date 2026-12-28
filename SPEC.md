@@ -317,8 +317,9 @@ Records are records: a jacket of folded card with the disc between its two sheet
   sample by sample. Most tests belong here.
 - `ui/test.sh OUT`: every screen drawn on a made-up library, no window. `ui/test.sh --play N`: N random
   gestures under the address and undefined-behaviour checks.
-- `scripts/test.sh ui`: the app in the **iOS Simulator** (`tests/AppTests`: calls, headphones, memory,
-  long lists), on a simulator of its own.
+- `scripts/test.sh ui`: the app in the **iOS Simulator** (`iOS/Checks.swift`: calls, headphones, memory,
+  links), on a simulator of its own; the app runs them itself.
+- `scripts/test.sh quick` is for while working. What hasn't changed since it passed isn't run again.
 - Under `-uiTesting YES` the app has a library of its own in a temporary folder, keeps nothing,
   reaches no service and is silent; on a Mac it opens no audio device and leaves the media keys and
   Now Playing alone. `tests/make-fixtures.sh` makes the music.

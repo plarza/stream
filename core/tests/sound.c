@@ -931,35 +931,38 @@ static void a_queue_is_what_a_plain_list_would_be(void) {
   queue_close(&queue);
 }
 
-int main(void) {
+#include "tests/aside.h"
+
+int main(int count, char **words) {
   CHECK(aza_read_file(&list, "tests/sound/heard.txt", NULL));
-  RUN(every_kind_of_file_is_what_it_was);
-  RUN(a_seek_lands_on_the_frame_and_changes_nothing);
-  RUN(a_file_still_arriving_sounds_the_same);
-  RUN(flac_of_32_bits_is_whole);
-  RUN(streams_one_behind_the_other_all_play);
-  RUN(three_songs_of_one_recording_are_the_recording_again);
-  RUN(itunes_note_is_exact);
-  RUN(no_bytes_make_it_crash);
-  RUN(at_the_devices_rate_nothing_is_touched);
-  RUN(two_songs_of_one_recording_join_without_a_seam_at_another_rate);
-  RUN(what_can_be_heard_passes_and_what_would_fold_back_doesnt);
-  RUN(a_change_of_rate_ends_the_old_song_whole);
-  RUN(gain_never_clips_and_spotifys_limiter_only_works_when_it_must);
-  RUN(mono_and_surround_become_stereo);
-  RUN(samples_come_out_as_they_went_in);
-  RUN(nothing_clicks_when_pausing_jumping_or_turning_it_down);
-  RUN(a_jump_throws_away_what_was_buffered_and_who_was_writing);
-  RUN(a_song_that_is_no_longer_next_is_left_out_on_the_frame);
-  RUN(silence_is_counted_only_while_more_should_come);
-  RUN(a_full_ring_sleeps_until_half_and_a_paused_one_until_told);
-  RUN(added_songs_sit_between_this_song_and_the_rest);
-  RUN(moving_a_song_keeps_the_groups_whole);
-  RUN(shuffle_starts_with_the_song_picked_and_goes_back_in_order);
-  RUN(repeat_is_this_song_and_next_still_goes_on);
-  RUN(it_comes_back_as_it_was_without_songs_that_are_gone);
-  RUN(taking_songs_out_leaves_the_current_one);
-  RUN(a_queue_is_what_a_plain_list_would_be);
-  aza_free(&list);
-  return DONE();
+  static const Aside ALL[] = {
+      ASIDE(every_kind_of_file_is_what_it_was),
+      ASIDE(a_seek_lands_on_the_frame_and_changes_nothing),
+      ASIDE(a_file_still_arriving_sounds_the_same),
+      ASIDE(flac_of_32_bits_is_whole),
+      ASIDE(streams_one_behind_the_other_all_play),
+      ASIDE(three_songs_of_one_recording_are_the_recording_again),
+      ASIDE(itunes_note_is_exact),
+      ASIDE(no_bytes_make_it_crash),
+      ASIDE(at_the_devices_rate_nothing_is_touched),
+      ASIDE(two_songs_of_one_recording_join_without_a_seam_at_another_rate),
+      ASIDE(what_can_be_heard_passes_and_what_would_fold_back_doesnt),
+      ASIDE(a_change_of_rate_ends_the_old_song_whole),
+      ASIDE(gain_never_clips_and_spotifys_limiter_only_works_when_it_must),
+      ASIDE(mono_and_surround_become_stereo),
+      ASIDE(samples_come_out_as_they_went_in),
+      ASIDE(nothing_clicks_when_pausing_jumping_or_turning_it_down),
+      ASIDE(a_jump_throws_away_what_was_buffered_and_who_was_writing),
+      ASIDE(a_song_that_is_no_longer_next_is_left_out_on_the_frame),
+      ASIDE(silence_is_counted_only_while_more_should_come),
+      ASIDE(a_full_ring_sleeps_until_half_and_a_paused_one_until_told),
+      ASIDE(added_songs_sit_between_this_song_and_the_rest),
+      ASIDE(moving_a_song_keeps_the_groups_whole),
+      ASIDE(shuffle_starts_with_the_song_picked_and_goes_back_in_order),
+      ASIDE(repeat_is_this_song_and_next_still_goes_on),
+      ASIDE(it_comes_back_as_it_was_without_songs_that_are_gone),
+      ASIDE(taking_songs_out_leaves_the_current_one),
+      ASIDE(a_queue_is_what_a_plain_list_would_be),
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, words);
 }

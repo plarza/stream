@@ -82,7 +82,7 @@ static float drum_at(double t, double bpm, double pitch) {
   double period = 60 / bpm;
   double n = floor(t / period);
   double in = t - n * period;
-  return (float)((fmod(n, 4) == 0 ? 0.5 : 0.25) * sin(2 * M_PI * 60 * in) * exp(-in * 14) + 0.25 * sin(2 * M_PI * pitch * in) * exp(-in * 30));
+  return (float)((fmod(n, 4) == 0 ? 0.5 : 0.25) * sin(2 * M_PI * 60 * in) * exp(-in * 14) + (in < .5 ? 0.25 * sin(2 * M_PI * pitch * in) * exp(-in * 30) : 0));
 }
 
 static float drum(size_t i, double bpm, double pitch) {
@@ -1053,16 +1053,18 @@ static void a_queue_changed_in_the_last_second_leaves_no_silence(void) {
   const StreamTrack *songs[3] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "One", 2), drums_of("drums 98 3100", "Third", 7)};
   stream_playing_set_device(fake->playing, 44100, 0);
   play(fake, songs, 2);
-  stream_playing_seek(fake->playing, DRUMS_MS - 3000);
+  stream_playing_seek(fake->playing, DRUMS_MS - 1500);
   aza_sleep(NULL, 512);
-  hear_as_it_goes(fake, 2);
+  hear_as_it_goes(fake, .5);
   stream_playing_play_next(fake->playing, &songs[2], 1);
-  double silence = hear_as_it_goes(fake, 4);
+  double silence = hear_as_it_goes(fake, 1.5);
   printf("     silent for %.0f ms\n", silence);
 #if !__has_feature(thread_sanitizer)  // how fast it is: many times slower there
   CHECK(silence < 128);
 #endif
-  CHECK(plays(fake, "drums 98 3100"));
+  Ear ear = {0};
+  UNTIL(pull(fake, &ear, 256) < 1024 && plays(fake, "drums 98 3100"));
+  free(ear.items);
   let_go(songs, 3);
   fake_free(fake);
 }

@@ -76,6 +76,9 @@ final class Stage {
         az_wake()
         #if DEBUG
         if AppModel.isTesting, let script = AppModel.argument("-drive") { Task { await StageDrive.run(script, app, Self.gpu, Self.device) } }
+        #if os(iOS)
+        if AppModel.isTesting, AppModel.argument("-check") != nil { Task { await Checks.run() } }
+        #endif
         #endif
     }
 

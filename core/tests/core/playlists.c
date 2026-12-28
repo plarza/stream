@@ -13,7 +13,7 @@ static void take_out(Device *d, StreamId playlist, uint32_t at) {
   stream_remove_songs(d->core, playlist, &key, 1);
 }
 
-static StreamCopy copy_on(Device *d, StreamId playlist, StreamSource service) {
+static StreamCopy copy_now(Device *d, StreamId playlist, StreamSource service) {
   StreamCopy copy = {.problem = ""};
   const StreamPage *page = page_of(d, playlist);
   for (uint32_t i = 0; page && i < page->copy_count; i++) {
@@ -22,6 +22,17 @@ static StreamCopy copy_on(Device *d, StreamId playlist, StreamSource service) {
     copy.problem = keep_text(copy.problem);
   }
   aza_snap_drop(page);
+  return copy;
+}
+
+// Once the page has heard of it: that it is there, with songs in it, or that it isn't.
+static StreamCopy copy_on(Device *d, StreamId playlist, StreamSource service, bool there) {
+  uint64_t since = aza_ticks_ms();
+  StreamCopy copy = copy_now(d, playlist, service);
+  while ((copy.on != there || (there && !copy.found)) && aza_ticks_ms() - since < 16 << 10) {
+    aza_sleep(NULL, 1);
+    copy = copy_now(d, playlist, service);
+  }
   return copy;
 }
 
@@ -56,7 +67,7 @@ static void a_playlist_is_made_and_edited(void) {
   stream_delete_playlist(d->core, list);
   SHELF(d, STREAM_PLAYLISTS, "New");
   SONGS(d, stream_songs_of(list), "");
-  CHECK(!page_of(d, list));
+  CHECK(no_page_of(d, list));
   // And back, one step after another.
   static const struct { const char *said; const char *songs; } BACK[] = {
       {"“Later” is back", "Kettle|Sunrise|Tunnel|Dew"}, {"Named “Late” again", "Kettle|Sunrise|Tunnel|Dew"}, {"Moved back", "Sunrise|Tunnel|Dew|Kettle"},
@@ -152,7 +163,7 @@ static void a_playlist_is_kept_on_spotify_and_soundcloud(void) {
   // Each service has the songs it has, found by title, artist and length, and not the remix.
   there_is(w, true, "Drive: spotify:track:tunnel");
   there_is(w, false, "Drive: 12");
-  StreamCopy copy = copy_on(mac, list, STREAM_SPOTIFY);
+  StreamCopy copy = copy_on(mac, list, STREAM_SPOTIFY, true);
   CHECK(copy.on && copy.found == 1 && copy.total == 2);
   CHECK_STR(aza_str(copy.problem), "");
   // The copies don't show again in Library.
@@ -191,7 +202,7 @@ static void a_copy_deleted_on_spotify_stops_being_kept(void) {
   pthread_mutex_unlock(&w->lock);
   FINE(mac, stream_refresh_library(mac->core, true, got_it, &got));
   CHECK(wait_page(mac, list, says_deleted));
-  StreamCopy copy = copy_on(mac, list, STREAM_SPOTIFY);
+  StreamCopy copy = copy_on(mac, list, STREAM_SPOTIFY, false);
   CHECK(!copy.on && !copy.id);
   SONGS(mac, stream_songs_of(list), "Tunnel");
   device_free(mac);

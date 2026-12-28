@@ -534,15 +534,15 @@ static void as_the_rust(void) {
   AzaStr found = aza_split(&theirs, AZA_STR("--- asked\n"));
   AzaBuf log = settled(&arena, aza_all(&d.world->log), d.world->base);
   AzaStr ours = aza_all(&told);
-  int spared = 0;
   for (int i = 0; i < 2; i++) {
     AzaStr a = i ? aza_all(&log) : ours;
     AzaStr b = i ? theirs : found;
     while (a.length || b.length) {
       AzaStr x = aza_split(&a, AZA_STR("\n"));
       AzaStr y = aza_split(&b, AZA_STR("\n"));
-      // Other releases of a song are looked for four at a time until one is found: the last of them may not have been asked for.
-      for (; i && spared < 3 && !aza_same(x, y) && aza_starts(y, AZA_STR("POST /extended-metadata")); spared++) y = aza_split(&b, AZA_STR("\n"));
+      // Other releases of a song are looked for four at a time until one is found: how many had been asked for by
+      // then is a matter of time, and what was found is compared above. Nothing may be asked for that Rust didn't.
+      while (i && b.length && !aza_same(x, y) && aza_starts(y, AZA_STR("POST /extended-metadata"))) y = aza_split(&b, AZA_STR("\n"));
       // The Rust client leaves out what kind of body it sends to two of them.
       ptrdiff_t kind = aza_find(x, AZA_STR(" content-type:application/x-protobuf"));
       if (kind >= 0 && (aza_starts(x, AZA_STR("POST /client-token")) || aza_starts(x, AZA_STR("POST /login5"))))
@@ -617,41 +617,32 @@ static int time_songs(uint16_t port) {
   return 0;
 }
 
-// One of them, or all: `services songs`. `vectors`: those that the Rust core wrote answers for.
-static bool chosen(const char *test, int count, char **words) {
-  static const char *const VECTORS[] = {"primitives", "ids_and_credentials", "found_in_protobuf", "cdn_addresses", "found_in_json", "lyrics_of_all_kinds"};
-  if (count < 2 || strcmp(words[1], test) == 0) return true;
-  for (size_t i = 0; i < sizeof VECTORS / sizeof *VECTORS; i++) {
-    if (strcmp(words[1], "vectors") == 0 && strcmp(VECTORS[i], test) == 0) return true;
-  }
-  return false;
-}
-
-#define RUN_CHOSEN(test) \
-  if (chosen(#test, count, words)) RUN(test)
+#include "tests/aside.h"
 
 int main(int count, char **words) {
   if (count == 3 && strcmp(words[1], "time") == 0) return time_songs((uint16_t)atoi(words[2]));
   if (count == 4 && strcmp(words[1], "serve") == 0) return serve((uint16_t)atoi(words[2]), (uint16_t)atoi(words[3]));
-  RUN_CHOSEN(primitives);
-  RUN_CHOSEN(ids_and_credentials);
-  RUN_CHOSEN(found_in_protobuf);
-  RUN_CHOSEN(cdn_addresses);
-  RUN_CHOSEN(found_in_json);
-  RUN_CHOSEN(lyrics_of_all_kinds);
-  RUN_CHOSEN(logins);
-  RUN_CHOSEN(cancelled_login);
-  RUN_CHOSEN(songs);
-  RUN_CHOSEN(rough_ways);
-  RUN_CHOSEN(ahead_and_kept);
-  RUN_CHOSEN(pings);
-  RUN_CHOSEN(as_the_rust);
-  RUN_CHOSEN(web_api);
-  RUN_CHOSEN(approval);
-  RUN_CHOSEN(soundcloud);
-  RUN_CHOSEN(last_fm);
-  RUN_CHOSEN(lrclib);
-  RUN_CHOSEN(old_node);
-  RUN_CHOSEN(any_bytes);
-  return DONE();
+  static const Aside ALL[] = {
+      ASIDE(primitives),
+      ASIDE(ids_and_credentials),
+      ASIDE(found_in_protobuf),
+      ASIDE(cdn_addresses),
+      ASIDE(found_in_json),
+      ASIDE(lyrics_of_all_kinds),
+      ASIDE(logins),
+      ASIDE(cancelled_login),
+      ASIDE(songs),
+      ASIDE(rough_ways),
+      ASIDE(ahead_and_kept),
+      ASIDE(pings),
+      ASIDE(as_the_rust),
+      ASIDE(web_api),
+      ASIDE(approval),
+      ASIDE(soundcloud),
+      ASIDE(last_fm),
+      ASIDE(lrclib),
+      ASIDE(old_node),
+      ASIDE(any_bytes),
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, words);
 }

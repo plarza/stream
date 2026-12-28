@@ -641,9 +641,24 @@ const StreamPage *page_of(Device *d, StreamId id) {
   StreamPageFeed *feed = stream_page_open(d->core, id);
   const StreamPage *page;
   uint64_t since = aza_ticks_ms();
-  while (!(page = stream_page(feed)) && aza_ticks_ms() - since < 500) aza_sleep(NULL, 2);
+  while (!(page = stream_page(feed)) && !late(since, 16)) aza_sleep(NULL, 1);
   stream_page_close(feed);
   return page;
+}
+
+bool no_page_of(Device *d, StreamId id) {
+  uint64_t since = aza_ticks_ms();
+  uint64_t none = since;                     // since when there has been none
+  while (aza_ticks_ms() - none < 64 && !late(since, 16)) {
+    // Opened anew each time: one that's gone stays on the screen that shows it.
+    StreamPageFeed *feed = stream_page_open(d->core, id);
+    const StreamPage *page = stream_page(feed);
+    if (page) none = aza_ticks_ms() + 1;
+    aza_snap_drop(page);
+    aza_sleep(NULL, 1);
+    stream_page_close(feed);
+  }
+  return !late(since, 16);
 }
 
 bool wait_page(Device *d, StreamId id, bool (*so)(const StreamPage *page)) {

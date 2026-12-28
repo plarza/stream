@@ -1,7 +1,12 @@
 // Nothing asked on the main thread waits, however large the library; and whatever another device wrote, it goes on.
 #include "device.h"
 
+// Under a sanitizer it is what is done that counts, not how much of it: the full size is for the plain build.
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+enum { MANY = 4000 };
+#else
 enum { MANY = 100000 };
+#endif
 
 static bool fill_with_many(AzaDb *db, void *context) {
   (void)context;
@@ -69,7 +74,7 @@ static void a_hundred_thousand_songs_hold_nobody_up(void) {
   size_t others = 0;
   for (uint32_t i = 0; i < MANY; i++) others += before->rows[i].track != after->rows[i].track;
   CHECK_INT(others, 1);
-  printf("100,000 songs: %.0f ms to the first snapshot, %.0f ms from a change to the next\n", first, again);
+  printf("%d songs: %.0f ms to the first snapshot, %.0f ms from a change to the next\n", MANY, first, again);
 
   // What the interface calls, while the library is written to.
   StreamTrack track = *after->rows[7].track;

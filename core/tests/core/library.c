@@ -242,7 +242,7 @@ static void an_album_opens_with_what_is_known_then_whole_and_not_again(void) {
   world_add(w, &w->spotify_albums, DUSK_ALBUM("dusk", "Dusk", DUSK_SONG("d", "2") "," DUSK_SONG("d", "1"), "null"));
   Device *mac = device_online(w);
   StreamId id = stream_id("spotify:album:dusk");
-  CHECK(!page_of(mac, id));
+  CHECK(no_page_of(mac, id));
   StreamPageFeed *feed = stream_page_open(mac->core, id);
   FINE(mac, stream_page_refresh(feed, got_it, &got));
   const StreamPage *p = page_of(mac, id);

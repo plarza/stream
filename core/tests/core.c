@@ -24,51 +24,13 @@
 //
 #include "core/waiting.c"
 
-#include <spawn.h>
-#include <sys/wait.h>
+#include "tests/aside.h"
 
-#define TEST(name) {#name, name}
-static const struct {
-  const char *name;
-  void (*test)(void);
-} TESTS[] = {
-    WAITING_TESTS, IMPORTING_TESTS, LIBRARY_TESTS, PLAYING_TESTS, PLAYLISTS_TESTS, SERVICES_TESTS, SHARING_TESTS, HELD_TESTS,
-};
-enum { COUNT_OF_TESTS = sizeof TESTS / sizeof *TESTS, AT_ONCE = 6 };
-
-extern char **environ;
-
-static int run_one(const char *name) {
-  for (int i = 0; i < COUNT_OF_TESTS; i++) {
-    if (strcmp(TESTS[i].name, name) != 0) continue;
-    uint64_t since = aza_ticks_ms();
-    TESTS[i].test();
-    printf("%s %s (%d checks, %llu ms)\n", aza_failures ? "FAIL" : "ok  ", name, aza_checks, aza_ticks_ms() - since);
-    return aza_failures ? 1 : 0;
-  }
-  fprintf(stderr, "no test %s\n", name);
-  return 1;
-}
+#define TEST(name) ASIDE(name)
 
 int main(int count, char **words) {
-  if (count > 1) return run_one(words[1]);
-  int failed = 0;
-  int running = 0;
-  uint64_t since = aza_ticks_ms();
-  for (int next = 0; next < COUNT_OF_TESTS || running;) {
-    if (next < COUNT_OF_TESTS && running < AT_ONCE) {
-      pid_t child;
-      char *const arguments[] = {words[0], (char *)TESTS[next++].name, NULL};
-      if (posix_spawn(&child, words[0], NULL, NULL, arguments, environ) == 0) running++;
-      else failed++;
-      continue;
-    }
-    int status = 0;
-    pid_t child = wait(&status);
-    running--;
-    if (status) failed++;
-    if (WIFSIGNALED(status)) printf("FAIL: process %d ended by signal %d\n", child, WTERMSIG(status));
-  }
-  printf("%d tests, %d failed, %llu ms\n", COUNT_OF_TESTS, failed, aza_ticks_ms() - since);
-  return failed != 0;
+  static const Aside ALL[] = {
+      WAITING_TESTS, IMPORTING_TESTS, LIBRARY_TESTS, PLAYING_TESTS, PLAYLISTS_TESTS, SERVICES_TESTS, SHARING_TESTS, HELD_TESTS,
+  };
+  return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, words);
 }
