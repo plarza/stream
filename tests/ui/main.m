@@ -951,6 +951,16 @@ static void up_scrolls_and_down_puts_away(void) {
     SO((k < 2 ? pages_open() : k < 4 ? search_on() : player_is_open()) == (up < 0));
   }
 }
+static void the_name_at_the_top_takes_you_there(void) {
+  anew(false, 402, 874);
+  see(11);
+  page_scroll()->at = 4000;
+  frame();
+  fake_did[0] = 0;
+  tap(200, on.top + 22);
+  run(3);
+  SO(!strstr(fake_did, "play") && page_scroll()->at < 1);
+}
 static void a_tap_is_of_what_was_touched(void) {
   anew(true, 1280, 900);
   see(1);
@@ -1050,6 +1060,7 @@ static void a_playlist_that_is_deleted_has_no_page(void) {
 static int check(void) {
   a_list_stands_still_under_a_finger();
   up_scrolls_and_down_puts_away();
+  the_name_at_the_top_takes_you_there();
   a_tap_is_of_what_was_touched();
   songs_are_moved_in_their_own_order_only();
   nothing_is_left_of_a_library_that_is_closed();

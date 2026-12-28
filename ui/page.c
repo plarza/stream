@@ -647,6 +647,7 @@ void page_draw(int i) {
       az_fill((Rect){0, 0, on.w, on.top + 30}, 0, fade(BLACK, .9f * gone));
       az_gradient((Rect){0, on.top + 30, on.w, 28}, 0, fade(BLACK, .9f * gone), fade(BLACK, 0), 0, 1);
       az_text(on.w / 2, on.top + 22, it.title, within(in_middle(type(16, 650, gone)), on.w - 80));
+      if (gone > .5f) az_hot((Rect){0, 0, on.w, on.top + 40}, H_TOP, 0, "Back to the top");   // and nothing under it is touched
     }
     az_fill((Rect){on.w / 2 - 18, on.top + 4, 36, 5}, 2.5f, fade(WHITE, .34f * v * (1 - ease(p->scroll.at, 0, 24))));
   }
@@ -763,6 +764,12 @@ void page_drop(float v) {
     if (!p->in.to) find_end();
   }
   pulled = false;
+}
+void page_top(void) {
+  Scroll *s = page_scroll();
+  if (!s) return;
+  s->at = fminf(s->at, on.h);
+  s->speed = -s->at * 3;
 }
 Scroll *page_scroll(void) { return top() ? &top()->scroll : NULL; }
 void page_gone(StreamId id) {

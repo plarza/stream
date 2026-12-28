@@ -414,6 +414,7 @@ static void act(AzHot h, float y) {
     if (f) f->editing = false;
     break;
   case H_BACK: page_back(); break;
+  case H_TOP: page_top(); break;
   case H_CLOSE: player_close(); break;
   case H_CHOICE: choices_pick(h.n); break;
   case H_AWAY:
