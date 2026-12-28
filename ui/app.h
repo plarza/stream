@@ -10,7 +10,6 @@
 #include <time.h>
 
 #define PI 3.14159265f
-#define AMBER RGB(0xffb224)   // the one colour of the app's own: what is on, what plays, how far it is
 #define RED RGB(0xff453a)     // what can't be undone
 
 static inline float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }

@@ -347,13 +347,13 @@ static void progress(const StreamTrack *t, float x, float y, float w, float alph
   if (alpha > .9f) az_hot((Rect){x, y - 18, w, 36}, H_SCRUB, 0, "Position");
 }
 
-static void controls(const StreamPlayer *p, float m, float y, float k, float gap, float alpha, Color ink) {
+static void controls(const StreamPlayer *p, float m, float y, float k, float gap, float alpha) {
   bool playing = p->status == STREAM_PLAYING;
   button(playing ? AZ_PAUSE : AZ_PLAY, m, y, 46 * k, fade(WHITE, alpha), H_TOGGLE, playing ? "Pause" : "Play");
   button(AZ_PREV, m - gap, y, 32 * k, fade(WHITE, alpha), H_PREVIOUS, "Previous");
   button(AZ_NEXT, m + gap, y, 32 * k, fade(WHITE, alpha), H_NEXT, "Next");
-  button(AZ_SHUFFLE, m - gap * 1.82f, y, 20 * k, fade(p->shuffle ? ink : WHITE, (p->shuffle ? 1 : .55f) * alpha), H_SHUFFLE, "Shuffle");
-  button(AZ_REPEAT, m + gap * 1.82f, y, 20 * k, fade(p->repeat ? ink : WHITE, (p->repeat ? 1 : .55f) * alpha), H_REPEAT, "Repeat");
+  button(AZ_SHUFFLE, m - gap * 1.82f, y, 20 * k, fade(WHITE, (p->shuffle ? 1 : .42f) * alpha), H_SHUFFLE, "Shuffle");
+  button(AZ_REPEAT, m + gap * 1.82f, y, 20 * k, fade(WHITE, (p->repeat ? 1 : .42f) * alpha), H_REPEAT, "Repeat");
 }
 
 // Each name opens its own page.
@@ -438,13 +438,13 @@ static void draw_colours(const StreamPlayer *p, Cover c, float dark, Color how) 
   if (p->status == STREAM_PLAYING) on.moving = true;
 }
 
-static void feet(float x0, float x1, float y, float size, float v, Color ink) {   // the row under the controls
+static void feet(float x0, float x1, float y, float size, float v) {   // the row under the controls
   float step = (x1 - x0) / 4;
-  button(AZ_LYRICS, x0, y, size, fade(mode == PLAYER_LYRICS ? ink : WHITE, (mode == PLAYER_LYRICS ? 1 : .60f) * v), H_LYRICS, "Lyrics");
-  button(AZ_WAVE, x0 + step, y, size, fade(colours() ? ink : WHITE, (colours() ? 1 : .60f) * v), H_COLOURS, "Moving colours");
+  button(AZ_LYRICS, x0, y, size, fade(WHITE, (mode == PLAYER_LYRICS ? 1 : .42f) * v), H_LYRICS, "Lyrics");
+  button(AZ_WAVE, x0 + step, y, size, fade(WHITE, (colours() ? 1 : .42f) * v), H_COLOURS, "Moving colours");
   button(AZ_AIRPLAY, x0 + step * 2, y, size, fade(WHITE, .60f * v), H_ROUTE, "Play on");
   button(AZ_MORE, x0 + step * 3, y, size, fade(WHITE, .60f * v), H_PLAYER_MORE, "More");
-  button(AZ_QUEUE, x1, y, size, fade(mode == PLAYER_QUEUE ? ink : WHITE, (mode == PLAYER_QUEUE ? 1 : .60f) * v), H_QUEUE, "Queue");
+  button(AZ_QUEUE, x1, y, size, fade(WHITE, (mode == PLAYER_QUEUE ? 1 : .42f) * v), H_QUEUE, "Queue");
 }
 
 static void draw_phone(const StreamPlayer *p, float dt) {
@@ -474,8 +474,8 @@ static void draw_phone(const StreamPlayer *p, float dt) {
   else draw_queue(r, a);
 
   progress(t, 28, low + 80 + slide, on.w - 56, v, true, WHITE);
-  controls(p, m, low + 158 + slide, 1, (on.w - 84) / 3.64f, v, AMBER);
-  feet(42, on.w - 42, foot - 26, 21, v, AMBER);
+  controls(p, m, low + 158 + slide, 1, (on.w - 84) / 3.64f, v);
+  feet(42, on.w - 42, foot - 26, 21, v);
   az_fill((Rect){m - 18, on.top + 4, 36, 5}, 2.5f, fade(WHITE, .34f * v));
 }
 
@@ -489,7 +489,6 @@ static void draw_window(const StreamPlayer *p, float dt) {
     draw_colours(p, c, dark, RGB(0x8c8c8c));
     az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .15f * dark), fade(BLACK, .72f * dark), 0, 1);
   }
-  Color ink = AMBER;
   float size = fminf(fminf(on.h * .58f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
   things(p, (Spot){.x = m - size * .22f - on.w * .205f * z, .y = cy, .size = size}, .48f, -.50f, !lit);
   if (v > .9f) az_hot((Rect){m - size * .72f - on.w * .205f * z, cy - size / 2, size * 1.45f, size}, H_COVER, 0, "Album");
@@ -503,12 +502,12 @@ static void draw_window(const StreamPlayer *p, float dt) {
   crawl(under, y, on.w * mix(.7f, .46f, z), t->title, in_middle(display(on.w > 1500 ? 36 : 29, v)));
   names(t, under, y + 28, on.w * mix(.6f, .44f, z), in_middle(type(17, 480, .62f * v)));
   float w = fminf(720, on.w - 240);
-  progress(t, m - w / 2, y + 62, w, v, false, ink);
+  progress(t, m - w / 2, y + 62, w, v, false, WHITE);
   float cy2 = y + 112;
-  controls(p, m, cy2, .76f, 78, v, ink);
+  controls(p, m, cy2, .76f, 78, v);
   sounds_like(t, m - w / 2 + 34, cy2 + 5, false, v);
   button(AZ_PLUS, m - w / 2 + 8, cy2, 19, fade(WHITE, .7f * v), H_ADD, "Add to playlist");
-  feet(on.w - 218, on.w - 38, cy2, 18, v, ink);
+  feet(on.w - 218, on.w - 38, cy2, 18, v);
   button(AZ_CLEAR, on.w - 34, 30, 15, fade(WHITE, .7f * v), H_CLOSE, "Close");
 }
 

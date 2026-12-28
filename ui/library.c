@@ -475,15 +475,14 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   bool begun = e->resume_ms && !e->played;
   snprintf(left, sizeof left, begun ? "%s left" : "%s", long_);
   snprintf(line, sizeof line, "%s  ·  %s", when, e->played ? "Played" : left);
-  Color ink = heard_ ? AMBER : WHITE;
-  if (playing) dancing(x + 7, y + 20, fade(ink, alpha), true);
+  if (playing) dancing(x + 7, y + 20, fade(WHITE, alpha), true);
   float lx = playing ? x + 24 : x, wide = az_text(lx, y + 24, line, type(12.5f, 480, .50f * alpha));
   if (begun) {
     az_fill((Rect){lx + wide + 12, y + 18, 48, 3}, 1.5f, fade(WHITE, .18f * alpha));
     az_fill((Rect){lx + wide + 12, y + 18, 48 * clampf(e->resume_ms / fmaxf(t->duration_ms, 1), .04f, 1), 3}, 1.5f, fade(WHITE, .85f * alpha));
   }
   TextStyle name = type(16, heard_ ? 660 : 580, alpha);
-  name.color = fade(ink, (e->played ? .55f : 1) * alpha);
+  name.color = fade(WHITE, (e->played && !heard_ ? .55f : 1) * alpha);
   az_text(x, y + 47, t->title, within(name, w));
   az_clip((Rect){r.x, y + 52, r.w, 42});
   paragraph(x, y + 68, w, e->description, type(13.5f, 420, .50f * alpha), 18, true);
@@ -518,13 +517,12 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   if ((lit && on.wide) || down) about_to(t->id, down);
   if (row_picked(f, i)) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, h / 2, fade(WHITE, .17f * alpha));
   else if (lit || down) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, 10, fade(WHITE, (down ? .11f : .065f) * alpha));
-  Color ink = heard ? AMBER : WHITE;
-  float left = x + 20, right = x + w - 20, title = heard ? 640 : 480;
+  float left = x + 20, right = x + w - 20, title = heard ? 680 : 480;
   char text[24];
 
   // What is on the left: its number, or its cover.
   if (look == ROW_NUMBER) {
-    if (heard) dancing(left + 9, mid, fade(ink, alpha), playing);
+    if (heard) dancing(left + 9, mid, fade(WHITE, alpha), playing);
     else if (lit && on.wide) az_icon(AZ_PLAY, left + 9, mid, 12, fade(WHITE, .9f * alpha));
     else {
       snprintf(text, sizeof text, "%d", t->track_number ? t->track_number : i + 1);
@@ -574,7 +572,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
 
   // Its name, and whose it is.
   TextStyle name = type(on.wide ? 15 : 16.5f, title, alpha);
-  name.color = fade(ink, (heard ? 1 : .94f) * alpha);
+  name.color = fade(WHITE, (heard ? 1 : .88f) * alpha);
   const char *owner = f->page && f->page->item.kind == STREAM_ALBUM ? f->page->by.name : "";
   bool guest = look == ROW_NUMBER && owner && *owner && strcmp(owner, t->artist);
   if (look == ROW_TABLE) {

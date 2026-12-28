@@ -381,7 +381,7 @@ static int picture(const char *art) { return cover(art, 0).layer; }
 
 void settings_frame(void) {
   az_menu_ask = opened;
-  az_menu_accent = AMBER;
+  az_menu_accent = WHITE;
   az_menu_did = did;
   az_menu_picture = picture;
   static uint64_t was;

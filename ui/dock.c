@@ -119,13 +119,12 @@ void dock_draw(float away) {
   az_glass((Rect){-80, y, on.w + 160, h + 120}, 0, (Glass){.kind = GLASS_DARK});
   az_fill(all, 0, fade(RGB(0x060607), .74f));
   if (away < .05f) az_hot((Rect){0, y, on.w, h}, H_BAR, 0, "Now playing");
-  Color ink = AMBER;
   bool playing = p->status == STREAM_PLAYING;
 
   // The edge.
   float total = fmaxf(t->duration_ms / 1000.f, 1), at = clampf(song_at() / total, 0, 1), thick = mix(2, 5, grown.at);
   az_fill((Rect){0, y - thick / 2, on.w, thick}, 0, fade(WHITE, .14f));
-  az_fill((Rect){0, y - thick / 2, on.w * at, thick}, 0, ink);
+  az_fill((Rect){0, y - thick / 2, on.w * at, thick}, 0, WHITE);
   if (away < .05f) az_hot((Rect){0, y - 12, on.w, 26}, H_SCRUB, 0, "Position");
   if (grown.at > .02f) {
     char text[16];
@@ -166,11 +165,11 @@ void dock_draw(float away) {
     return;
   }
   float c = on.w / 2;
-  button(AZ_SHUFFLE, c - 116, m, 15, p->shuffle ? ink : fade(WHITE, .55f), H_SHUFFLE, "Shuffle");
+  button(AZ_SHUFFLE, c - 116, m, 15, p->shuffle ? WHITE : fade(WHITE, .42f), H_SHUFFLE, "Shuffle");
   button(AZ_PREV, c - 62, m, 20, WHITE, H_PREVIOUS, "Previous");
   button(playing ? AZ_PAUSE : AZ_PLAY, c, m, 28, WHITE, H_TOGGLE, playing ? "Pause" : "Play");
   button(AZ_NEXT, c + 62, m, 20, WHITE, H_NEXT, "Next");
-  button(AZ_REPEAT, c + 116, m, 15, p->repeat ? ink : fade(WHITE, .55f), H_REPEAT, "Repeat");
+  button(AZ_REPEAT, c + 116, m, 15, p->repeat ? WHITE : fade(WHITE, .42f), H_REPEAT, "Repeat");
   char now[16], whole[16], both[40];
   clock_text(now, song_at());
   clock_text(whole, total);
@@ -180,8 +179,8 @@ void dock_draw(float away) {
   if (lift) draw_volume(r - wide, m, wide);
   r -= wide + 66;
   button(AZ_AIRPLAY, r, m, 17, fade(WHITE, .8f), H_ROUTE, "Play on");
-  button(AZ_QUEUE, r - 44, m, 17, beside_open() && beside_mode() == PLAYER_QUEUE ? ink : fade(WHITE, .8f), H_QUEUE, "Queue");
-  button(AZ_LYRICS, r - 88, m, 17, beside_open() && beside_mode() == PLAYER_LYRICS ? ink : fade(WHITE, .8f), H_LYRICS, "Lyrics");
+  button(AZ_QUEUE, r - 44, m, 17, beside_open() && beside_mode() == PLAYER_QUEUE ? WHITE : fade(WHITE, .55f), H_QUEUE, "Queue");
+  button(AZ_LYRICS, r - 88, m, 17, beside_open() && beside_mode() == PLAYER_LYRICS ? WHITE : fade(WHITE, .55f), H_LYRICS, "Lyrics");
   if (on.w > 1180) az_text(r - 120, m + 5, both, at_right(numbers(type(13, 450, .46f))));
   stream_release(p);
 }

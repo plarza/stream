@@ -7,7 +7,7 @@ own audio files as one library. Built for one user and sideloaded, never shipped
 - Name: **Stream** (App Store: azaStream)
 - Bundle ID: `network.aza.stream`
 - Platforms: iOS 27+, macOS 27+
-- Appearance: black, with one colour of its own, a warm amber (`AMBER` in `ui/app.h`): what is on, what plays, how far it is. Never a cover's colour, never pink
+- Appearance: black and white, with no accent colour: what is on, what plays and how far it is are white, and what is off is dimmer. The only colours are the covers' and records' own, and red for what removes
 
 ## Architecture
 

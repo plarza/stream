@@ -291,8 +291,7 @@ static void draw_rows(float alpha) {
     if (it.kind == STREAM_TRACK && ((on.wide && over(r)) || i == keyed || pressed(H_FOUND, i))) about_to(it.id, pressed(H_FOUND, i));
     if (it.kind == STREAM_ARTIST) cover_flat((Rect){left + 16, m - 27, 54, 54}, 27, it.art, alpha, AZ_PERSON);
     bool heard = p && p->track && p->track->id == it.id;
-    TextStyle name = type(16.5f, 560, alpha);
-    if (heard) name.color = fade(AMBER, alpha);
+    TextStyle name = type(16.5f, heard ? 680 : 560, alpha);
     char text[256];
     if (!*query && place == MOST_PLAYED) snprintf(text, sizeof text, "%s", it.subtitle);
     else under(text, &it);

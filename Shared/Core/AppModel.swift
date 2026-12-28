@@ -37,9 +37,9 @@ final class AppModel {
 
     private init() {
         az_tell("model")
-        // The colour before this one, if it was only ever the app's own.
+        // The colours before, if they were only ever the app's own.
         let d = UserDefaults.standard
-        if d.string(forKey: "accent") == "FF375F" { ["accent", "accent.own"].forEach(d.removeObject) }
+        if ["FF375F", "FFB224"].contains(d.string(forKey: "accent")) { ["accent", "accent.own"].forEach(d.removeObject) }
         Stage.warm()
         begin()
         opening = Task { await open() }

@@ -10,8 +10,8 @@ import UIKit
 @MainActor
 final class Life {
     static let app = AzaApp(name: "Stream", appID: "stream.aza.network", scopes: ["sign-in", "read", "write"])
-    /// Stream's own colour.
-    static let accent = "FFB224"
+    /// It has no colour of its own: what is on is white.
+    static let accent = "FFFFFF"
 
     private let model: AppModel
     private let network = NWPathMonitor()

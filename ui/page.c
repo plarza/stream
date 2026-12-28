@@ -437,7 +437,7 @@ void head_actions(Feed *f, float x, float y, float alpha) {
 #undef PUT
   float room_ = text_width() - 104 - 10, step = fminf(46, (room_ - 14) / fmaxf(n - 1, 1) - 1);
   x += 104 + 30;
-  for (int i = 0; i < n; i++) button(all[i].icon, x + i * step, y, 17, fade(all[i].lit ? AMBER : WHITE, .92f * alpha), all[i].what, all[i].name);
+  for (int i = 0; i < n; i++) button(all[i].icon, x + i * step, y, 17, fade(WHITE, (all[i].lit ? 1 : .66f) * alpha), all[i].what, all[i].name);
 }
 
 void table_head(const Feed *f, float x, float y, float w, float alpha) {
