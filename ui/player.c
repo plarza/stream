@@ -436,13 +436,14 @@ static void draw_phone(const StreamPlayer *p, float dt) {
   if (v > .9f && z < .1f) az_hot((Rect){20, on.top + 24, on.w - 40, low - on.top - 60}, H_COVER, 0, "Album");
 
   float tx = mix(28, 118, z), ty = mix(low, on.top + 53, z) + slide, tw = on.w - tx - 74;
-  crawl(tx, ty, tw, t->title, display(mix(25, 18, z), v));
-  names(t, tx, ty + mix(27, 21, z), tw, type(mix(17.5f, 15, z), 480, .70f * v));
-  sounds_like(t, tx, ty + 49, false, v * (1 - ease(z, 0, .4f)));
+  float w = ease(in, .72f, 1);                                // once the sleeve has gone by
+  crawl(tx, ty, tw, t->title, display(mix(25, 18, z), w));
+  names(t, tx, ty + mix(27, 21, z), tw, type(mix(17.5f, 15, z), 480, .70f * w));
+  sounds_like(t, tx, ty + 49, false, w * (1 - ease(z, 0, .4f)));
   button(AZ_PLUS, on.w - 42, ty + 6, 22, fade(WHITE, .9f * v), H_ADD, "Add to playlist");
 
   Rect r = {28, on.top + 104, on.w - 56, low - on.top - 60};
-  float a = v * ease(side.at, .35f, 1);
+  float a = v * ease(side.at, .80f, 1);                       // after its name has crossed over
   bool playing = p->status == STREAM_PLAYING;
   if (last == PLAYER_LYRICS) draw_words(t, r, 26, a, dt, side.at < .5f, playing);
   else draw_queue(r, a);
