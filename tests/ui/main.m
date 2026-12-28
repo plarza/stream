@@ -1738,8 +1738,11 @@ static void escape_is_one_step(void) {
   SO(!az_choices_are_open() && page_is_open());
 }
 
+#include "hands.m"
+
 static int check(void) {
   escape_is_one_step();
+  hands();
   with_less_motion_nothing_flies();
   two_clicks_mean_one();
   a_click_is_where_it_ends();
@@ -1887,6 +1890,7 @@ static void anew_(void) {
   frame();
 }
 static void draw_one(void) { frame(); }
+static bool wanders(int what) { return what == H_LINE; }
 static int robot(int steps, int only) {
   static const struct { bool wide; float w, h; } sizes[] = {{true, 1280, 800}, {true, 720, 520}, {true, 1920, 1100}, {false, 402, 874}, {false, 375, 667}, {true, 980, 640}, {false, 320, 693}};
   int all = 0;
@@ -1895,7 +1899,7 @@ static int robot(int steps, int only) {
     if (only >= 0 && i != only) continue;
     anew(sizes[i].wide, sizes[i].w, sizes[i].h);
     printf("%.0f x %.0f\n", W, H);
-    all += az_robot(&(AzRobot){.app = app, .wide = sizes[i].wide, .w = W, .h = H, .run = run, .look = draw_one, .now = what_time, .fresh = anew_}, steps, 7);
+    all += az_robot(&(AzRobot){.app = app, .wide = sizes[i].wide, .w = W, .h = H, .run = run, .look = draw_one, .now = what_time, .fresh = anew_, .wanders = wanders}, steps, getenv("SEED") ? atoi(getenv("SEED")) : 7);
   }
   ui_close();
   return all > 0;

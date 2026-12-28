@@ -422,6 +422,7 @@ void swiped(int what, int n, bool right) {
 static bool can_drop(StreamId playlist) { return !strncmp(stream_text(playlist), "stream:playlist:", 16); }
 static bool lift_load(const AzHand *hand) {
   AzHot h = hand->on;
+  if (thing_key(h.what, h.n) != hand->which) return false;
   Feed *f = page_feed();
   int n;
   const StreamItem *all = shelf(&n), *it = h.what == H_ITEM && h.n < n ? all + h.n : h.what == H_FOUND ? search_item(h.n) : h.what == H_RELEASE ? page_release_item(h.n) : NULL;
@@ -538,8 +539,7 @@ static bool wheel(const AzHot *h, AzWheel how, float dx, float dy) {
 }
 static void pinch(AzPhase phase, float scale, float x, float y) {
   if (!core) return;
-  AzLayer any[1];
-  if (phase >= AZ_UP || !az_layers(any, 1)) wall_pinch(phase, scale, x, y);
+  if (phase >= AZ_UP || (!page_is_open() && !player_is_open() && !search_on() && !az_menu_is_open() && !az_choices_are_open() && !seeing_cover())) wall_pinch(phase, scale, x, y);
 }
 static void pointer(float x, float y) {
   if (x >= 0) wall_pointed();
@@ -561,8 +561,9 @@ static int layers(AzLayer *out, int most) {
   int n = 0;
   if (!core) return 0;
 #define OPEN(so, ...) if ((so) && n < most) out[n++] = (AzLayer){__VA_ARGS__, NULL, false}
-  OPEN(search_on(), "Search", search_end);
   int over = 0;                                               // what was opened last goes first
+  if (search_on() && over++ == beside_over()) OPEN(beside_open(), "Beside", beside_close);
+  OPEN(search_on(), "Search", search_end);
   for (int i = 0; i < pages_open(); i++) {
     if (!page_name(i)) continue;
     if (over++ == beside_over()) OPEN(beside_open(), "Beside", beside_close);

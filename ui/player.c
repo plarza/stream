@@ -586,7 +586,7 @@ void beside_choose(PlayerMode m) {
   stream_release(p);
   if (!any) return;
   if (beside.to > 0 && beside_has == m) return beside_close();
-  if (beside.to <= 0) beside_from = pages_staying();
+  if (beside.to <= 0) beside_from = search_on() + pages_staying();
   beside_has = m;
   beside.to = 1;
   if (m == PLAYER_QUEUE) az_scroll_reset(&queue_);
@@ -594,6 +594,7 @@ void beside_choose(PlayerMode m) {
 }
 bool beside_step(float dt) {
   if (on.w < 960) beside.to = 0;
+  if (beside_from > search_on() + pages_staying()) beside_from = search_on() + pages_staying();
   return az_spring(&beside, dt, .38f, 0);
 }
 void beside_draw(void) {
@@ -606,7 +607,7 @@ void beside_draw(void) {
   Rect box = {x, 0, BESIDE, foot};
   az_fill(box, 0, RGB(0x0c0c0d));
   az_fill((Rect){x, 0, .5f, foot}, 0, fade(WHITE, .14f));
-  az_hot(box, H_NONE, 0, NULL);                               // its own ground
+  az_hot(box, H_NONE, 0, "");                                 // its own ground
   az_text(x + 24, 33, beside_has == PLAYER_LYRICS ? "Lyrics" : "Queue", display(17, 1));
   button(AZ_CLEAR, x + BESIDE - 30, 27, 12, fade(WHITE, .7f), H_BESIDE_AWAY, "Close");
   Rect r = {x + 24, 58, BESIDE - 48, foot - 58};

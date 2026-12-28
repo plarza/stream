@@ -84,7 +84,8 @@ interface() {
     budget 64 "interface" $T/interface.log tests/ui/run.sh check || { rm -f $T/.interface; tail -20 $T/interface.log; return 1; }
     touch $T/.interface
   else echo "· the interface is as it was when it passed"; fi
-  [[ $MODE == quick ]] && return 0
+}
+robot() {
   # Somebody who has all day opens all there is, at seven sizes, and a list moves as the system's do.
   if fresh $T/.robot ui tests/ui core/stream_core.h deps.lock; then
     local e=.deps/ui/engine
@@ -139,5 +140,7 @@ case $MODE in quick | core) parts=(core_tests interface) ;; ui) parts=(app_tests
 pids=() failed=()
 for part in $parts; do $part & pids+=($!); done
 for i in {1..$#pids}; do wait $pids[$i] || failed+=($parts[$i]); done
+# By itself: it takes every processor there is, and the others listen to sound as it goes.
+[[ $MODE == (all|core) ]] && { robot || failed+=(robot); }
 echo "· total $((SECONDS - START))s"
 (( $#failed == 0 )) || { echo "✗ $failed" >&2; exit 1; }

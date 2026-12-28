@@ -251,12 +251,10 @@ static void draw_coming(float x, float w, float y, float alpha) {
   }
   char line[160], left[48] = "";
   snprintf(line, sizeof line, "Downloading %u of %u", d->done + 1 > d->total ? d->total : d->done + 1, d->total);
-  az_text(x, y + 20, line, display(17, alpha));
+  float wide = az_text(x, y + 20, line, display(17, alpha));
   if (d->seconds_left) time_left(left, d->seconds_left);
-  az_text(x + w - 60, y + 20, left, at_right(type(13, 450, .5f * alpha)));
-  Rect stop = {x + w - 48, y + 2, 48, 28};
-  az_text(x + w, y + 20, "Stop", at_right(type(14, 600, (az_over(stop) ? 1 : .8f) * alpha)));
-  if (alpha > .9f) az_hot(stop, H_STOP_DOWNLOADS, 0, "Stop");
+  if (wide + az_text_width(left, type(13, 450, 1)) + 76 < w) az_text(x + w - 60, y + 20, left, at_right(type(13, 450, .6f * alpha)));
+  az_link(x + w, y + 20, "Stop", at_right(type(14, 600, .85f * alpha)), H_STOP_DOWNLOADS, 0);
   az_fill((Rect){x, y + 36, w, 4}, 2, fade(WHITE, .14f * alpha));
   az_fill((Rect){x, y + 36, fmaxf(4, w * clampf((d->done + d->progress) / d->total, 0, 1)), 4}, 2, fade(WHITE, .92f * alpha));
   const StreamRows *rows = stream_songs(coming_songs);
