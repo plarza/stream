@@ -1,4 +1,5 @@
 // Devices of one person, on one account; and songs kept on a device.
+#include <copyfile.h>
 #include "device.h"
 
 typedef struct {
@@ -298,6 +299,14 @@ static void downloads_move_with_their_folder_and_leave_none_behind(void) {
   CHECK(aza_exists(from) && still && strcmp(still, root) == 0);
   free(still);
   chmod(in_dir(p.phone, "elsewhere"), 0700);
+  // One had been copied and not yet removed: it isn't there twice after.
+  char was[1024], copy[1024], twice[1024];
+  snprintf(was, sizeof was, "%s/Neon Coast - Night Drive/01 Neon Lights.flac", root);
+  snprintf(copy, sizeof copy, "%s/Neon Coast - Night Drive/01 Neon Lights.flac", to);
+  snprintf(twice, sizeof twice, "%s/Neon Coast - Night Drive/01 Neon Lights 2.flac", to);
+  char folder[1024];
+  snprintf(folder, sizeof folder, "%s/Neon Coast - Night Drive", to);
+  CHECK(aza_make_folders(folder, NULL) && copyfile(was, copy, NULL, COPYFILE_DATA) == 0);
   free(root);
   device_again(p.phone);
   for (int i = 0; i < 512 && aza_exists(from); i++) aza_sleep(NULL, 16);
@@ -306,6 +315,7 @@ static void downloads_move_with_their_folder_and_leave_none_behind(void) {
   StreamId song = song_named(p.phone, "Neon Lights").id;
   Got path = GOT(p.phone, stream_file_path(p.phone->core, song, got_it, &got));
   CHECK_STR(aza_str(path.text), download_path(p.phone, "Neon Coast - Night Drive/01 Neon Lights.flac"));
+  CHECK(!aza_exists(twice));
   CHECK(!aza_exists(from));
   stream_stop_download(p.phone->core, stream_songs_of(night.id));   // nothing is to come: what is here stays
   aza_sleep(NULL, 50);

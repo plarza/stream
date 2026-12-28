@@ -171,13 +171,41 @@ static void prune(const char *root, const char *name) {
   }
 }
 
-void stream_drop_kept(StreamCore *core, const char *name) {
-  if (!name || !name[0]) return;
-  char *folder = stream_downloads_folder(core);
+#define LEAVING "downloads.leaving"  // the folders they are still being moved out of, a line each: the app may be gone in the middle of it
+
+static void drop_from(const char *folder, const char *name) {
   char *path = join(folder, name);
   if (unlink(path) == 0) prune(folder, name);
   free(path);
+}
+
+void stream_drop_kept(StreamCore *core, const char *name) {
+  if (!name || !name[0]) return;
+  char *folder = stream_downloads_folder(core);
+  drop_from(folder, name);
   free(folder);
+  char *leaving = stream_library_get(core->lib, LEAVING);
+  AzaStr rest = aza_str(leaving ? leaving : "");
+  while (rest.at && rest.length) {
+    char *from = aza_text(aza_split(&rest, AZA_STR("\n")));
+    if (from[0]) drop_from(from, name);
+    free(from);
+  }
+  free(leaving);
+}
+
+static bool same_inside(const char *a, const char *b) {
+  FILE *x = fopen(a, "rb"), *y = fopen(b, "rb");
+  bool same = x && y;
+  static _Thread_local char one[16384], other[16384];
+  for (size_t n = 1; same && n;) {
+    n = fread(one, 1, sizeof one, x);
+    same = fread(other, 1, sizeof other, y) == n && memcmp(one, other, n) == 0;
+  }
+  same = same && !ferror(x) && !ferror(y);
+  if (x) fclose(x);
+  if (y) fclose(y);
+  return same;
 }
 
 typedef struct {
@@ -199,13 +227,17 @@ static bool read_kept(AzaDb *db, void *context) {
 // False if any is still there.
 static bool move_from(StreamCore *core, const char *from) {
   bool all = true;
+  char *here = stream_downloads_folder(core);
   Kept kept = {0};
   AzaBuf new = {0};
   stream_library_read(core->lib, read_kept, &kept);
   for (size_t i = 0; i < kept.ids.count; i++) {
     const char *name = kept.names.items[i].at;
     char *file = join(from, name);
-    if (aza_exists(file)) {
+    char *there = join(here, name);
+    if (aza_exists(there) && same_inside(file, there)) {  // copied before, and only not removed
+      if (unlink(file) == 0) prune(from, name);
+    } else if (aza_exists(file)) {
       if (stream_keep_file(core, file, name, &new, NULL)) {
         if (strcmp(new.at, name) != 0) stream_library_keep(core->lib, kept.ids.items[i], new.at);
         prune(from, name);
@@ -214,16 +246,16 @@ static bool move_from(StreamCore *core, const char *from) {
         all = false;
       }
     }
+    free(there);
     free(file);
   }
   aza_free(&new);
   free(kept.ids.items);
   free(kept.names.items);
   aza_arena_free(&kept.arena);
+  free(here);
   return all;
 }
-
-#define LEAVING "downloads.leaving"  // the folders they are still being moved out of, a line each: the app may be gone in the middle of it
 
 void stream_finish_moving(StreamCore *core) {
   char *leaving = stream_library_get(core->lib, LEAVING);

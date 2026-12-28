@@ -1169,6 +1169,14 @@ static void the_caret_is_where_it_is(void) {
     az_end();
   }
   SO(at[0] > at[1] && at[1] > at[2]);
+  az_type("joined", "abc سلام x", false);                    // two letters that are written as one
+  for (int k = 6; k <= 12; k += 2) {
+    az_text_selected(k, k);
+    az_begin(1280, 900, 2, now);
+    az_field(100, 100, "abc سلام x", t);
+    SO(az_caret_at().x > 110);
+    az_end();
+  }
 
   az_type_end();
 }

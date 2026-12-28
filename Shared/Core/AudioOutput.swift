@@ -236,7 +236,10 @@ final class AudioOutput {
     }
     private var askedFor = false
     /// The sound is ours again, whether or not anyone said that the interruption ended.
-    private func haveIt() { (interruptedNow, askedFor) = (false, false) }
+    private func haveIt() {
+        guard playing else { return }
+        (interruptedNow, askedFor, playedBefore) = (false, false, false)
+    }
 
     private func listen() {
         let on = { [weak self] (name: Notification.Name, object: AnyObject?, does: @escaping @MainActor (AudioOutput, Notification) -> Void) in
