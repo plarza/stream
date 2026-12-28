@@ -464,16 +464,16 @@ static void draw_window(const StreamPlayer *p, float dt) {
     az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .15f * dark), fade(BLACK, .72f * dark), 0, 1);
   }
   Color ink = AMBER;
-  float size = fminf(fminf(on.h * .50f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
-  things(p, (Spot){.x = m - size * .22f - on.w * .19f * z, .y = cy, .size = size}, .48f, -.50f, !lit);
-  if (v > .9f) az_hot((Rect){m - size * .72f - on.w * .19f * z, cy - size / 2, size * 1.45f, size}, H_COVER, 0, "Album");
+  float size = fminf(fminf(on.h * .58f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
+  things(p, (Spot){.x = m - size * .22f - on.w * .205f * z, .y = cy, .size = size}, .48f, -.50f, !lit);
+  if (v > .9f) az_hot((Rect){m - size * .72f - on.w * .205f * z, cy - size / 2, size * 1.45f, size}, H_COVER, 0, "Album");
   if (v > .9f && disc_size > 0) az_hot((Rect){disc_from, disc_at.y - disc_size / 2, disc_at.x + disc_size / 2 - disc_from, disc_size}, H_DISC, 0, "Record");
   Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 204};
   float a = v * ease(side.at, .35f, 1);
   if (last == PLAYER_LYRICS) draw_words(t, r, on.w > 1500 ? 34 : 28, a, dt, side.at < .5f, p->status == STREAM_PLAYING);
   else draw_queue(r, a);
 
-  float y = on.h - 158 + slide, under = m - on.w * .19f * z;   // its name goes with it
+  float y = on.h - 158 + slide, under = m - on.w * .205f * z;   // its name goes with it
   crawl(under, y, on.w * mix(.7f, .46f, z), t->title, in_middle(display(on.w > 1500 ? 36 : 29, v)));
   names(t, under, y + 28, on.w * mix(.6f, .44f, z), in_middle(type(17, 480, .62f * v)));
   float w = fminf(720, on.w - 240);
