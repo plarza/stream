@@ -24,10 +24,11 @@ static double now = 1000;
 
 static bool behind;   // covers come from another thread, as in the app
 static void picture_now(const char *art, int layer);
-static void picture(const char *art, int layer) {
-  if (!behind) return picture_now(art, layer);
+static bool picture(const char *art, int layer) {
+  if (!behind) return picture_now(art, layer), true;
   NSString *a = @(art);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ picture_now(a.UTF8String, layer); });
+  return false;
 }
 static void put(const char *art, int layer, NSString *keep, void (^there)(Color)) {
   if (az_gpu_kept(gpu, layer, keep, there)) return;

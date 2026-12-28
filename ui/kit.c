@@ -116,11 +116,15 @@ float crawl(float x, float y, float w, const char *s, TextStyle t) {
   }
   if (all[at].of != id || on.now - all[at].from > 3600) all[at].of = id, all[at].from = on.now;
   all[at].seen = (uint32_t)on.now;
-  float gap = 40, rest = 4, go = (wide + gap) / 32, now = (float)fmod(on.now - all[at].from, rest + go);
+  // Once after it came, and then only under the mouse: a line that never rests would keep the whole screen awake.
+  bool middle = t.flags & TEXT_CENTER;
+  float gap = 40, rest = 4, go = (wide + gap) / 32, long_ = (float)(on.now - all[at].from), now = fmodf(long_, rest + go);
+  if (over((Rect){middle ? x - w / 2 : x, y - t.size * 1.2f, w, t.size * 1.7f})) {
+    if (long_ >= rest + go) all[at].from = on.now - rest + .3;
+  } else if (long_ >= rest + go) return az_text(x, y, s, within(t, w));
   float by = now < rest ? 0 : (now - rest) * 32;
   if (by > 0) on.moving = true;
   else az_wake_in(rest - now);
-  bool middle = t.flags & TEXT_CENTER;
   t.flags &= ~(TEXT_CENTER | TEXT_RIGHT);
   if (middle) x -= w / 2;
   az_clip((Rect){x, y - t.size * 1.2f, w, t.size * 1.7f});
@@ -141,6 +145,7 @@ typedef struct {
   SlotState state;
   uint32_t seen;
   double asked, born;
+  bool soon;                                                  // it was here before, and comes within a frame
   Color color;
 } Slot;
 static Slot slots[SIZES][MOST];
@@ -167,7 +172,7 @@ static Slot *slot_for(const char *art, uint64_t key, Size size, bool ask, int *l
   if (!oldest || !ask) return NULL;
   *oldest = (Slot){.key = key, .state = ASKED, .seen = frame_no, .asked = on.now};
   *layer = (int)(oldest - all) + first_layer(size);
-  host.picture(art, *layer);
+  oldest->soon = host.picture(art, *layer);
   return oldest;
 }
 
@@ -181,9 +186,11 @@ Cover cover(const char *art, float points) {
   if (!art || !*art) return c;
   uint64_t key = stream_id(art);
   Size want = size_for(points);
+  bool soon = false;
   for (int s = want; s < SIZES; s++) {
     int layer = -1;
-    Slot *slot = slot_for(art, key, s, s == (int)want || s == SMALL, &layer);
+    Slot *slot = slot_for(art, key, s, s == (int)want || (s == SMALL && !soon), &layer);
+    soon |= slot && slot->soon;
     if (!slot || slot->state != HERE) continue;
     float in = clampf((float)(on.now - slot->born) / .18f, 0, 1);
     if (s != SMALL && in < 1 && c.layer < 0) {                // a sharper one takes over where nothing was, or once it is whole
@@ -282,6 +289,13 @@ const char *art_of(const StreamItem *it) {
   else snprintf(n, sizeof *name, "empty:%02x%02x%02x", (int)(c.r * 255), (int)(c.g * 255), (int)(c.b * 255));
   return n;
 }
+
+const char *art_of_song(const StreamTrack *t) {
+  if (t->art && *t->art) return t->art;
+  bool album = *t->album;
+  return art_of(&(StreamItem){.id = album && t->album_id ? t->album_id : t->id, .kind = STREAM_ALBUM, .title = album ? t->album : t->title, .subtitle = t->artist});
+}
+const char *who(const StreamTrack *t) { return strcmp(t->artist, "Unknown Artist") ? t->artist : ""; }
 
 // Every front is as big and stands as high as any other. A playlist's newest albums look out over the top of it.
 Stood stand(const StreamItem *it, Pose p, float size, float light) {

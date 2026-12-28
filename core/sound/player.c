@@ -777,6 +777,8 @@ static bool put_together(Feeder *feeder, uint32_t key, uint32_t ms) {
   Mix mix;
   bool mixed = stream_mix(end.stereo, end.count, start.stereo, start.count, rate, feeder->beat, &mix);
   if (!mixed) mix = (Mix){.from = end.count, .period = mix.period};
+  if (mixed) aza_log("one song into the next: %.0f beats together, %.1f s, made %.1f%% faster", mix.beats, (double)mix.frames / rate, (mix.bent - 1) * 100);
+  else aza_log("one song after the other");
   feeder->beat = mix.period;
   enter(playing);
   bool good = still(feeder);

@@ -2,6 +2,7 @@
 // changed.
 #include "core.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <math.h>
 #include <pthread/qos.h>
@@ -258,6 +259,22 @@ static const char *trimmed_or(AzaArena *arena, const char *text, AzaStr otherwis
   return aza_put_text(arena, trimmed.length ? trimmed : otherwise);
 }
 
+// A file that says nothing of itself is often named "Artist - Title", and downloaders put Spotify's id behind it in brackets.
+static void named_by_file(AzaStr stem, AzaStr *title, AzaStr *artist) {
+  *title = stem;
+  *artist = AZA_STR("Unknown Artist");
+  enum { ID = 22 };
+  if (title->length > ID + 3 && title->at[title->length - 1] == ']' && title->at[title->length - ID - 2] == '[') {
+    bool id = true;
+    for (size_t i = 0; id && i < ID; i++) id = isalnum((uint8_t)title->at[title->length - 2 - i]);
+    if (id) *title = aza_trim(aza_upto(*title, title->length - ID - 2));
+  }
+  ptrdiff_t dash = aza_find(*title, AZA_STR(" - "));
+  if (dash <= 0 || (size_t)dash + 3 >= title->length) return;
+  *artist = aza_trim(aza_upto(*title, (size_t)dash));
+  *title = aza_trim(aza_from(*title, (size_t)dash + 3));
+}
+
 static bool read_song(Reader *r, const StreamNewFile *file, StreamFileSong *song) {
   AzaArena scratch = {0};
   StreamTags tags;
@@ -273,11 +290,14 @@ static bool read_song(Reader *r, const StreamNewFile *file, StreamFileSong *song
   const char *slash = strrchr(aza_put_text(&scratch, folder), '/');
   AzaStr folder_name = slash && slash[1] ? aza_str(slash + 1) : AZA_STR("Unknown Album");
   const char *art = keep_cover(r, tags.cover);
+  AzaStr title = stem_of(name);
+  AzaStr artist = AZA_STR("Unknown Artist");
+  if (!aza_trim(aza_str(tags.title)).length && !aza_trim(aza_str(tags.artist)).length) named_by_file(title, &title, &artist);
   *song = (StreamFileSong){
       .path = file->path,
       .rel = file->rel,
-      .title = trimmed_or(&r->arena, tags.title, stem_of(name)),
-      .artist = trimmed_or(&r->arena, tags.artist, AZA_STR("Unknown Artist")),
+      .title = trimmed_or(&r->arena, tags.title, title),
+      .artist = trimmed_or(&r->arena, tags.artist, artist),
       .album = trimmed_or(&r->arena, tags.album, folder_name),
       .album_artist = trimmed_or(&r->arena, tags.album_artist, AZA_STR("")),
       .track_number = tags.track_number,

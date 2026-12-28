@@ -461,7 +461,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
     left += 38;
   } else {
     float s = look == ROW_TABLE ? 32 : 44;
-    cover_flat((Rect){left, mid - s / 2, s, s}, 4, t->art, alpha, AZ_NOTE);
+    cover_flat((Rect){left, mid - s / 2, s, s}, 4, art_of_song(t), alpha, AZ_NOTE);
     if (heard) {
       az_fill((Rect){left, mid - s / 2, s, s}, 4, fade(BLACK, .55f * alpha));
       dancing(left + s / 2, mid, fade(WHITE, alpha), playing);
@@ -508,11 +508,11 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   if (look == ROW_TABLE) {
     float end = x + w - 20 - 52, room_ = end - left, a = room_ * .42f, b = room_ * .28f;
     az_text(left, mid + 5, t->title, within(name, a - 16));
-    az_text(left + a, mid + 5, t->artist, within(type(14, 430, .56f * alpha), b - 16));
+    az_text(left + a, mid + 5, who(t), within(type(14, 430, .56f * alpha), b - 16));
     az_text(left + a + b, mid + 5, t->album, within(type(14, 430, .56f * alpha), right - left - a - b - 8));
   } else if (look == ROW_COVER || (guest && !on.wide)) {
     az_text(left, mid - 3, t->title, within(name, right - left));
-    az_text(left, mid + 15, look == ROW_NUMBER ? guests(t->artist, owner) : t->artist, within(type(13.5f, 430, .52f * alpha), right - left));
+    az_text(left, mid + 15, look == ROW_NUMBER ? guests(t->artist, owner) : who(t), within(type(13.5f, 430, .52f * alpha), right - left));
   } else {
     float wide = az_text(left, mid + 5.5f, t->title, within(name, right - left));
     if (guest && right - left - wide > 90) az_text(left + wide + 10, mid + 5.5f, guests(t->artist, owner), within(type(13.5f, 420, .40f * alpha), right - left - wide - 10));

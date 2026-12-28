@@ -23,7 +23,8 @@ typedef enum {
 typedef struct {
   void (*wish)(UiWish wish, const char *text);
   // A cover, decoded, on its way to a layer: then ui_pictured. `art` is a web address, a file's name in the covers' folder, or "me".
-  void (*picture)(const char *art, int layer);
+  // True: it was here before, and comes within a frame.
+  bool (*picture)(const char *art, int layer);
 } UiHost;
 
 typedef struct {

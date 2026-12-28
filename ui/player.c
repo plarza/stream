@@ -244,11 +244,11 @@ static void draw_queue(Rect r, float alpha) {
     bool lit = over(row), carried_ = grip.on && i == grip.n;
     if (lit || pressed(H_JUMP, i) || carried_) az_fill(row, 12, fade(WHITE, (carried_ ? .16f : .08f) * a));
     float dx = swipe_draw(H_JUMP, i, row);
-    cover_flat((Rect){r.x + dx, mid - 22, 44, 44}, 4, t->art, a, AZ_NOTE);
+    cover_flat((Rect){r.x + dx, mid - 22, 44, 44}, 4, art_of_song(t), a, AZ_NOTE);
     bool out = !on.wide || lit;                               // under a mouse only the row it is on offers anything
     float room_ = r.w - 58 - (out ? on.wide ? 70 : 88 : 50);
     az_text(r.x + dx + 58, mid - 3, t->title, within(type(on.wide ? 15 : 16, 520, .96f * a), room_));
-    az_text(r.x + dx + 58, mid + 15, t->artist, within(type(13.5f, 430, .54f * a), room_));
+    az_text(r.x + dx + 58, mid + 15, who(t), within(type(13.5f, 430, .54f * a), room_));
     if (!out) {
       char long_[16];
       clock_text(long_, t->duration_ms / 1000.f);
@@ -334,6 +334,7 @@ static void controls(const StreamPlayer *p, float m, float y, float k, float gap
 void names(const StreamTrack *t, float x, float y, float w, TextStyle s) {
   bool middle = s.flags & TEXT_CENTER;
   s.flags = 0;
+  if (!*who(t)) return;
   float wide = az_text_width(t->artist, s), alpha = s.color.a;
   if (t->artist_count < 2 || wide > w) {
     float from = middle ? x - fminf(wide, w) / 2 : x;
@@ -370,6 +371,7 @@ static void sounds_like(const StreamTrack *t, float x, float y, bool middle, flo
 // The sleeve, and the record turning out of it. Comes up from the bar it was in. Beside it, out of sight until it is pulled, the songs before and after.
 static void things(const StreamPlayer *p, Spot to, float out, float yaw, float floor) {
   const StreamTrack *t = p->track;
+  const char *art = art_of_song(t);
   float in = in_.at, q = clampf(in, 0, 1), s = on.wide ? 50 : 48, apart = on.wide ? on.w * .8f : on.w;
   Spot from = {.x = (on.wide ? 20 : 14) + s / 2, .y = on.h - dock_height() + (on.wide ? 39 : 36), .size = s};
   float size = mix(from.size, to.size, in), x = mix(from.x, to.x, in) - on.w / 2 + pull.at * apart * q, y = on.h / 2 - mix(from.y, to.y, in);
@@ -377,13 +379,13 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
   r.before = (Vec2){(x + size * .2f) * q, y * q};             // in front of the jacket and its record, which turn as one thing does
   int scene = az_scene_begin(on.w, on.h, r), first = next_body();
   float lean = on.wide && on.px >= 0 && in > .9f ? clampf(on.px / on.w - .5f, -.5f, .5f) * .18f : 0;
-  int front = sleeve(t->art, (Pose){.at = {x, y, 60 * sinf(q * PI)}, .yaw = (yaw + lean) * in}, size, 1);
+  int front = sleeve(art, (Pose){.at = {x, y, 60 * sinf(q * PI)}, .yaw = (yaw + lean) * in}, size, 1);
   if (first != front) first = front;
   float slide = out * ease(in, .55f, 1.02f);
-  if (slide > .002f) record(front, &(Disc){t->album_id, t->art, *t->album ? t->album : t->title, t->artist, 12}, slide, turn);
+  if (slide > .002f) record(front, &(Disc){t->album_id, art, *t->album ? t->album : t->title, who(t), 12}, slide, turn);
   if (fabsf(pull.at) > .001f) {
     const StreamTrack *other = pull.at > 0 ? p->before : p->after;
-    if (other) sleeve(other->art, (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1);
+    if (other) sleeve(art_of_song(other), (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1);
   }
   if (floor > 0) mirror_from(first, y - size / 2 - 2, size * .42f, .36f * q);
   az_scene_end();
@@ -396,7 +398,7 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
   disc_size = slide > .1f && fabsf(pull.at) < .001f ? size * .957f * cosf(yaw) : 0;
   disc_at = (Vec2){on.w / 2 + x + size * slide * cosf(yaw), on.h / 2 - y};
   disc_from = on.w / 2 + x + size / 2 * cosf(yaw);
-  if (p->after && in > .9f) cover_soon(p->after->art, size);
+  if (p->after && in > .9f) cover_soon(art_of_song(p->after), size);
 }
 
 static bool colours(void) { return preference_on(on.wide ? "visualizerMac" : "visualizer", !on.wide); }
@@ -423,14 +425,14 @@ static void feet(float x0, float x1, float y, float size, float v, Color ink) { 
 static void draw_phone(const StreamPlayer *p, float dt) {
   const StreamTrack *t = p->track;
   float in = in_.at, dark = ease(in, .04f, .80f), v = ease(in, .45f, 1), z = ease(side.at, 0, 1), m = on.w / 2, slide = 50 * (1 - v);
-  Cover c = cover(t->art, 0);
+  Cover c = cover(art_of_song(t), 0);
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
   draw_colours(p, c, dark, RGB(0xb0b0b0));
   az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .10f * dark), fade(BLACK, .62f * dark), 0, 1);
 
-  float foot = on.h - fmaxf(on.foot, 14), low = foot - 276, big = fminf(on.w * .68f, low - on.top - 86);
+  float foot = on.h - fmaxf(on.foot, 14), low = foot - 276, big = fminf(on.w * .65f, low - on.top - 86);
   Spot large = {.x = 28 + big / 2, .y = on.top + 40 + (low - on.top - 74) / 2, .size = big}, small = {.x = 28 + 29, .y = on.top + 56, .size = 58};
-  things(p, (Spot){.x = mix(large.x, small.x, z), .y = mix(large.y, small.y, z), .size = mix(large.size, small.size, z)}, mix(.42f, .24f, z), -.44f, 0);
+  things(p, (Spot){.x = mix(large.x, small.x, z), .y = mix(large.y, small.y, z), .size = mix(large.size, small.size, z)}, mix(.40f, .24f, z), -.44f, 0);
   if (v > .9f && z < .1f) az_hot((Rect){20, on.top + 24, on.w - 40, low - on.top - 60}, H_COVER, 0, "Album");
 
   float tx = mix(28, 118, z), ty = mix(low, on.top + 53, z) + slide, tw = on.w - tx - 74;
@@ -455,7 +457,7 @@ static void draw_window(const StreamPlayer *p, float dt) {
   const StreamTrack *t = p->track;
   float in = in_.at, dark = ease(in, .04f, .85f), v = ease(in, .45f, 1), z = ease(side.at, 0, 1), m = on.w / 2, slide = 40 * (1 - v);
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
-  Cover c = cover(t->art, 0);
+  Cover c = cover(art_of_song(t), 0);
   bool lit = colours();
   if (lit) {
     draw_colours(p, c, dark, RGB(0x8c8c8c));

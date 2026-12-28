@@ -135,7 +135,7 @@ final class Stage {
         return (0..<4).map { "https://i.scdn.co/image/" + String(all[$0 * 40..<($0 + 1) * 40]) }
     }
 
-    private nonisolated static func picture(_ art: String, _ layer: Int32) {
+    private nonisolated static func picture(_ art: String, _ layer: Int32) -> Bool {
         let great = layer >= Int32(AZ_FULL), small = !great && layer >= Int32(AZ_SMALL)
         let side = great ? AZ_GREAT : small ? AZ_THUMB : AZ_COVER
         let kept = az_picture_kept(art, Int32(side))
@@ -143,10 +143,14 @@ final class Stage {
             guard let image else { return done(art, layer, nil) }
             az_gpu_picture(gpu, layer, image, best ? kept : nil) { @Sendable color in done(art, layer, color) }
         }
-        if art == "me", let mine { return DispatchQueue.global(qos: .userInitiated).async { show(mine, false) } }
+        if art == "me", let mine {
+            DispatchQueue.global(qos: .userInitiated).async { show(mine, false) }
+            return true
+        }
         // One that was here before is copied to the GPU as it is.
-        if az_gpu_kept(gpu, layer, kept, { @Sendable color in done(art, layer, color) }) { return }
+        if az_gpu_kept(gpu, layer, kept, { @Sendable color in done(art, layer, color) }) { return true }
         DispatchQueue.global(qos: .userInitiated).async { make(art, great: great, small: small, side: Int32(side), show) }
+        return false
     }
 
     private nonisolated static func make(_ art: String, great: Bool, small: Bool, side: Int32, _ show: @escaping @Sendable (CGImage?, Bool) -> Void) {

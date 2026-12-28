@@ -125,10 +125,10 @@ void dock_draw(float away) {
     const StreamTrack *u = k < 0 ? p->before : k > 0 ? p->after : t;
     float dx = (pulled + k) * go;
     if (!u || (k && fabsf(pulled) < .001f) || fabsf(dx) >= go) continue;
-    cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, u->art, 1, AZ_NOTE);
-    crawl(x + dx, m - 2, w, u->title, type(on.wide ? 15 : 16, 640, 1));
+    cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, art_of_song(u), 1, AZ_NOTE);
+    crawl(x + dx, *who(u) ? m - 2 : m + 5, w, u->title, type(on.wide ? 15 : 16, 640, 1));
     if (on.wide && away < .05f) names(u, x, m + 16, w, type(13.5f, 430, .56f));
-    else az_text(x + dx, m + 16, u->artist, within(type(13.5f, 430, .56f), w));
+    else az_text(x + dx, m + 16, who(u), within(type(13.5f, 430, .56f), w));
   }
   if (!on.wide) az_unclip();
   if (on.wide && away < .05f) {                               // under the mouse its cover says that it opens
@@ -137,7 +137,7 @@ void dock_draw(float away) {
       az_fill(art, 5, fade(BLACK, .45f));
       az_icon(AZ_RISE, left + s / 2, m, 18, WHITE);
     }
-    button(AZ_PLUS, x + fminf(w, fmaxf(az_text_width(t->title, type(15, 640, 1)), az_text_width(t->artist, type(13.5f, 430, 1)))) + 22, m, 15, fade(WHITE, .8f), H_ADD, "Add to playlist");
+    button(AZ_PLUS, x + fminf(w, fmaxf(az_text_width(t->title, type(15, 640, 1)), az_text_width(who(t), type(13.5f, 430, 1)))) + 22, m, 15, fade(WHITE, .8f), H_ADD, "Add to playlist");
   }
 
   if (!on.wide) {

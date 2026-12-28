@@ -62,7 +62,7 @@ static float cover_size(const Page *p) {
   return has_record(p) ? on.w * .62f : on.w * .66f;
 }
 static float cover_top(const Page *p) { return on.wide ? 78 : on.top + (p->it.kind == STREAM_PLAYLIST ? 50 : 34); }   // under a stack's top
-static const char *by_of(const Page *p) { return p->feed->page && p->feed->page->by.name && *p->feed->page->by.name ? p->feed->page->by.name : NULL; }
+static const char *by_of(const Page *p) { return p->feed->page && p->feed->page->by.name && *p->feed->page->by.name && strcmp(p->feed->page->by.name, "Unknown Artist") ? p->feed->page->by.name : NULL; }
 static float to_actions(const Page *p) { return by_of(p) ? 84 : 66; }   // from the foot of its name
 static float column(void) { return on.wide ? 44 + cover_size(&(Page){}) * 1.46f + 20 : 0; }   // past the record
 static float text_width(void) { return (on.wide ? column() - 44 : on.w) - SIDE * 2; }
@@ -208,9 +208,9 @@ static void draw_coming(float x, float w, float y, float alpha) {
   for (uint32_t i = 0; rows && i < rows->count && i < COMING; i++) {
     const StreamTrack *t = rows->rows[i].track;
     float m = y + 72 + i * 52, a = t->id == d->current ? alpha : .5f * alpha;
-    cover_flat((Rect){x, m - 20, 40, 40}, 4, t->art, a, AZ_NOTE);
+    cover_flat((Rect){x, m - 20, 40, 40}, 4, art_of_song(t), a, AZ_NOTE);
     az_text(x + 54, m - 2, t->title, within(type(15, 520, a), w - 120));
-    az_text(x + 54, m + 15, t->artist, within(type(13, 430, .6f * a), w - 120));
+    az_text(x + 54, m + 15, who(t), within(type(13, 430, .6f * a), w - 120));
   }
   int more = (int)d->queued_count + (d->current != 0) - COMING;
   if (more > 0) {

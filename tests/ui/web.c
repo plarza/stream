@@ -3,7 +3,7 @@
 #include "stream_ui.h"
 #include <string.h>
 __attribute__((import_module("host"), import_name("picture"))) void web_picture(const char *art, int layer);
-static void picture(const char *art, int layer) { web_picture(strcmp(art, "me") ? art : "9.jpg", layer); }
+static bool picture(const char *art, int layer) { return web_picture(strcmp(art, "me") ? art : "9.jpg", layer), false; }
 static void wish(UiWish w, const char *text) { (void)w, (void)text; }
 void web_pictured(int layer, const char *art, const Color *color) { ui_pictured(layer, art, color); }
 AzApp web_app(bool wide) {

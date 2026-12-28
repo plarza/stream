@@ -67,6 +67,8 @@ Room room(float distance);
 int sleeve(const char *art, Pose p, float size, float light);
 typedef struct { int front; float size; } Stood;              // the body in front, and how big it is
 Stood stand(const StreamItem *it, Pose p, float size, float light);   // a playlist is a stack: what was added last looks out behind it
+const char *who(const StreamTrack *t);                        // who it is by; "" where nobody knows
+const char *art_of_song(const StreamTrack *t);
 const char *art_of(const StreamItem *it);                     // its picture, or plain card with its name
 
 typedef struct {
