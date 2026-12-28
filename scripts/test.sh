@@ -50,8 +50,8 @@ changed() {
 fresh() { [[ -n "${FRESH:-}" ]] || changed "$@"; }
 ./deps.sh
 
-core_tests() {
-  local sans=("") programs=() san name
+core_build() {
+  local sans=("") san name
   [[ $MODE == quick ]] || sans=("" address,undefined thread)
   mkdir -p core/build
   local pids=() names=()
@@ -63,6 +63,9 @@ core_tests() {
   for i in {1..$#pids}; do wait $pids[$i] || { grep -E 'error|warning' $T/build-$names[$i].log | head -20; return 1; }; done
   [ core/build/flush.dylib -nt core/tests/flush.c ] || xcrun clang -O2 -dynamiclib core/tests/flush.c -o core/build/flush.dylib
   [ core/build/run -nt core/tests/run.c ] || xcrun clang -std=gnu23 -O2 core/tests/run.c -o core/build/run
+}
+core_tests() {
+  local programs=() t
   for t in core/tests/*.c; do
     t=${${t:t}:r}
     [[ $t == run || $t == flush ]] && continue
@@ -78,6 +81,9 @@ core_tests() {
     (cd core && build/run build/times-$([[ $MODE == quick ]] && echo quick || echo core) $PWD/build/flush.dylib $programs) || { rm -f $passed; return 1; }
     touch $passed
   else echo "· the core is as it was when it passed"; fi
+}
+interface_build() {
+  ! fresh $T/.interface ui tests/ui core/stream_core.h deps.lock || budget 256 "build, interface" $T/build-interface.log tests/ui/run.sh build || { grep -A4 error: $T/build-interface.log | head -20; return 1; }
 }
 interface() {
   if fresh $T/.interface ui tests/ui core/stream_core.h deps.lock; then
@@ -95,9 +101,7 @@ robot() {
   else echo "· the robot found nothing the last time, and nothing changed"; fi
 }
 
-app_tests() {
-  # One run at a time, across every checkout and worktree.
-  exec 9>/tmp/stream-ui-tests.lock; lockf -s -t 256 9 || return 1
+app_build() {
   # Its own simulator, a regular iPhone: the newest "iPhone N Pro" on the newest iOS that runs one, never a
   # special model such as the iPhone Duo, whose runtime runs nothing else. One of any other model is replaced.
   SIM=$(xcrun simctl list devices available -j | python3 -c '
@@ -124,6 +128,12 @@ app_tests() {
       || { grep -E 'error:' $T/build-app.log || tail -20 $T/build-app.log; return 1; }
     touch $T/.app-built
   fi
+  echo $SIM > $T/.sim
+}
+app_tests() {
+  # One run at a time, across every checkout and worktree.
+  exec 9>/tmp/stream-ui-tests.lock; lockf -s -t 256 9 || return 1
+  local SIM=$(cat $T/.sim)
   # Left booted for the next run: starting one costs minutes of processor time, leaving it a tenth of a core.
   budget 64 "boot simulator" $T/boot.log xcrun simctl bootstatus "$SIM" -b
   if ! fresh $T/.app-passed $T/.app-built tests/library; then echo "· the app is as it was when it passed"; return 0; fi
@@ -135,12 +145,21 @@ app_tests() {
   touch $T/.app-passed
 }
 
-parts=(core_tests interface app_tests)
-case $MODE in quick | core) parts=(core_tests interface) ;; ui) parts=(app_tests) ;; esac
-pids=() failed=()
-for part in $parts; do $part & pids+=($!); done
-for i in {1..$#pids}; do wait $pids[$i] || failed+=($parts[$i]); done
+# All at once, and then what they say. What fails to build isn't tested.
+together() {
+  local pids=() part i
+  for part in $@; do $part & pids+=($!); done
+  for i in {1..$#pids}; do wait $pids[$i] || failed+=($@[$i]); done
+}
+stop() { (( $#failed == 0 )) || { echo "✗ $failed" >&2; exit 1; }; }
+failed=()
+# Everything is built before anything is tested: tests listen to sound as it goes, and a compiler takes every processor.
+case $MODE in
+quick | core) together core_build interface_build; stop; together core_tests interface ;;
+ui) together app_build; stop; together app_tests ;;
+*) together core_build interface_build app_build; stop; together core_tests interface app_tests ;;
+esac
 # By itself: it takes every processor there is, and the others listen to sound as it goes.
 [[ $MODE == (all|core) ]] && { robot || failed+=(robot); }
 echo "· total $((SECONDS - START))s"
-(( $#failed == 0 )) || { echo "✗ $failed" >&2; exit 1; }
+stop
