@@ -484,6 +484,7 @@ void search_open(int n) {
   if (!*query && place == MOST_PLAYED) picks.subtitle = by ? by + strlen("  ·  ") : "";
   stream_pick(core, &picks);
   if (it->kind == STREAM_TRACK) {
+    if (!on.wide) az_type_end();                              // what plays shows where the keyboard was
     stream_play_item(core, it->id, false, answered, NULL);
     return;
   }

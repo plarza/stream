@@ -117,8 +117,8 @@ static void draw_said(void) {
   float a = ease(t, 0, .16f) * (1 - ease(t, stays, stays + .3f)), most = fminf(on.page - 76, 520) - back, wide = az_text_width(said, type_), w = fminf(wide, most);
   int lines = wide > most && !said_undo ? 2 : 1;
   float h = 22 + lines * 18, from = 10 * (1 - ease(t, 0, .2f));
-  // Over what plays it is at the top: its buttons are at the foot.
-  float y = player_in() > .5f ? on.top + 18 - from : on.h - dock_height() - (dock_height() ? 0 : on.foot) - 18 - h + from;
+  // Over what plays it is at the top: its buttons are at the foot. Over the keyboard, where there is one.
+  float y = player_in() > .5f ? on.top + 18 - from : az_typing() && !on.wide ? on.h * .5f - h : on.h - dock_height() - (dock_height() ? 0 : on.foot) - 18 - h + from;
   Rect r = {on.page / 2 - (w + back) / 2 - 18, y, w + back + 36, h};
   az_shadow((Rect){r.x, r.y + 5, r.w, r.h}, 20, 18, fade(BLACK, .4f * a));
   az_fill(r, 20, (Color){.92f, .92f, .94f, a});
