@@ -2,9 +2,11 @@
 
 #include <arm_neon.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -16,12 +18,13 @@
 // The first codes. END ends a line. AGAIN n: the line that was the nth new one; RUN n m: and the m after it. FORM, CAP, CAPS and LOWER say how the word
 // after them is written where that isn't what one would expect. GAP is a space where none is expected.
 enum { END, AGAIN, RUN, FORM, CAP, CAPS, LOWER, GAP, OWN };
-enum { LONGEST = 240, NOWHERE = UINT32_MAX, TAIL_LEAST = 256 };
+enum { LONGEST = 128, MOST_LINES = 1 << 14, NOWHERE = UINT32_MAX, TAIL_LEAST = 256 };
 static const char MAGIC[] = "azverse1";
 
 typedef struct {
   char magic[8];
-  uint32_t ends, words, songs, found, texts, word_slots, song_slots, rest;
+  uint32_t check;                               // of the rest of this head
+  uint32_t ends, words, songs, found, texts, word_slots, song_slots, rest, unused;
   uint64_t raw, word_at, weight, folded, blob, slot_of_word, rest_at, text_at, slot_of_song, heads, text, size, text_size;
 } Head;
 
@@ -30,6 +33,12 @@ struct Verses {
   pthread_rwlock_t lock;
   char *path, *tail_path;
   int tail;
+  off_t tail_size;
+  bool unread;                                  // what is there couldn't be read just now: nothing is put in its place
+  dispatch_group_t packing;                     // while a new file is made, of `made_of`; one at a time
+  bool busy;
+  AzaBuf since;                                 // and what came meanwhile, as it was given
+  uint32_t least;                               // so many more songs, and it's time for another
   const uint8_t *map;
   size_t mapped;
   // What is packed.
@@ -207,7 +216,13 @@ static void add_plain(AzaBuf *buf, AzaStr s) {  // as it is looked for: "BeyoncÃ
 
 // A word's entry: what it is ('w': a word, 's': what stands between two, 'x': a word written like no other), how long, and itself in its commonest form.
 static AzaStr entry(const Verses *v, uint32_t n, char *kind) {
-  const uint8_t *at = n < v->head.words ? v->blob + v->word_at[n] : (const uint8_t *)v->more_blob.at + v->more_words.items[n - v->head.words].at;
+  const uint8_t *at;
+  if (n < v->head.words) {
+    uint64_t from = v->word_at[n], room = v->head.slot_of_word - v->head.blob;
+    if (from + 2 > room || from + 2 + v->blob[from + 1] > room) return *kind = 's', AZA_STR("");
+    at = v->blob + from;
+  } else if (n - v->head.words < v->more_words.count) at = (const uint8_t *)v->more_blob.at + v->more_words.items[n - v->head.words].at;
+  else return *kind = 's', AZA_STR("");
   *kind = (char)at[0];
   return aza_bytes(at + 2, at[1]);
 }
@@ -228,9 +243,9 @@ static bool is_entry(const Verses *v, uint32_t n, char kind, AzaStr low, Room *r
 static uint32_t find_word(const Verses *v, char kind, AzaStr low, Room *room) {
   uint64_t h = hash_of(kind, low);
   if (v->head.words) {
-    uint32_t mask = v->head.word_slots - 1;
-    for (uint32_t k = (uint32_t)(h >> 32) & mask; v->slot_of_word[k]; k = (k + 1) & mask)
-      if (is_entry(v, v->slot_of_word[k] - 1, kind, low, room)) return v->slot_of_word[k] - 1;
+    uint32_t mask = v->head.word_slots - 1, most = mask;
+    for (uint32_t k = (uint32_t)(h >> 32) & mask; v->slot_of_word[k] && most--; k = (k + 1) & mask)
+      if (v->slot_of_word[k] <= v->head.words && is_entry(v, v->slot_of_word[k] - 1, kind, low, room)) return v->slot_of_word[k] - 1;
   }
   if (v->more_word_room) {
     uint32_t mask = v->more_word_room - 1;
@@ -332,9 +347,7 @@ static void write_line(Writing *w, AzaStr line) {
     }
     bool open = last == WORD || last == ALONE;
     AzaStr expected = open && last == WORD && kind == WORD ? AZA_STR(" ") : AZA_STR("");
-    if (open && !aza_same(gap, expected)) {
-      if (gap.length) emit_word(w, 's', gap, false);
-    }
+    if (open && !aza_same(gap, expected)) emit_word(w, 's', gap, false);   // also none, inside a word too long for one code
     gap = (AzaStr){0};
     emit_word(w, 'w', piece, last == NOTHING);
     last = kind;
@@ -444,8 +457,8 @@ static void read_text(const Verses *v, const uint8_t *at, const uint8_t *end, ui
     uint32_t n = take_code(&at, end, v->head.ends);
     if (n == AGAIN || n == RUN) {
       uint32_t from = take_code(&at, end, v->head.ends), run = n == RUN ? take_code(&at, end, v->head.ends) : 1;
-      for (uint32_t i = 0; i < run && r->order.count < lines; i++) AZA_PUSH(&r->order, from + i < r->fresh.count ? from + i : 0);
       if (!r->fresh.count) return;
+      for (uint32_t i = 0; i < run && r->order.count < lines; i++) AZA_PUSH(&r->order, from + i < r->fresh.count ? from + i : 0);
       continue;
     }
     at = was;
@@ -459,7 +472,7 @@ static void read_text(const Verses *v, const uint8_t *at, const uint8_t *end, ui
 
 // ---- a song: whose it is, and its times
 
-static const char *const SOURCES[] = {"", "Spotify", "LRCLIB", "Embedded", "LRC file"};
+static const char *const SOURCES[] = {"", "Spotify", "LRCLIB", "Embedded", "LRC file", "LRCLIB ahead"};
 static const char DIGITS[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static const char SPOTIFY[] = "spotify:track:";
 
@@ -483,7 +496,9 @@ static void add_name(AzaBuf *buf, AzaStr song) {
   aza_add_byte(buf, (uint8_t)(song.length < 254 ? song.length + 1 : 255));
   aza_add(buf, (AzaStr){song.at, song.length < 254 ? song.length : 254});
 }
-static AzaStr take_name(const uint8_t **at, char out[256]) {
+static AzaStr take_name(const uint8_t **at, const uint8_t *end, char out[256]) {
+  size_t left = *at < end ? (size_t)(end - *at) : 0;
+  if (!left || left < (**at ? (size_t)**at : 17)) return *at = end, (AzaStr){"", 0};
   uint8_t kind = *(*at)++;
   if (kind) {
     memcpy(out, *at, kind - 1);
@@ -578,15 +593,20 @@ static void add_head(AzaBuf *buf, AzaStr song, const StreamLyrics *l, int64_t at
 
 typedef struct { uint8_t flags; AzaStr source; uint32_t lines; int64_t none_at; const uint8_t *times; } About;
 static About take_about(const uint8_t *at, const uint8_t *end) {
+  if (at >= end) return (About){.flags = IS_NONE, .times = end};
   About a = {.flags = *at++};
   if (a.flags & IS_NONE) {
+    a.flags = IS_NONE;
+    a.times = end;
     a.none_at = (int64_t)take_number(&at, end) * 3600;
     return a;
   }
-  uint8_t source = *at++;
+  uint8_t source = at < end ? *at++ : 0;
+  size_t left = (size_t)(end - at);
   if (source < sizeof SOURCES / sizeof *SOURCES) a.source = aza_str(SOURCES[source]);
-  else a.source = aza_bytes(at, source - 100u), at += source - 100;
-  a.lines = (uint32_t)take_number(&at, end);
+  else if (source >= 100 && source - 100u <= left) a.source = aza_bytes(at, source - 100u), at += source - 100;
+  uint64_t lines = take_number(&at, end);
+  a.lines = lines < MOST_LINES ? (uint32_t)lines : MOST_LINES;
   a.times = at;
   return a;
 }
@@ -596,7 +616,7 @@ static void read_song(const Verses *v, const About *a, const uint8_t *heads_end,
   const char **fresh = AZA_PUTS(arena, const char *, r.fresh.count + 1);
   for (size_t i = 0; i < r.fresh.count; i++) fresh[i] = aza_put_text(arena, (AzaStr){r.text.at + r.fresh.items[i].from, r.fresh.items[i].to - r.fresh.items[i].from});
   StreamLyricLine *lines = AZA_PUTS(arena, StreamLyricLine, a->lines + 1);
-  *l = (StreamLyrics){.state = STREAM_LYRICS_FOUND, .sync = (StreamLyricSync)(a->flags >> 5), .lines = lines, .line_count = (uint32_t)r.order.count, .source = aza_put_text(arena, a->source.length ? a->source : AZA_STR(""))};
+  *l = (StreamLyrics){.state = STREAM_LYRICS_FOUND, .sync = (StreamLyricSync)(a->flags >> 5 > STREAM_WORDS ? 0 : a->flags >> 5), .lines = lines, .line_count = (uint32_t)r.order.count, .source = aza_put_text(arena, a->source.length ? a->source : AZA_STR(""))};
   for (size_t i = 0; i < r.order.count; i++) lines[i] = (StreamLyricLine){.start_ms = -1, .text = fresh[r.order.items[i]]};
   if (a->flags & (HAS_TIMES | HAS_WORDS)) {
     In in = {.at = a->times, .end = heads_end};
@@ -613,6 +633,7 @@ static void read_song(const Verses *v, const About *a, const uint8_t *heads_end,
       AzaBuf piece = {0};
       for (uint32_t i = 0; i < l->line_count; i++) {
         uint32_t n = get_rice(&in, 3);
+        if (in.at >= in.end && !in.n) break;
         if (!n || n > 4096) continue;
         StreamLyricWord *words = AZA_PUTS(arena, StreamLyricWord, n);
         bool own = get_bits(&in, 1);
@@ -646,7 +667,17 @@ static void read_song(const Verses *v, const About *a, const uint8_t *heads_end,
 // ---- where songs are
 
 typedef struct { bool packed; uint32_t n; } Place;
-static const uint8_t *head_of(const Verses *v, Place p) { return p.packed ? v->heads + v->rest_at[p.n] : (const uint8_t *)v->more_heads.at + v->more_rest_at.items[p.n]; }
+static const uint8_t *head_of(const Verses *v, Place p) {
+  if (!p.packed) return (const uint8_t *)v->more_heads.at + v->more_rest_at.items[p.n];
+  uint64_t size = v->head.text - v->head.heads, at = v->rest_at[p.n];
+  return v->heads + (at < size ? at : size);
+}
+typedef struct { const uint8_t *at, *end; } Bytes;
+static Bytes text_of(const Verses *v, Place p) {
+  uint64_t size = p.packed ? v->head.text_size : v->more_text.length, at = p.packed ? v->text_at[p.n] : v->more_text_at.items[p.n];
+  const uint8_t *text = p.packed ? v->text : (const uint8_t *)v->more_text.at;
+  return size ? (Bytes){text + (at < size ? at : size), text + size} : (Bytes){0};
+}
 static const uint8_t *heads_end(const Verses *v, Place p) { return p.packed ? v->text : (const uint8_t *)v->more_heads.at + v->more_heads.length; }
 static bool find_song(const Verses *v, AzaStr song, Place *place) {
   uint32_t h = (uint32_t)(aza_hash(song) * 0x9E3779B97F4A7C15 >> 32);
@@ -654,14 +685,15 @@ static bool find_song(const Verses *v, AzaStr song, Place *place) {
   if (v->more_song_room)
     for (uint32_t mask = v->more_song_room - 1, k = h & mask; v->more_song_slots[k]; k = (k + 1) & mask) {
       *place = (Place){false, v->more_song_slots[k] - 1};
-      const uint8_t *at = head_of(v, *place);
-      if (aza_same(take_name(&at, name), song)) return true;
+      const uint8_t *at = head_of(v, *place), *stop = heads_end(v, *place);
+      if (aza_same(take_name(&at, stop, name), song)) return true;
     }
   if (v->head.songs)
-    for (uint32_t mask = v->head.song_slots - 1, k = h & mask; v->slot_of_song[k]; k = (k + 1) & mask) {
+    for (uint32_t mask = v->head.song_slots - 1, k = h & mask, most = mask; v->slot_of_song[k] && most--; k = (k + 1) & mask) {
       *place = (Place){true, v->slot_of_song[k] - 1};
-      const uint8_t *at = head_of(v, *place);
-      if (!(v->gone[place->n / 8] >> place->n % 8 & 1) && aza_same(take_name(&at, name), song)) return true;
+      if (place->n >= v->head.songs) continue;
+      const uint8_t *at = head_of(v, *place), *stop = heads_end(v, *place);
+      if (!(v->gone[place->n / 8] >> place->n % 8 & 1) && aza_same(take_name(&at, stop, name), song)) return true;
     }
   return false;
 }
@@ -674,8 +706,8 @@ static void slot_song(Verses *v, uint32_t n, AzaStr song) {   // the newest one 
     for (uint32_t i = 0; i < was; i++) {
       if (!old[i]) continue;
       char name[256];
-      const uint8_t *at = head_of(v, (Place){false, old[i] - 1});
-      uint32_t k = (uint32_t)(aza_hash(take_name(&at, name)) * 0x9E3779B97F4A7C15 >> 32) & (room - 1);
+      const uint8_t *at = head_of(v, (Place){false, old[i] - 1}), *stop = heads_end(v, (Place){false, 0});
+      uint32_t k = (uint32_t)(aza_hash(take_name(&at, stop, name)) * 0x9E3779B97F4A7C15 >> 32) & (room - 1);
       while (v->more_song_slots[k]) k = (k + 1) & (room - 1);
       v->more_song_slots[k] = old[i];
     }
@@ -684,8 +716,8 @@ static void slot_song(Verses *v, uint32_t n, AzaStr song) {   // the newest one 
   uint32_t mask = v->more_song_room - 1, k = (uint32_t)(aza_hash(song) * 0x9E3779B97F4A7C15 >> 32) & mask;
   for (; v->more_song_slots[k]; k = (k + 1) & mask) {
     char name[256];
-    const uint8_t *at = head_of(v, (Place){false, v->more_song_slots[k] - 1});
-    if (aza_same(take_name(&at, name), song)) {
+    const uint8_t *at = head_of(v, (Place){false, v->more_song_slots[k] - 1}), *stop = heads_end(v, (Place){false, 0});
+    if (aza_same(take_name(&at, stop, name), song)) {
       v->more_gone++;
       break;
     }
@@ -714,22 +746,37 @@ static void take_in(Verses *v, AzaStr song, const StreamLyrics *l, int64_t at) {
 
 // ---- the file
 
-static bool open_packed(Verses *v) {
+static uint32_t check_of(const Head *h) { return (uint32_t)aza_hash(aza_bytes((const uint8_t *)h + offsetof(Head, ends), sizeof *h - offsetof(Head, ends))); }
+static bool lies_well(const Head *h, uint64_t size) {         // each part in its place, and none over another
+  const uint64_t parts[][2] = {{h->word_at, 4ull * h->words}, {h->weight, h->words}, {h->folded, 4ull * h->words}, {h->blob, 0}, {h->slot_of_word, 4ull * h->word_slots}, {h->rest_at, 4ull * h->songs},
+                               {h->text_at, 4ull * h->songs}, {h->slot_of_song, 4ull * h->song_slots}, {h->heads, 0}, {h->text, h->text_size}};
+  uint64_t at = sizeof *h;
+  for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+    if (parts[i][0] < at || parts[i][0] % 8 || parts[i][0] > size || parts[i][1] > size - parts[i][0]) return false;
+    at = parts[i][0] + parts[i][1];
+  }
+  return at == size && h->ends >= 32 && h->ends < 256 && h->rest <= h->words && h->found <= h->songs && h->word_slots > h->words && h->song_slots > h->songs && !(h->word_slots & (h->word_slots - 1)) &&
+         !(h->song_slots & (h->song_slots - 1));
+}
+// A file that isn't there, or isn't one of these, is an empty one. One that can't be read just now is another thing: `unread`.
+static void open_packed(Verses *v) {
   int file = open(v->path, O_RDONLY | O_CLOEXEC);
   struct stat is;
   v->head = (Head){.ends = 192};
-  if (file < 0) return false;
-  void *map = fstat(file, &is) == 0 && is.st_size > (off_t)sizeof(Head) ? mmap(NULL, (size_t)is.st_size, PROT_READ, MAP_PRIVATE, file, 0) : MAP_FAILED;
+  if (file < 0) {
+    v->unread = errno != ENOENT;
+    return;
+  }
+  bool known = fstat(file, &is) == 0, some = known && is.st_size > (off_t)sizeof(Head);
+  void *map = some ? mmap(NULL, (size_t)is.st_size, PROT_READ, MAP_PRIVATE, file, 0) : MAP_FAILED;
   close(file);
-  if (map == MAP_FAILED) return false;
+  v->unread = !known || (some && map == MAP_FAILED);
+  if (map == MAP_FAILED) return;
   Head h;
   memcpy(&h, map, sizeof h);
-  bool good = !memcmp(h.magic, MAGIC, 8) && h.size == (uint64_t)is.st_size && h.ends >= 32 && h.ends < 256 && h.text + h.text_size == h.size && h.word_at <= h.weight && h.weight <= h.folded && h.folded <= h.blob &&
-              h.blob <= h.slot_of_word && h.slot_of_word <= h.rest_at && h.rest_at <= h.text_at && h.text_at <= h.slot_of_song && h.slot_of_song <= h.heads && h.heads <= h.text &&
-              h.slot_of_word + 4ull * h.word_slots <= h.rest_at && h.slot_of_song + 4ull * h.song_slots <= h.heads && h.rest_at + 4ull * h.songs <= h.text_at;
-  if (!good) {
+  if (memcmp(h.magic, MAGIC, 8) != 0 || h.check != check_of(&h) || h.size != (uint64_t)is.st_size || !lies_well(&h, h.size)) {
     munmap(map, (size_t)is.st_size);
-    return false;
+    return;
   }
   const uint8_t *m = v->map = map;
   v->mapped = (size_t)is.st_size;
@@ -745,11 +792,8 @@ static bool open_packed(Verses *v) {
   v->heads = m + h.heads;
   v->text = m + h.text;
   v->gone = AZA_ARRAY(uint8_t, h.songs / 8 + 1);
-  return true;
 }
-static void let_go(Verses *v) {
-  if (v->map) munmap((void *)v->map, v->mapped);
-  free(v->gone);
+static void let_more_go(Verses *v) {
   aza_free(&v->more_blob);
   aza_free(&v->more_heads);
   aza_free(&v->more_text);
@@ -758,6 +802,11 @@ static void let_go(Verses *v) {
   free(v->more_text_at.items);
   free(v->more_word_slots);
   free(v->more_song_slots);
+}
+static void let_go(Verses *v) {
+  if (v->map) munmap((void *)v->map, v->mapped);
+  free(v->gone);
+  let_more_go(v);
 }
 
 // A song in the file of what came since, as it was given.
@@ -812,7 +861,7 @@ static size_t read_tail(Verses *v, AzaStr all) {              // how much of it 
       l.source = aza_put_text(&arena, take_long(&p, stop));
       if (!l.source) l.source = "";
       uint32_t lines = (uint32_t)take_number(&p, stop);
-      if (lines > n) lines = 0;
+      if (lines > n || lines > MOST_LINES) lines = 0;
       StreamLyricLine *line = AZA_PUTS(&arena, StreamLyricLine, lines + 1);
       for (uint32_t i = 0; i < lines; i++, line++) {
         line->start_ms = (int64_t)take_number(&p, stop) - 1;
@@ -921,10 +970,26 @@ static int by_letters(const void *a, const void *b) {
   int by = memcmp(x->word, y->word, x->length < y->length ? x->length : y->length);
   return by ? by : x->length != y->length ? (x->length > y->length) - (x->length < y->length) : (x->rank > y->rank) - (x->rank < y->rank);
 }
-static uint64_t section(AzaBuf *file, const void *at, size_t bytes) {
-  while (file->length % 8) aza_add_byte(file, 0);
-  uint64_t is = file->length;
-  aza_add(file, aza_bytes(at, bytes));
+typedef struct { int file; uint64_t length; bool good; AzaBuf held; } Sink;
+static void flush(Sink *s) {
+  for (size_t at = 0; s->good && at < s->held.length;) {
+    ssize_t n = write(s->file, s->held.at + at, s->held.length - at);
+    if (n > 0) at += (size_t)n;
+    else s->good = n < 0 && errno == EINTR;
+  }
+  aza_clear(&s->held);
+}
+static uint64_t section(Sink *s, const void *at, size_t bytes) {
+  while (s->length % 8) aza_add_byte(&s->held, 0), s->length++;
+  uint64_t is = s->length;
+  const char *from = at;
+  for (size_t done = 0; done < bytes && s->good;) {
+    size_t n = bytes - done < 1 << 20 ? bytes - done : 1 << 20;
+    aza_add(&s->held, aza_bytes(from + done, n));
+    done += n;
+    if (s->held.length >= 1 << 20) flush(s);
+  }
+  s->length += bytes;
   return is;
 }
 static uint32_t slots_for(size_t n) {
@@ -933,7 +998,8 @@ static uint32_t slots_for(size_t n) {
   return room;
 }
 
-static void pack(Verses *v) {
+// Makes the file anew from all there is in `v`, which stays as it is. It is on the disk for good before it takes the old one's place.
+static bool build(const Verses *v) {
   AZA_LIST(Song) songs = {0};
   for (uint32_t i = 0; i < v->head.songs; i++)
     if (!(v->gone[i / 8] >> i % 8 & 1)) AZA_PUSH(&songs, ((Song){.place = {true, i}}));
@@ -957,7 +1023,7 @@ static void pack(Verses *v) {
       Song *s = songs.items + i;
       char name[256];
       const uint8_t *at = head_of(v, s->place), *stop = heads_end(v, s->place);
-      AzaStr song = take_name(&at, name);
+      AzaStr song = take_name(&at, stop, name);
       About about = take_about(at, stop);
       if (about.flags & IS_NONE) {
         s->text = UINT64_MAX;
@@ -970,9 +1036,8 @@ static void pack(Verses *v) {
       }
       AzaArena arena = {0};
       StreamLyrics l;
-      const uint8_t *from = s->place.packed ? v->text + v->text_at[s->place.n] : (const uint8_t *)v->more_text.at + v->more_text_at.items[s->place.n];
-      const uint8_t *end = s->place.packed ? v->text + v->head.text_size : (const uint8_t *)v->more_text.at + v->more_text.length;
-      read_song(v, &about, stop, from, end, &arena, &l);
+      Bytes its = text_of(v, s->place);
+      read_song(v, &about, stop, its.at, its.end, &arena, &l);
       if (!pass) {
         uint64_t h = 1;
         for (uint32_t k = 0; k < l.line_count; k++) h = (h ^ aza_hash(aza_str(l.lines[k].text))) * 0x9E3779B97F4A7C15 + 1;
@@ -1023,6 +1088,7 @@ static void pack(Verses *v) {
     new.word_at = word_at;
     new.slot_of_word = slots;
     new.blob = (const uint8_t *)blob.at;
+    new.head.slot_of_word = blob.length;          // how long they are, for `entry`
   }
   // The words again, in the order of their letters, to find those that begin alike.
   Folded *fold = AZA_ARRAY(Folded, t.all.count + 1);
@@ -1042,15 +1108,18 @@ static void pack(Verses *v) {
   for (size_t i = fold_n; i < t.all.count; i++) folded[i] = NOWHERE;
   for (size_t i = 0; i < songs.count; i++) {
     char name[256];
-    const uint8_t *at = (const uint8_t *)heads.at + rest_at[i];
-    uint32_t k = (uint32_t)(aza_hash(take_name(&at, name)) * 0x9E3779B97F4A7C15 >> 32) & (song_slots - 1);
+    const uint8_t *at = (const uint8_t *)heads.at + rest_at[i], *stop = (const uint8_t *)heads.at + heads.length;
+    uint32_t k = (uint32_t)(aza_hash(take_name(&at, stop, name)) * 0x9E3779B97F4A7C15 >> 32) & (song_slots - 1);
     while (of_song[k]) k = (k + 1) & (song_slots - 1);
     of_song[k] = (uint32_t)i + 1;
   }
   Head h = {.ends = new.head.ends, .words = new.head.words, .songs = (uint32_t)songs.count, .found = found, .texts = texts, .word_slots = new.head.word_slots, .song_slots = song_slots, .rest = fold_n, .raw = raw};
   memcpy(h.magic, MAGIC, 8);
-  AzaBuf file = {0};
-  aza_add(&file, aza_bytes(&h, sizeof h));
+  AzaBuf beside = {0};
+  aza_add_format(&beside, "%s.made", v->path);
+  Sink file = {.file = open(beside.at, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600), .good = true};
+  file.good = file.file >= 0 && new.more_words.count == 0;
+  section(&file, &h, sizeof h);
   h.word_at = section(&file, word_at, 4ull * h.words);
   h.weight = section(&file, weight, h.words);
   h.folded = section(&file, folded, 4ull * h.words);
@@ -1063,18 +1132,14 @@ static void pack(Verses *v) {
   h.text = section(&file, text.at, text.length);
   h.text_size = text.length;
   h.size = file.length;
-  memcpy(file.at, &h, sizeof h);
-  // What came since is only forgotten once it is in the file: if the app is gone between the two, it is taken in twice, which changes nothing.
-  if (new.more_words.count == 0 && aza_write_file(v->path, aza_all(&file), NULL)) {
-    let_go(v);
-    char *path = v->path, *tail_path = v->tail_path;
-    int tail = v->tail;
-    pthread_rwlock_t lock = v->lock;
-    *v = (Verses){.lock = lock, .path = path, .tail_path = tail_path, .tail = tail};
-    open_packed(v);
-    if (tail >= 0) ftruncate(tail, 0);
-  }
-  aza_free(&file);
+  h.check = check_of(&h);
+  flush(&file);
+  bool made = file.good && text.length < NOWHERE && heads.length < NOWHERE && pwrite(file.file, &h, sizeof h, 0) == sizeof h && fcntl(file.file, F_FULLFSYNC) == 0;
+  if (file.file >= 0) close(file.file);
+  made = made && rename(beside.at, v->path) == 0;
+  if (!made) unlink(beside.at);
+  aza_free(&beside);
+  aza_free(&file.held);
   aza_free(&blob);
   aza_free(&text);
   aza_free(&heads);
@@ -1096,8 +1161,95 @@ static void pack(Verses *v) {
   free(folded);
   free(weight);
   free(of_song);
+  return made;
 }
-static bool is_time(const Verses *v) { return v->more_rest_at.count >= TAIL_LEAST && v->more_rest_at.count * 4 >= v->head.songs; }
+
+static void *copied(const void *at, size_t bytes) {
+  void *out = malloc(bytes ? bytes : 1);
+  if (!out) abort();
+  if (bytes) memcpy(out, at, bytes);
+  return out;
+}
+static AzaBuf copied_buf(const AzaBuf *buf) {
+  AzaBuf out = {0};
+  aza_add(&out, aza_all(buf));
+  return out;
+}
+// As it is now, to make a file of while songs go on being put into the other. The file it was opened from is shared.
+static Verses *copy_of(const Verses *v) {
+  Verses *c = AZA_NEW(Verses);
+  *c = *v;
+  c->gone = copied(v->gone, v->gone ? v->head.songs / 8 + 1 : 0);
+  c->more_blob = copied_buf(&v->more_blob);
+  c->more_heads = copied_buf(&v->more_heads);
+  c->more_text = copied_buf(&v->more_text);
+  c->more_words.items = copied(v->more_words.items, v->more_words.count * sizeof *v->more_words.items);
+  c->more_rest_at.items = copied(v->more_rest_at.items, v->more_rest_at.count * sizeof *v->more_rest_at.items);
+  c->more_text_at.items = copied(v->more_text_at.items, v->more_text_at.count * sizeof *v->more_text_at.items);
+  c->more_word_slots = copied(v->more_word_slots, v->more_word_room * sizeof *v->more_word_slots);
+  c->more_song_slots = copied(v->more_song_slots, v->more_song_room * sizeof *v->more_song_slots);
+  return c;
+}
+// The new file, and what came while it was made. What came before is only forgotten once it is in the file: if the app is gone between the two, it is
+// taken in twice, which changes nothing.
+static void take_place(Verses *v) {
+  Verses new = {.path = v->path, .tail_path = v->tail_path, .tail = v->tail, .packing = v->packing, .busy = v->busy, .least = TAIL_LEAST, .tail_size = v->tail_size};
+  open_packed(&new);
+  if (!new.map) {                               // it was there a moment ago; what is held is as good, and the next time the app opens it reads it
+    v->unread = true;
+    aza_free(&v->since);
+    return;
+  }
+  AzaBuf since = v->since;
+  let_go(v);
+  static_assert(offsetof(Verses, lock) == 0);
+  memcpy((char *)v + sizeof v->lock, (char *)&new + sizeof v->lock, sizeof *v - sizeof v->lock);   // the lock stays: others are waiting at it
+  read_tail(v, aza_all(&since));
+  AzaBuf beside = {0};
+  aza_add_format(&beside, "%s.made", v->tail_path);
+  int tail = open(beside.at, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600);
+  if (tail >= 0 && write(tail, since.at, since.length) == (ssize_t)since.length && rename(beside.at, v->tail_path) == 0) {
+    if (v->tail >= 0) close(v->tail);
+    v->tail = tail;
+    v->tail_size = (off_t)since.length;
+  } else if (tail >= 0) {
+    close(tail);
+    unlink(beside.at);
+  }
+  aza_free(&beside);
+  aza_free(&since);
+}
+// Once, by whoever set `busy`.
+static void pack(void *context) {
+  Verses *v = context;
+  pthread_rwlock_rdlock(&v->lock);
+  Verses *now = copy_of(v);
+  uint32_t count = (uint32_t)v->more_rest_at.count;
+  pthread_rwlock_unlock(&v->lock);
+  bool made = build(now);
+  free(now->gone);
+  let_more_go(now);
+  free(now);
+  pthread_rwlock_wrlock(&v->lock);
+  if (made) take_place(v);
+  else {
+    aza_log("the words of songs couldn't be packed");
+    v->least = count * 2 > TAIL_LEAST ? count * 2 : TAIL_LEAST;   // not again for every song: the disk may be full
+    aza_free(&v->since);
+  }
+  v->busy = false;
+  pthread_rwlock_unlock(&v->lock);
+}
+// With the lock held to write. What comes from here on is noted beside the copy that is about to be made: it's in both, and twice changes nothing.
+static bool begins(Verses *v) {
+  if (v->busy || v->unread) return false;
+  aza_clear(&v->since);
+  return v->busy = true;
+}
+static bool is_time(const Verses *v) { return v->more_rest_at.count >= v->least && v->more_rest_at.count * 4 >= v->head.songs; }
+static void pack_soon(Verses *v) {
+  if (is_time(v) && begins(v)) dispatch_group_async_f(v->packing, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), v, pack);
+}
 
 // ---- from outside
 
@@ -1108,17 +1260,25 @@ Verses *verses_open(const char *path) {
   AzaBuf tail = {0};
   aza_add_format(&tail, "%s.new", path);
   v->tail_path = aza_text(aza_all(&tail));
+  v->packing = dispatch_group_create();
+  v->least = TAIL_LEAST;
   open_packed(v);
   aza_clear(&tail);
-  size_t whole = aza_read_file(&tail, v->tail_path, NULL) ? read_tail(v, aza_all(&tail)) : 0;
+  bool none = access(v->tail_path, F_OK) != 0 && errno == ENOENT, read = !none && aza_read_file(&tail, v->tail_path, NULL);
+  if (read) v->tail_size = (off_t)read_tail(v, aza_all(&tail));
   aza_free(&tail);
+  if (!read && !none) v->unread = true;
   v->tail = open(v->tail_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-  if (v->tail >= 0) ftruncate(v->tail, (off_t)whole);
-  if (is_time(v)) pack(v);
+  if (v->tail >= 0 && read) ftruncate(v->tail, v->tail_size);
+  if (v->tail >= 0 && !read && !none) v->tail_size = lseek(v->tail, 0, SEEK_END);
+  pack_soon(v);
   return v;
 }
 void verses_close(Verses *v) {
   if (!v) return;
+  dispatch_group_wait(v->packing, DISPATCH_TIME_FOREVER);
+  dispatch_release(v->packing);
+  aza_free(&v->since);
   if (v->tail >= 0) close(v->tail);
   let_go(v);
   pthread_rwlock_destroy(&v->lock);
@@ -1127,20 +1287,27 @@ void verses_close(Verses *v) {
   free(v);
 }
 void verses_put(Verses *v, AzaStr song, const StreamLyrics *lyrics, int64_t at) {
-  if (!song.length || song.length > 253) return;
+  if (!song.length || song.length > 253 || (lyrics && lyrics->line_count > MOST_LINES)) return;
   AzaBuf given = {0};
   add_given(&given, song, lyrics, at);
   pthread_rwlock_wrlock(&v->lock);
-  if (v->tail >= 0 && write(v->tail, given.at, given.length) != (ssize_t)given.length) aza_log("a song's words couldn't be kept");
+  if (v->tail >= 0 && write(v->tail, given.at, given.length) == (ssize_t)given.length) v->tail_size += (off_t)given.length;
+  else {
+    aza_log("a song's words couldn't be kept");
+    if (v->tail >= 0) ftruncate(v->tail, v->tail_size);   // half of them would hide all that come after
+  }
+  if (v->busy) aza_add(&v->since, aza_all(&given));
   take_in(v, song, lyrics, at);
-  if (is_time(v)) pack(v);
+  pack_soon(v);
   pthread_rwlock_unlock(&v->lock);
   aza_free(&given);
 }
 void verses_pack(Verses *v) {
+  dispatch_group_wait(v->packing, DISPATCH_TIME_FOREVER);
   pthread_rwlock_wrlock(&v->lock);
-  if (v->more_rest_at.count || !v->head.songs) pack(v);
+  bool mine = (v->more_rest_at.count || !v->head.songs) && begins(v);
   pthread_rwlock_unlock(&v->lock);
+  if (mine) pack(v);
 }
 VersesState verses_get(Verses *v, AzaStr song, AzaArena *arena, StreamLyrics *lyrics, int64_t *none_at) {
   Place p;
@@ -1149,13 +1316,13 @@ VersesState verses_get(Verses *v, AzaStr song, AzaArena *arena, StreamLyrics *ly
   if (find_song(v, song, &p)) {
     char name[256];
     const uint8_t *at = head_of(v, p), *end = heads_end(v, p);
-    take_name(&at, name);
+    take_name(&at, end, name);
     About about = take_about(at, end);
     state = about.flags & IS_NONE ? VERSES_NONE : VERSES_FOUND;
     if (state == VERSES_NONE && none_at) *none_at = about.none_at;
     if (state == VERSES_FOUND && lyrics) {
-      const uint8_t *text = p.packed ? v->text + v->text_at[p.n] : (const uint8_t *)v->more_text.at + v->more_text_at.items[p.n];
-      read_song(v, &about, end, text, p.packed ? v->text + v->head.text_size : (const uint8_t *)v->more_text.at + v->more_text.length, arena, lyrics);
+      Bytes its = text_of(v, p);
+      read_song(v, &about, end, its.at, its.end, arena, lyrics);
     }
   }
   pthread_rwlock_unlock(&v->lock);
@@ -1285,7 +1452,8 @@ static void fit_words(Fit *f, const uint8_t *at, const uint8_t *end) {
       continue;
     }
     if (n < OWN) continue;
-    if (n - OWN < f->q->v->head.words && f->q->v->blob[f->q->v->word_at[n - OWN]] == 's') continue;
+    char kind;
+    if (n - OWN < f->q->v->head.words && (entry(f->q->v, n - OWN, &kind), kind == 's')) continue;
     f->at++;
     int i = which(f->q, n - OWN, f->last);
     if (i < 0) continue;
@@ -1318,6 +1486,7 @@ static void keep_hit(Hits *h, Hit hit) {
 
 static uint32_t text_start(const Verses *v, bool packed, uint32_t pos) {
   uint32_t lo = 0, hi = packed ? v->head.found : (uint32_t)v->more_text_at.count;
+  if (!hi) return 0;
   if (packed) {
     while (hi - lo > 1) {
       uint32_t mid = lo + (hi - lo) / 2;
@@ -1485,6 +1654,18 @@ size_t verses_find(Verses *v, AzaArena *arena, const char *query, Verse *found, 
         if (v->text_at[mid] < h->text_at) lo = mid + 1;
         else hi = mid;
       }
+    const Part *its = parts + (h->packed ? 0 : 1);
+    const uint8_t *begins_at = its->text + h->line, *ends_at = its->text + its->size;
+    for (int skip = 0; skip < 64 && begins_at < ends_at; skip++) {   // what was sung before stands between, as numbers
+      const uint8_t *was = begins_at;
+      uint32_t code = take_code(&begins_at, ends_at, ends);
+      if (code != AGAIN && code != RUN) {
+        begins_at = was;
+        break;
+      }
+      take_code(&begins_at, ends_at, ends);
+      if (code == RUN) take_code(&begins_at, ends_at, ends);
+    }
     bool capitals = false;
     for (uint32_t s = lo; s < to; s++) {
       uint32_t at = h->packed ? v->text_at[s] : v->more_text_at.items[s];
@@ -1495,12 +1676,12 @@ size_t verses_find(Verses *v, AzaArena *arena, const char *query, Verse *found, 
       Place p = {h->packed, s}, is;
       char name[256];
       const uint8_t *head = head_of(v, p);
-      AzaStr song = take_name(&head, name);
+      AzaStr song = take_name(&head, heads_end(v, p), name);
       if (!find_song(v, song, &is) || is.packed != p.packed || is.n != p.n) continue;   // another took its place
       About about = take_about(head, heads_end(v, p));
       capitals = about.flags & HAS_CAPITALS;
       if (!songs.count && about.flags & HAS_TIMES) {  // which line it is, by counting those before it
-        const uint8_t *c = (h->packed ? v->text : (const uint8_t *)v->more_text.at) + h->text_at, *stop = (h->packed ? v->text : (const uint8_t *)v->more_text.at) + h->line;
+        const uint8_t *c = its->text + h->text_at, *stop = begins_at;
         uint32_t row = 0;
         while (c < stop) {
           uint32_t code = take_code(&c, stop, ends);
@@ -1531,17 +1712,7 @@ size_t verses_find(Verses *v, AzaArena *arena, const char *query, Verse *found, 
     free(songs.items);
     aza_clear(&line);
     Marking m = {&q, verse, -1};
-    const uint8_t *at = parts[h->packed ? 0 : 1].text + h->line, *end = parts[h->packed ? 0 : 1].text + parts[h->packed ? 0 : 1].size;
-    for (int skip = 0; skip < 64 && at < end; skip++) {        // what was sung before stands between, as numbers
-      const uint8_t *was = at;
-      uint32_t code = take_code(&at, end, ends);
-      if (code != AGAIN && code != RUN) {
-        at = was;
-        break;
-      }
-      take_code(&at, end, ends);
-      if (code == RUN) take_code(&at, end, ends);
-    }
+    const uint8_t *at = begins_at, *end = ends_at;
     read_words(v, &at, end, capitals, &line, mark, &m);
     verse->line = aza_put_text(arena, line.length ? aza_all(&line) : AZA_STR(""));
   }

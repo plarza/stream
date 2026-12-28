@@ -676,6 +676,7 @@ typedef struct {
   size_t count;  // songs that came back, or went
   AzaArena arena;
   AzaStr name;
+  bool gone;
 } Back;
 
 static bool write_back(AzaTx *tx, void *context) {
@@ -683,6 +684,10 @@ static bool write_back(AzaTx *tx, void *context) {
   const Step *step = back->step;
   back->count = 0;
   if (step->what == DELETED) aza_restore(tx, "playlists", aza_str(step->playlist));
+  AzaArena scratch = {0};
+  back->gone = !aza_one_str(aza_tx_db(tx), &scratch, "SELECT id FROM playlists WHERE id = ?1", "t", step->playlist).at;
+  aza_arena_free(&scratch);
+  if (back->gone) return aza_db_good(aza_tx_db(tx));  // deleted since, maybe on another device
   if (step->what == NAMED && step->before) aza_set(tx, "playlists", aza_str(step->playlist), "name", v_text(step->before));
   for (size_t i = 0; i < step->rows.count; i++) {
     AzaStr row = aza_str(step->rows.items[i].id);
@@ -716,15 +721,16 @@ static bool undo(StreamAsk *ask, AzaError *error) {
   StreamId id = stream_id_format("%s%s", PREFIX, step->playlist);
   AzaBuf said = {0};
   stream_library_share(core->lib, write_back, &back);
+  bool nothing = back.gone || (!back.count && (step->what == TOOK_OUT || step->what == PUT_IN || step->what == MOVED));
   StreamItem item;
   if (step->pinned && stream_library_item(core->lib, &back.arena, id, &item)) stream_pin(core, &item);
   say_back(&said, &back);
   ask->answer.text = aza_put_text(&ask->arena, aza_all(&said));
-  copy_soon(core, id);
+  if (!nothing) copy_soon(core, id);
   aza_free(&said);
   aza_arena_free(&back.arena);
   step_free(step);
-  return true;
+  return !nothing || aza_fail(error, AZA_FAILED, back.gone ? "That playlist is gone" : "There is nothing left to undo there");
 }
 
 StreamTicket stream_undo(StreamCore *core, StreamDone done, void *context) {

@@ -750,6 +750,7 @@ static void what_is_new_by_those_you_follow(void) {
   stream_library_read(lib, read_new, &said);
   CHECK_STR(aza_all(&said), "Lately by Someone,");
   StreamIds old = {0};
+  stream_library_miss(lib, "news:spotify:artist:a");
   stream_library_old_artists(lib, stream_now() - 60, &old);
   CHECK_INT(old.count, 0);
   stream_library_old_artists(lib, stream_now() + 60, &old);

@@ -629,6 +629,7 @@ StreamTicket stream_connect(StreamCore *core, struct AzaClient *client, StreamDo
 // Signed out: this device keeps its own files, and stops following the account.
 void stream_disconnect(StreamCore *core);
 void stream_wake(StreamCore *core);  // the app came forward, or the network is back
+void stream_set_on_battery(StreamCore *core, bool on);  // what nobody asked for yet is fetched in small helpings
 void stream_set_metered(StreamCore *core, bool on);  // the network costs money or is to be spared
 // The app is being left: sends what's waiting, for 8 seconds at most, and lets go of the library's files.
 StreamTicket stream_leave(StreamCore *core, StreamDone _Nullable done, void *_Nullable context);

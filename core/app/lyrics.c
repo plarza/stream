@@ -13,8 +13,11 @@ enum {
   WEEK_S = 7 * 86400,    // lyrics that weren't there are looked for again after that
   AGAIN_MS = 4096,       // and those nobody could be asked for
   PACE_MS = 1024,        // between two that are looked for ahead
+  A_DAY = 128,           // so many of them on a battery
 };
 static const char LRCLIB[] = "https://lrclib.net/api";
+// The source, as it is kept, of words that were looked for before anyone played the song: the others are asked too once it is.
+static const char AHEAD[] = "LRCLIB ahead";
 
 typedef struct {
   StreamId id;
@@ -31,6 +34,8 @@ struct StreamSinging {
   pthread_mutex_t opening;
   Verses *verses;              // opened by the first who wants it
   atomic_bool ahead;
+  uint64_t day;                // since when `asked` counts, in ticks
+  uint32_t asked;
 };
 
 uint64_t stream_lyrics_generation(const StreamSinging *singing) {
@@ -81,10 +86,12 @@ Verses *stream_verses(StreamCore *core) {
 }
 
 // Whether it's known; `lyrics` in STREAM_LYRICS_NONE when that's what is known.
-static bool read_kept(StreamCore *core, AzaArena *arena, StreamId id, StreamLyrics *lyrics) {
+static bool read_kept(StreamCore *core, AzaArena *arena, StreamId id, StreamLyrics *lyrics, bool *rough) {
   int64_t at = 0;
+  *rough = false;
   VersesState state = verses_get(stream_verses(core), stream_str(id), arena, lyrics, &at);
   if (state == VERSES_NONE) *lyrics = (StreamLyrics){.state = STREAM_LYRICS_NONE, .source = ""};
+  if (state == VERSES_FOUND && strcmp(lyrics->source, AHEAD) == 0) *rough = true, lyrics->source = "LRCLIB";
   return state == VERSES_FOUND || (state == VERSES_NONE && stream_now() - at < WEEK_S);
 }
 
@@ -118,6 +125,7 @@ typedef struct {
 static void ask_session(void *context) {
   Asking *its = context;
   const AzaJson *v = its->session->lyrics(its->session, &its->arena, its->track->id, its->cancel, NULL);
+  its->sure = v != NULL;
   its->found = v && stream_lyrics_of_spotify(&its->arena, v, &its->lyrics);
 }
 
@@ -149,36 +157,46 @@ static const StreamLyrics *as_snapshot(const StreamLyrics *lyrics) {
   return copy;
 }
 
+// What the song's own file says, without asking anyone.
+static bool has_own_words(StreamCore *core, AzaArena *arena, StreamId id, StreamLyrics *lyrics) {
+  if (stream_source_of(id) != STREAM_LOCAL) return false;
+  StreamWhere where = stream_library_where(core->lib, arena, id);
+  char *kept = where.path ? NULL : stream_kept_path(core, where.kept);
+  const char *file = where.path ? where.path : kept;
+  bool has = file && in_file(arena, file, lyrics);
+  free(kept);
+  return has;
+}
+
+static void show(StreamCore *core, StreamId id, const StreamLyrics *found, bool sure);
+
 // NULL where there are none; `sure` when that's worth remembering.
 static const StreamLyrics *find(StreamCore *core, AzaArena *arena, const StreamTrack *track, AzaCancel *cancel, bool *sure) {
-  StreamLyrics cached;
+  StreamLyrics cached = {.source = ""};
+  bool rough;
   *sure = true;
-  // Words without their times, found ahead, are good until something better is asked for them: Spotify, which only is for a song that's played.
-  bool known = read_kept(core, arena, track->id, &cached), rough = known && cached.state == STREAM_LYRICS_FOUND && cached.sync == STREAM_UNSYNCED && strcmp(cached.source, "LRCLIB") == 0;
-  if (known && !(rough && track->source == STREAM_SPOTIFY)) return cached.state == STREAM_LYRICS_FOUND ? as_snapshot(&cached) : NULL;
+  if (read_kept(core, arena, track->id, &cached, &rough) && !rough) return cached.state == STREAM_LYRICS_FOUND ? as_snapshot(&cached) : NULL;
+  // What was found ahead shows while something better is looked for.
+  if (rough) show(core, track->id, as_snapshot(&cached), true);
   StreamLyrics own;
-  bool has_own = false;
-  if (track->source == STREAM_LOCAL) {
-    StreamWhere where = stream_library_where(core->lib, arena, track->id);
-    char *kept = where.path ? NULL : stream_kept_path(core, where.kept);
-    const char *file = where.path ? where.path : kept;
-    has_own = file && in_file(arena, file, &own);
-    free(kept);
-  }
+  bool has_own = has_own_words(core, arena, track->id, &own);
   // Nothing beats words timed in the file itself.
   if (has_own && own.sync == STREAM_WORDS) {
     verses_put(stream_verses(core), stream_str(track->id), &own, 0);
     return as_snapshot(&own);
   }
-  Asking lrclib = {.core = core, .track = track, .cancel = cancel};
+  Asking lrclib = {.core = core, .track = track, .cancel = cancel, .sure = rough, .found = rough, .lyrics = cached};
   Asking spotify = {.core = core, .track = track, .cancel = cancel, .session = track->source == STREAM_SPOTIFY ? stream_session_held(core) : NULL};
-  if (spotify.session) aza_together(core->pool, (AzaWork[]){ask_session, ask_lrclib}, (void *[]){&spotify, &lrclib}, 2);
-  else ask_lrclib(&lrclib);
+  if (rough && spotify.session) ask_session(&spotify);
+  else if (spotify.session) aza_together(core->pool, (AzaWork[]){ask_session, ask_lrclib}, (void *[]){&spotify, &lrclib}, 2);
+  else if (!rough) ask_lrclib(&lrclib);
   if (spotify.session) spotify.session->drop(spotify.session);
-  const StreamLyrics *best = stream_best_lyrics((const StreamLyrics *[]){spotify.found ? &spotify.lyrics : NULL, has_own ? &own : NULL, lrclib.sure && lrclib.found ? &lrclib.lyrics : NULL, rough ? &cached : NULL}, 4);
+  const StreamLyrics *best = stream_best_lyrics((const StreamLyrics *[]){spotify.found ? &spotify.lyrics : NULL, has_own ? &own : NULL, lrclib.sure && lrclib.found ? &lrclib.lyrics : NULL}, 3);
   // "None" is only worth remembering when LRCLIB said so.
   *sure = lrclib.sure || best;
-  if (*sure && best != &cached) verses_put(stream_verses(core), stream_str(track->id), best, stream_now());
+  // A song of Spotify's that it couldn't be asked about stays as it is, for the next time.
+  bool stays = rough && best == &lrclib.lyrics && track->source == STREAM_SPOTIFY && !spotify.sure;
+  if (*sure && !stays) verses_put(stream_verses(core), stream_str(track->id), best, stream_now());
   const StreamLyrics *snap = best ? as_snapshot(best) : NULL;
   aza_arena_free(&lrclib.arena);
   aza_arena_free(&spotify.arena);
@@ -192,16 +210,11 @@ static Sung *sung_of(StreamSinging *singing, StreamId id) {
   return NULL;
 }
 
-static bool look(StreamAsk *ask, AzaError *error) {
-  (void)error;
-  StreamCore *core = ask->core;
+// Takes it over.
+static void show(StreamCore *core, StreamId id, const StreamLyrics *found, bool sure) {
   StreamSinging *singing = core->singing;
-  const StreamTrack *track = STREAM_WITH(StreamTrack, ask);
-  bool sure;
-  const StreamLyrics *found = find(core, &ask->arena, track, ask->cancel, &sure);
-  if (!found) found = aza_snap_hold(singing->none);
   pthread_mutex_lock(&singing->lock);
-  Sung *sung = sung_of(singing, track->id);
+  Sung *sung = sung_of(singing, id);
   const StreamLyrics *before = found;
   if (sung) {
     before = sung->lyrics;
@@ -210,10 +223,18 @@ static bool look(StreamAsk *ask, AzaError *error) {
   }
   pthread_mutex_unlock(&singing->lock);
   aza_snap_drop(before);
-  if (sung) {
-    atomic_fetch_add(&singing->generation, 1);
-    stream_tell(core, STREAM_LYRICS);
-  }
+  if (!sung) return;
+  atomic_fetch_add(&singing->generation, 1);
+  stream_tell(core, STREAM_LYRICS);
+}
+
+static bool look(StreamAsk *ask, AzaError *error) {
+  (void)error;
+  StreamCore *core = ask->core;
+  const StreamTrack *track = STREAM_WITH(StreamTrack, ask);
+  bool sure;
+  const StreamLyrics *found = find(core, &ask->arena, track, ask->cancel, &sure);
+  show(core, track->id, found ? found : aza_snap_hold(core->singing->none), sure);
   return true;
 }
 
@@ -286,6 +307,14 @@ static bool read_wanted(AzaDb *db, void *context) {
   return aza_db_good(db);
 }
 
+// On a battery only so many a day: each wakes the radio.
+static bool may_ask(StreamCore *core) {
+  StreamSinging *singing = core->singing;
+  uint64_t now = aza_ticks_ms();
+  if (!singing->day || now - singing->day > 86400000) singing->day = now, singing->asked = 0;
+  return !atomic_load(&core->metered) && (!atomic_load(&core->on_battery) || singing->asked++ < A_DAY);
+}
+
 static bool look_ahead(StreamAsk *ask, AzaError *error) {
   (void)error;
   StreamCore *core = ask->core;
@@ -299,13 +328,15 @@ static bool look_ahead(StreamAsk *ask, AzaError *error) {
     StreamTrack track;
     StreamId id = wanted.items[i];
     if (!verses_has(verses, stream_str(id)) && stream_library_track(core->lib, &arena, id, &track) && track.duration_ms >= 30000 && *track.title && *track.artist) {
-      if (atomic_load(&core->metered)) refused = 4;
+      StreamLyrics found;
+      if (has_own_words(core, &arena, id, &found)) verses_put(verses, stream_str(id), &found, 0);
+      else if (!may_ask(core)) refused = 4;
       else {
-        StreamLyrics found;
         bool there = false;
         AzaError why = {0};
         bool answered = stream_lrclib(core->http, address ? address : LRCLIB, &arena, track.artist, track.title, track.album, track.duration_ms, &found, &there, ask->cancel, &why);
         // That there are none is as of long ago: it's asked again when the song is played.
+        if (there) found.source = AHEAD;
         if (answered) verses_put(verses, stream_str(id), there ? &found : NULL, 0);
         refused = answered ? 0 : refused + 1;
         if (!aza_sleep(ask->cancel, answered ? PACE_MS : PACE_MS * 16)) refused = 4;

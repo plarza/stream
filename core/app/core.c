@@ -290,7 +290,7 @@ static bool follow_on(StreamAsk *ask, AzaError *error) {
     stream_library_streamed(core->lib, rows.items, rows.count);
     for (size_t i = 0; i < rows.count; i++) AZA_PUSH(&ids, rows.items[i].id);
   } else {
-    stream_alike(core, last, session != NULL, &ids);
+    stream_alike(core, last, session && session->is_live(session), &ids);   // without a connection only what is here
   }
   if (session) session->drop(session);
   StreamTrackList songs = {0};
@@ -876,6 +876,10 @@ static bool wake(StreamAsk *ask, AzaError *error) {
 
 void stream_wake(StreamCore *core) {
   stream_go(core, wake);
+}
+
+void stream_set_on_battery(StreamCore *core, bool on) {
+  atomic_store(&core->on_battery, on);
 }
 
 void stream_set_metered(StreamCore *core, bool on) {

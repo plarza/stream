@@ -29,9 +29,16 @@ final class Life {
                 self.costs = metered
                 guard online, let core = self.model.core else { return }
                 stream_set_metered(core, self.spares)
+                self.sayBattery()
                 self.awake()
             }
         }
+        #if os(iOS)
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        NotificationCenter.default.addObserver(forName: UIDevice.batteryStateDidChangeNotification, object: nil, queue: nil) { _ in
+            Task { @MainActor in self.sayBattery() }
+        }
+        #endif
         // To spare the battery, too, nothing is fetched that nobody asked for.
         NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: nil) { _ in
             Task { @MainActor in
@@ -40,6 +47,12 @@ final class Life {
         }
         network.start(queue: .global(qos: .utility))
         watchAccount()
+    }
+
+    private func sayBattery() {
+        #if os(iOS)
+        if let core = model.core { stream_set_on_battery(core, UIDevice.current.batteryState != .charging && UIDevice.current.batteryState != .full) }
+        #endif
     }
 
     /// Back in front, or on a network again.

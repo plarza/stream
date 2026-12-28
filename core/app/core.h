@@ -336,6 +336,7 @@ struct StreamCore {
   _Atomic bool watched;
 
   _Atomic uint32_t lastfm_turn;  // another once its page is closed, or opened again
+  _Atomic bool on_battery;
   _Atomic bool metered;  // the network costs money or is meant to be spared
   _Atomic bool ahead;    // pages are being fetched before they're opened
   _Atomic uint64_t autoplay_after;  // the entry autoplay last looked for others after

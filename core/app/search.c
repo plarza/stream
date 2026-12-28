@@ -656,6 +656,9 @@ static void publish(const Wanted *w, const SungList *sung, const StreamRankedLis
   size_t at = sung->first && !(top && names_it(arena, top, w->query)) ? 0 : ranked->count < 5 ? ranked->count : 5;
   for (size_t i = 0; i <= ranked->count; i++) {
     for (size_t k = 0; i == at && k < sung->count; k++) {
+      bool named = false;                       // found by its name already
+      for (size_t r = 0; at && r < ranked->count && !named; r++) named = (songs ? best_copy(songs, &ranked->items[r]) : ranked->items[r].copies[0])->id == sung->all[k].item.id;
+      if (named) continue;
       StreamFoundLine *line = AZA_PUT(arena, StreamFoundLine);
       *line = sung->all[k].line;
       line->text = aza_put_text(arena, aza_str(line->text));

@@ -177,7 +177,7 @@ void stream_library_save_shows(StreamLibrary *lib, const StreamShowRows *shows);
 void stream_library_save_lists(StreamLibrary *lib, const char *prefix, const StreamListRows *lists);  // one service's
 void stream_library_set_list_songs(StreamLibrary *lib, const StreamListRow *list, const StreamId *songs, size_t count);
 bool stream_library_list_is_fresh(StreamLibrary *lib, StreamId id);  // the songs here are of the version there
-void stream_library_old_artists(StreamLibrary *lib, int64_t before, StreamIds *ids);  // followed, and not read since
+void stream_library_old_artists(StreamLibrary *lib, int64_t before, StreamIds *ids);  // followed, and not asked for news since: `news:<id>` in what was missed
 void stream_library_set_saved(StreamLibrary *lib, StreamId id, bool saved);
 void stream_library_whole(StreamLibrary *lib, StreamId id, const char *label);  // every song of it is here
 bool stream_library_is_whole(StreamLibrary *lib, StreamId id);

@@ -348,7 +348,13 @@ static bool fetch_ahead(StreamAsk *ask, AzaError *error) {
   StreamIds pages = {0};
   stream_library_old_artists(core->lib, stream_now() - NEWS_S, &artists);
   bool on = true;
-  for (size_t i = 0; on && i < artists.count; i++) on = fetch_one_ahead(core, artists.items[i], is_here(core, artists.items[i]), ask->cancel);
+  for (size_t i = 0; on && i < artists.count; i++) {
+    on = fetch_one_ahead(core, artists.items[i], is_here(core, artists.items[i]), ask->cancel);
+    AzaBuf asked = {0};
+    aza_add_format(&asked, "news:%s", stream_text(artists.items[i]));
+    if (on) stream_library_miss(core->lib, asked.at);  // also one that has gone
+    aza_free(&asked);
+  }
   if (on) stream_library_read(core->lib, read_ahead, &pages);
   for (size_t i = 0; on && i < pages.count; i++) on = is_here(core, pages.items[i]) || fetch_one_ahead(core, pages.items[i], false, ask->cancel);
   free(artists.items);
@@ -533,8 +539,13 @@ static void ask_releases(void *context) {
   AllReleases *its = context;
   StreamJsonList items = {0};
   // At most ten a page, for apps like yours.
-  const char *path = path_of(&its->arena, "/artists/%/albums?include_groups=album%2Csingle%2Ccompilation&limit=10&market=from_token", its->f->id);
-  its->good = its->web && stream_web_upto(its->web, &its->arena, path, 1000, &items, its->f->cancel, NULL);
+  static const char *const ALL[] = {"/artists/%/albums?include_groups=album%2Csingle%2Ccompilation&limit=10&market=from_token"};
+  // Only for what's new, the first page of each kind: they come newest first.
+  static const char *const NEW[] = {"/artists/%/albums?include_groups=album&limit=10&market=from_token", "/artists/%/albums?include_groups=single&limit=10&market=from_token"};
+  bool again = its->f->again;
+  its->good = its->web;
+  for (int i = 0; its->good && i < (again ? 2 : 1); i++)
+    its->good = stream_web_upto(its->web, &its->arena, path_of(&its->arena, again ? NEW[i] : ALL[i], its->f->id), again ? 10 : 1000, &items, its->f->cancel, NULL);
   for (size_t i = 0; its->good && i < items.count; i++) {
     StreamRelease release;
     if (stream_web_release(&its->arena, items.items[i], &release)) AZA_PUSH(&its->releases, release);

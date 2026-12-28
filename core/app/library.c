@@ -1224,16 +1224,16 @@ const char *stream_library_page(StreamLibrary *lib, AzaArena *arena, StreamId id
 }
 
 void stream_library_set_page(StreamLibrary *lib, StreamId id, AzaStr json) {
-  LIBRARY_RUN(lib, "INSERT INTO pages VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET json = excluded.json, at = excluded.at", v_id(id), v_str(json), v_int(stream_now()));
+  LIBRARY_RUN(lib, "INSERT INTO pages VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET json = excluded.json, at = excluded.at WHERE json <> excluded.json", v_id(id), v_str(json), v_int(stream_now()));
 }
 
-// The pages of artists you follow that were last read before `before`, oldest first.
+// The artists you follow that were last asked for news before `before`, oldest first.
 static bool read_old_artists(AzaDb *db, void *context) {
   struct {
     StreamIds *ids;
     int64_t before;
   } *its = context;
-  AzaQuery *query = aza_query(db, "SELECT a.id FROM artists a LEFT JOIN pages p ON p.id = a.id WHERE a.saved = 1 AND a.source = 1 AND coalesce(p.at, 0) < ?1 ORDER BY p.at, a.k_name", "i", its->before);
+  AzaQuery *query = aza_query(db, "SELECT a.id FROM artists a LEFT JOIN misses m ON m.id = 'news:' || a.id WHERE a.saved = 1 AND a.source = 1 AND coalesce(m.at, 0) < ?1 ORDER BY m.at, a.k_name", "i", its->before);
   while (aza_next(query)) AZA_PUSH(its->ids, stream_id_str(aza_col_str(query, 0)));
   return aza_db_good(db);
 }

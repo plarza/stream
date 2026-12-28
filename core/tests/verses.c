@@ -1,7 +1,9 @@
 // The store of songs' words: what goes in comes out, whatever it is, and a line is found by what one remembers of it.
+#include <dispatch/dispatch.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "tests/test.h"
@@ -197,7 +199,157 @@ static void made_up_songs_come_back(void) {
   gone(path);
 }
 
+static StreamLyrics plain_song(AzaArena *arena, uint32_t n) {
+  StreamLyricLine *lines = AZA_PUTS(arena, StreamLyricLine, 6);
+  for (uint32_t k = 0; k < 6; k++) lines[k] = (StreamLyricLine){.start_ms = k * 1000, .text = k == 3 ? lines[1].text : aza_put_format(arena, "line %u of song %u goes on", k, n).at};
+  return (StreamLyrics){.state = STREAM_LYRICS_FOUND, .sync = STREAM_LINES, .line_count = 6, .lines = lines, .source = "LRCLIB"};
+}
+static void put_some(Verses *v, uint32_t from, uint32_t to) {
+  for (uint32_t i = from; i < to; i++) {
+    AzaArena arena = {0};
+    StreamLyrics l = plain_song(&arena, i);
+    verses_put(v, aza_put_format(&arena, "local:track:%u", i), &l, 0);
+    aza_arena_free(&arena);
+  }
+}
+static uint32_t still_there(Verses *v, uint32_t count) {
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < count; i++) {
+    AzaArena arena = {0};
+    StreamLyrics out, l = plain_song(&arena, i);
+    n += verses_get(v, aza_put_format(&arena, "local:track:%u", i), &arena, &out, NULL) == VERSES_FOUND && same(&l, &out);
+    aza_arena_free(&arena);
+  }
+  return n;
+}
+
+// Whatever is in the file, it's opened, read, searched, added to and packed.
+static void a_damaged_file_harms_nothing(void) {
+  const char *path = fresh("damaged");
+  Verses *v = verses_open(path);
+  put_some(v, 0, 600);
+  verses_pack(v);
+  verses_close(v);
+  AzaBuf whole = {0};
+  CHECK(aza_read_file(&whole, path, NULL));
+#if __has_feature(thread_sanitizer)
+  enum { ROUNDS = 12 };   // its threads are another test's
+#else
+  enum { ROUNDS = 96 };
+#endif
+  for (int round = 0; round < ROUNDS; round++) {
+    AzaBuf bad = {0};
+    aza_add(&bad, aza_all(&whole));
+    // The head is sealed; what comes after it isn't.
+    for (int i = 0; i < 1 << round % 12; i++) bad.at[(round % 4 ? 160 : 0) + roll((uint32_t)bad.length - 160)] = (char)roll(256);
+    if (round % 8 == 7) memset(bad.at + 160 + roll((uint32_t)bad.length / 2), 255, bad.length / 4);
+    CHECK(aza_write_file(path, aza_all(&bad), NULL));
+    v = verses_open(path);
+    still_there(v, 600);
+    AzaArena arena = {0};
+    Verse found[4];
+    verses_find(v, &arena, "line 3 of song goes", found, 4);
+    verses_find(v, &arena, "liine songg", found, 4);
+    aza_arena_free(&arena);
+    put_some(v, 600, 610);
+    if (round % 2) verses_pack(v);
+    verses_close(v);
+    aza_free(&bad);
+  }
+  aza_free(&whole);
+  gone(path);
+}
+
+// What can't be read just now isn't taken for nothing, and written over.
+static void a_file_that_cant_be_read_stays(void) {
+  const char *path = fresh("unread");
+  Verses *v = verses_open(path);
+  put_some(v, 0, 300);
+  verses_pack(v);
+  verses_close(v);
+  chmod(path, 0);
+  v = verses_open(path);
+  put_some(v, 300, 900);
+  verses_pack(v);
+  CHECK_INT(still_there(v, 900), 600);
+  verses_close(v);
+  chmod(path, 0600);
+  v = verses_open(path);
+  CHECK_INT(still_there(v, 900), 900);
+  verses_close(v);
+  gone(path);
+}
+
+// It isn't tried again for every song where it can't be done.
+static void a_full_disk_costs_nothing(void) {
+  char folder[64], path[80];
+  snprintf(folder, sizeof folder, "/tmp/verses-%d-full", getpid());
+  snprintf(path, sizeof path, "%s/lyrics", folder);
+  CHECK(aza_make_folders(folder, NULL));
+  Verses *v = verses_open(path);
+  chmod(folder, 0500);
+  uint64_t since = aza_ticks_ms();
+  put_some(v, 0, 2000);
+  CHECK_INT(still_there(v, 2000), 2000);
+  verses_close(v);
+  CHECK(aza_ticks_ms() - since < 4096);
+  chmod(folder, 0700);
+  v = verses_open(path);
+  CHECK_INT(still_there(v, 2000), 2000);
+  verses_pack(v);
+  CHECK_INT(verses_size(v).texts, 2000);
+  verses_close(v);
+  aza_remove_tree(folder);
+}
+
+// Songs go in, come out and are looked for while a new file is made of those before them.
+static void it_is_packed_beside_everything_else(void) {
+  const char *path = fresh("beside");
+  Verses *v = verses_open(path);
+  dispatch_apply(8, DISPATCH_APPLY_AUTO, ^(size_t part) {
+    put_some(v, (uint32_t)part * 500, (uint32_t)part * 500 + 500);
+    AzaArena arena = {0};
+    Verse found[4];
+    for (int i = 0; i < 20; i++) verses_find(v, &arena, "song 77 goes on", found, 4);
+    aza_arena_free(&arena);
+  });
+  CHECK_INT(still_there(v, 4000), 4000);
+  verses_close(v);
+  v = verses_open(path);
+  CHECK_INT(still_there(v, 4000), 4000);
+  verses_close(v);
+  gone(path);
+}
+
+// Letters that take more room in lower case, and a line after one that was sung before.
+static void odd_words_and_the_right_time(void) {
+  const char *path = fresh("odd");
+  Verses *v = verses_open(path);
+  char loud[2 * 200 + 1] = "";
+  for (int i = 0; i < 200; i++) strcat(loud, "İ");
+  StreamLyricLine lines[] = {{1000, "over and over", NULL, 0}, {2000, "something else", NULL, 0}, {3000, "over and over", NULL, 0}, {4000, "xylophone umbrella", NULL, 0}, {5000, loud, NULL, 0}};
+  StreamLyrics l = {.state = STREAM_LYRICS_FOUND, .sync = STREAM_LINES, .line_count = 5, .lines = lines, .source = "LRCLIB"}, out;
+  verses_put(v, AZA_STR("local:track:odd"), &l, 0);
+  for (int packed = 0; packed < 2; packed++) {
+    AzaArena arena = {0};
+    Verse found[4];
+    CHECK(verses_get(v, AZA_STR("local:track:odd"), &arena, &out, NULL) == VERSES_FOUND && same(&l, &out));
+    CHECK_INT(verses_find(v, &arena, "xylophone umbrella", found, 4), 1);
+    CHECK_INT(found[0].start_ms, 4000);
+    aza_arena_free(&arena);
+    verses_pack(v);
+  }
+  CHECK_INT(verses_size(v).texts, 1);
+  verses_close(v);
+  gone(path);
+}
+
 int main(void) {
+  a_damaged_file_harms_nothing();
+  a_file_that_cant_be_read_stays();
+  a_full_disk_costs_nothing();
+  it_is_packed_beside_everything_else();
+  odd_words_and_the_right_time();
   all_of_it_comes_back();
   a_line_is_found();
   made_up_songs_come_back();
