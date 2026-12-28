@@ -1208,7 +1208,7 @@ static void take_place(Verses *v) {
   AzaBuf beside = {0};
   aza_add_format(&beside, "%s.made", v->tail_path);
   int tail = open(beside.at, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600);
-  if (tail >= 0 && write(tail, since.at, since.length) == (ssize_t)since.length && rename(beside.at, v->tail_path) == 0) {
+  if (tail >= 0 && write(tail, since.at, since.length) == (ssize_t)since.length && fsync(tail) == 0 && rename(beside.at, v->tail_path) == 0) {
     if (v->tail >= 0) close(v->tail);
     v->tail = tail;
     v->tail_size = (off_t)since.length;
