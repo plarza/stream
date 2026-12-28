@@ -18,15 +18,24 @@ final class Life {
     /// The account the core follows.
     private var connected: String?
     private var connecting: Task<Void, Never>?
+    private var costs = false
+    private var spares: Bool { costs || ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     init(_ model: AppModel) {
         self.model = model
         network.pathUpdateHandler = { path in
             let online = path.status == .satisfied, metered = path.isExpensive || path.isConstrained
             Task { @MainActor in
+                self.costs = metered
                 guard online, let core = self.model.core else { return }
-                stream_set_metered(core, metered)
+                stream_set_metered(core, self.spares)
                 self.awake()
+            }
+        }
+        // To spare the battery, too, nothing is fetched that nobody asked for.
+        NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: nil) { _ in
+            Task { @MainActor in
+                if let core = self.model.core { stream_set_metered(core, self.spares) }
             }
         }
         network.start(queue: .global(qos: .utility))

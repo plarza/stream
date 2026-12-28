@@ -41,6 +41,12 @@ Shared/, iOS/, macOS/   Swift: what only the system has
   listened to before it is played: where the beats don't meet it is moved once, and else let go of. Without a beat to go by the next
   begins while the last dies away. Never within an album that plays in order, a podcast, or a song shorter than 90 s, and only when
   both songs are on this device whole. A queue changed at the last moment takes the mix back.
+- **What follows fits.** A song played by itself, or the end of a list, goes on with what fits it best. Spotify is asked where it can be;
+  else, and for your own files, `core/app/alike.c` answers from your own lists: songs that stand near it in playlists and albums, by
+  how near, its artist's others, less what was heard lately, and no artist twice within three songs. A few milliseconds, without a network.
+- **Every line you have heard is kept** (`core/verses/`), so that a song is found by a line of its words, also misheard or half typed.
+  A word is a code of one to four bytes, a repeated line only a number, a time a few bits: about 0.8 kB a song, searched as it lies there without
+  unpacking (a thousandth of a second or so for a few thousand songs). The words of your library are looked up slowly in the background: never on a network that costs.
 - **What may be played next is opened before it's asked for:** the song after this one, and one the mouse rests on.
 - **Spotify is one source among others:** something that gives bytes and a gain
   (`spotify::Session`). Your own files need nothing of it, and playing goes on without it.
@@ -117,7 +123,14 @@ If the connection to Spotify's servers drops (sleep, a network change, the phone
 background), the song playing picks up where it got to on a new session, and the next time the
 app comes back a dead session is replaced rather than kept.
 
+## New releases
+
+**Follow** on an artist's page follows them on Spotify. What they brought out in the last 32 days stands at the front of the wall after
+the pins, with a round **New** sticker, until it is opened or saved. Their pages are asked for news once a day, one after another.
+
 ## Your playlists
+
+The last 64 edits (songs added, removed or moved, a playlist deleted or renamed) can be taken back: ⌘Z, or **Undo** in the line that says what was done.
 
 New Playlist (Library → Playlists +, or Add to Playlist in any long-press menu) makes a playlist
 kept with aza: the `playlists/<id>` item, merged three ways like `pins` with each song its own
