@@ -409,6 +409,7 @@ void stream_spotify_cancel(StreamCore *c) {}
 void stream_spotify_sign_out(StreamCore *c) {}
 void stream_soundcloud_sign_out(StreamCore *c) {}
 void stream_lastfm_sign_out(StreamCore *c) {}
+void stream_lastfm_cancel(StreamCore *c) {}
 void stream_set_lastfm_key(StreamCore *c, const char *k, const char *s) {}
 void stream_set_spotify_client(StreamCore *c, const char *s) {}
 float stream_download_of(const StreamCore *c, StreamId t) { return t % 23 == 0 ? .4f : -1; }

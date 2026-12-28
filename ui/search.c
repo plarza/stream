@@ -379,9 +379,10 @@ void head_draw(float alpha) {
   float m = y + h / 2, x = r.x + h * .5f;
   az_icon(AZ_SEARCH, x + 2, m, on.wide ? 13 : 16, fade(WHITE, (typing ? .95f : .60f) * alpha));
   TextStyle t = type(on.wide ? 14.5f : 16.5f, 480, (*query ? 1 : .46f) * alpha);
-  float tx = x + (on.wide ? 18 : 21), wide = az_text(tx, m + (on.wide ? 5 : 5.8f), *query ? query : "Search", within(t, r.w - 80));
-  if (typing && fmod(on.now, 1.06) < .6) az_fill((Rect){tx + (*query ? wide + 1.5f : -2), m - h * .24f, 2, h * .48f}, 1, fade(WHITE, alpha));
-  if (typing) az_wake_in(.25f);
+  float tx = x + (on.wide ? 18 : 21), foot = m + (on.wide ? 5 : 5.8f);
+  if (!typing || !*query) az_text(tx, foot, *query ? query : "Search", within(t, r.w - 80));
+  t.color.a = alpha;
+  if (typing) az_field(tx, foot, query, within(t, r.w - 80));
   if (alpha > .5f) az_hot(r, H_SEARCH, 0, "Search");
   if (search_on()) {
     az_icon(AZ_CLEAR, r.x + r.w - h / 2, m, 12, fade(WHITE, .62f * alpha));

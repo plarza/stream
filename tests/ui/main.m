@@ -1122,7 +1122,37 @@ static void a_playlist_that_is_deleted_has_no_page(void) {
   run(1);
   SO(!pages_open());
 }
+static void the_caret_is_where_it_is(void) {
+  anew(true, 1280, 900);
+  app.key('?', false);
+  typed("tyler");
+  frame();
+  float end = az_caret_at().x;
+  az_text_selected(0, 0);
+  frame();
+  float start = az_caret_at().x;
+  az_text_selected(2, 2);
+  frame();
+  float in = az_caret_at().x;
+  SO(start < in && in < end && end - start > 20);
+  typed("نسم علينا");
+  frame();
+  end = az_caret_at().x;
+  az_text_selected(0, 0);
+  frame();
+  SO(az_caret_at().x > end + 20);                            // it begins at the right
+  az_text_selected(3, 900);
+  frame();
+  char longer[300];
+  memset(longer, 'w', 250);
+  longer[250] = 0;
+  typed(longer);
+  frame();
+  SO(az_caret_at().x < 900);                                 // a long one is scrolled
+  az_type_end();
+}
 static int check(void) {
+  the_caret_is_where_it_is();
   a_list_stands_still_under_a_finger();
   up_scrolls_and_down_puts_away();
   the_name_at_the_top_takes_you_there();

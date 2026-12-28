@@ -15,10 +15,30 @@ private extension AppModel {
     }
 }
 
-struct PlayPauseIntent: AppIntent {
+struct PlayPauseIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play or Pause"
     @MainActor func perform() async throws -> some IntentResult {
-        stream_toggle(try await AppModel.core())
+        _ = try await AppModel.core()
+        AppModel.shared.toggle()
+        return .result()
+    }
+}
+
+/// Two, not one that does the other: Siri has paused the song already by the time it asks for either.
+struct PauseIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Pause"
+    @MainActor func perform() async throws -> some IntentResult {
+        _ = try await AppModel.core()
+        AppModel.shared.pause()
+        return .result()
+    }
+}
+
+struct ResumeIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Resume"
+    @MainActor func perform() async throws -> some IntentResult {
+        _ = try await AppModel.core()
+        AppModel.shared.resume()
         return .result()
     }
 }
@@ -62,7 +82,7 @@ struct PinQuery: EntityStringQuery {
     }
 }
 
-struct PlayPinIntent: AppIntent {
+struct PlayPinIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play Pinned Item"
     @Parameter(title: "Item") var pin: PinEntity
 
@@ -76,7 +96,8 @@ struct PlayPinIntent: AppIntent {
 struct StreamShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: PlayPinIntent(), phrases: ["Play \(\.$pin) in \(.applicationName)"], shortTitle: "Play Pinned", systemImageName: "pin.fill")
-        AppShortcut(intent: PlayPauseIntent(), phrases: ["Pause \(.applicationName)", "Resume \(.applicationName)"], shortTitle: "Play/Pause", systemImageName: "playpause.fill")
+        AppShortcut(intent: PauseIntent(), phrases: ["Pause \(.applicationName)"], shortTitle: "Pause", systemImageName: "pause.fill")
+        AppShortcut(intent: ResumeIntent(), phrases: ["Resume \(.applicationName)"], shortTitle: "Resume", systemImageName: "play.fill")
         AppShortcut(intent: NextTrackIntent(), phrases: ["Skip song in \(.applicationName)"], shortTitle: "Next Song", systemImageName: "forward.fill")
     }
 }

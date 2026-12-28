@@ -216,7 +216,7 @@ said and tried again. This, `old_node.rs` and `aza-sync-import` are the only old
 - What the file has is what's played: nothing is changed but its rate, when the device's is another
   (sinc, kept running from song to song), its gain, and a limiter that only works above full scale.
 - **Mac:** the device takes 4,096 frames at a time, a dozen times a second rather than a hundred.
-- A call or Siri pauses, and it goes on after if it was playing. Unplugged headphones pause. A new
+- A call or Siri pauses, and it goes on after if it was playing. Unplugged headphones pause, on the Mac too. “Pause” and “Resume” said to Siri do that and nothing else. Quitting the Mac app pauses first and tells the other devices, for two seconds at most. A new
   device, another rate and the system's audio starting afresh go on where it was.
 - No EQ.
 - **Queue:** Play Next / Play Later above the remaining context (album or playlist).

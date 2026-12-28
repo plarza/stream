@@ -200,6 +200,7 @@ char *stream_kept_path(StreamCore *core, const char *name);  // a download's fil
 bool stream_keep_file(StreamCore *core, const char *file, const char *rel, AzaBuf *name, AzaError *error);  // moves it among the downloads
 void stream_drop_kept(StreamCore *core, const char *name);
 void stream_move_downloads(StreamCore *core, const char *to);
+void stream_finish_moving(StreamCore *core);  // what was begun before the app was gone
 // One of your files from another device: what was streamed before, or as it arrives.
 StreamBytes *stream_open_arriving(StreamCore *core, const char *hash, const char *rel, uint64_t size, AzaCancel *cancel, AzaError *error);
 void stream_prepare_arriving(StreamCore *core, const char *hash, const char *rel, uint64_t size);
@@ -331,6 +332,7 @@ struct StreamCore {
   _Atomic uint32_t volume;  // of 65,536, and one more; 0: nothing was said
   _Atomic bool watched;
 
+  _Atomic uint32_t lastfm_turn;  // another once its page is closed, or opened again
   _Atomic bool metered;  // the network costs money or is meant to be spared
   _Atomic bool ahead;    // pages are being fetched before they're opened
   _Atomic uint64_t autoplay_after;  // the entry autoplay last looked for others after

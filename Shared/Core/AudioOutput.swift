@@ -17,6 +17,10 @@ final class AudioOutput {
     private var playing = false
     /// Whether music was playing when a call or Siri took the audio: only then does it go on.
     private var playedBefore = false
+    private var interruptedNow = false
+    /// The device takes no sound, as during a call: it was tried twice.
+    var failed: () -> Void = {}
+    private var starting: Task<Void, Never>?
 
     init(core: Core, muted: Bool = false) {
         self.core = core
@@ -61,6 +65,7 @@ final class AudioOutput {
         watching.forEach(NotificationCenter.default.removeObserver)
         watching = []
         stopping?.cancel()
+        starting?.cancel()
         engine.stop()
         if let source { engine.detach(source) }
         source = nil
@@ -94,24 +99,40 @@ final class AudioOutput {
         source = node
         #if os(macOS)
         takeMoreAtOnce()
+        device = Self.defaultDevice()
         #endif
         stream_set_device(core, UInt32(rate), latency)
         if was { run() }
     }
 
     private func run() {
+        starting?.cancel()
+        starting = nil
+        if start() { return }
+        // Something else may be letting go of it just now. If it isn't, the song doesn't pass by unheard.
+        starting = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(512))
+            guard !Task.isCancelled, let self, self.playing, !self.start() else { return }
+            if self.interruptedNow { self.playedBefore = true }
+            stream_pause(self.core)
+            self.failed()
+        }
+    }
+
+    private func start() -> Bool {
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        do { try AVAudioSession.sharedInstance().setActive(true) } catch { return false }
         #endif
-        guard !engine.isRunning else { return }
+        if engine.isRunning { return true }
         engine.prepare()
         do { try engine.start() } catch {
             // The device went away between two songs: once more on whatever is there now.
             engine.reset()
-            try? engine.start()
+            do { try engine.start() } catch { return false }
         }
         // AirPlay takes about two seconds to the ear, a cable a few milliseconds.
         tellDevice()
+        return true
     }
 
     private func tellDevice() {
@@ -145,6 +166,23 @@ final class AudioOutput {
     }
 
     #if os(macOS)
+    /// What it plays on.
+    private var device: AudioDeviceID?
+
+    private static func ask<T>(_ object: AudioObjectID, _ what: AudioObjectPropertySelector, _ into: inout T) -> Bool {
+        var place = AudioObjectPropertyAddress(mSelector: what, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size)
+        return withUnsafeMutablePointer(to: &into) { AudioObjectGetPropertyData(object, &place, 0, nil, &size, $0) } == noErr
+    }
+    private static func defaultDevice() -> AudioDeviceID? {
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        return ask(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, &id) && id != kAudioObjectUnknown ? id : nil
+    }
+    private static func isThere(_ id: AudioDeviceID) -> Bool {
+        var alive: UInt32 = 0
+        return ask(id, kAudioDevicePropertyDeviceIsAlive, &alive) && alive != 0
+    }
+
     /// The device's thread comes for 4,096 frames at a time where it can, not 512: a dozen times a second instead of
     /// a hundred. It's this app's own setting, not the device's.
     private func takeMoreAtOnce() {
@@ -182,6 +220,18 @@ final class AudioOutput {
 
     // MARK: What happens around it
 
+    /// Paused by voice: the end of the interruption that was changes nothing.
+    func dontGoOn() { playedBefore = false }
+
+    /// Asked to play while something else has the sound: true if that is for when it's given back.
+    func goOnAfter() -> Bool {
+        guard interruptedNow else { return false }
+        playedBefore = true
+        askedFor = true
+        return true
+    }
+    private var askedFor = false
+
     private func listen() {
         let on = { [weak self] (name: Notification.Name, object: AnyObject?, does: @escaping @MainActor (AudioOutput, Notification) -> Void) in
             guard let self else { return }
@@ -195,7 +245,12 @@ final class AudioOutput {
         #endif
         // The device's rate or number of channels changed, or it's another device.
         on(.AVAudioEngineConfigurationChange, nil) { me, note in
-            if note.object as? AVAudioEngine === me.engine { me.connect() }
+            guard note.object as? AVAudioEngine === me.engine else { return }
+            #if os(macOS)
+            // The headphones it played on are gone: it doesn't go on out loud.
+            if let was = me.device, was != Self.defaultDevice(), !Self.isThere(was) { stream_pause(me.core) }
+            #endif
+            me.connect()
         }
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -216,11 +271,14 @@ final class AudioOutput {
         guard let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         let options = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
         if type == .began {
+            interruptedNow = true
             playedBefore = Playing(core).isPlaying
             stream_pause(core)
         } else {
-            if options.contains(.shouldResume), playedBefore { stream_resume(core) }
+            interruptedNow = false
+            if playedBefore, options.contains(.shouldResume) || askedFor { stream_resume(core) }
             playedBefore = false
+            askedFor = false
         }
     }
 

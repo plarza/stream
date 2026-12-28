@@ -274,11 +274,8 @@ static void draw_band(const Page *p, float x, float w, float y, float alpha) {
     Rect r = {x, y + 3, fminf(w, 420), 36};
     az_fill(r, 18, fade(WHITE, .10f * alpha));
     az_icon(AZ_SEARCH, x + 19, y + 21, 13, fade(WHITE, .6f * alpha));
-    float wide = az_text(x + 35, y + 26.5f, *p->feed->find ? p->feed->find : "Find", within(type(15, 480, (*p->feed->find ? 1 : .45f) * alpha), r.w - 76));
-    if (typing) {
-      if (fmod(on.now, 1.06) < .6) az_fill((Rect){x + 35 + (*p->feed->find ? wide + 1.5f : -2), y + 12, 2, 18}, 1, fade(WHITE, alpha));
-      az_wake_in(.5f);
-    }
+    if (!typing || !*p->feed->find) az_text(x + 35, y + 26.5f, *p->feed->find ? p->feed->find : "Find", within(type(15, 480, (*p->feed->find ? 1 : .45f) * alpha), r.w - 76));
+    if (typing) az_field(x + 35, y + 26.5f, p->feed->find, within(type(15, 480, alpha), r.w - 76));
     az_icon(AZ_CLEAR, r.x + r.w - 19, y + 21, 11, fade(WHITE, .6f * alpha));
     az_hot(r, H_FIND, 0, "Find");
     az_hot((Rect){r.x + r.w - 38, r.y, 38, 36}, H_FIND_END, 0, "Close");

@@ -94,6 +94,8 @@ struct Playing: Equatable {
     var isSpotify = false
     var seconds = 0.0, at = 0.0
     var status = STREAM_STOPPED
+    /// On, but its sound is still on the way.
+    var waiting = false
     var from: String?
 
     var isPlaying: Bool { status == STREAM_PLAYING }
@@ -103,6 +105,7 @@ struct Playing: Equatable {
     init(_ core: Core) {
         look(stream_player(core)) { p in
             status = p.status
+            waiting = p.waiting
             at = Double(p.position_ms) / 1000
             from = text(p.context_title)
             guard let t = p.track?.pointee else { return }

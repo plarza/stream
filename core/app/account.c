@@ -573,21 +573,28 @@ static bool sign_in_lastfm(StreamAsk *ask, AzaError *error) {
   AzaBuf session = {0};
   AzaBuf name = {0};
   if (!stream_lastfm_held(core, &ask->arena, &lastfm)) return aza_fail(error, AZA_FAILED, "Add a Last.fm API key first");
-  bool good = stream_lastfm_begin(core->http, &lastfm, &token, &url, ask->cancel, error);
+  bool good = stream_lastfm_begin(core->http, &lastfm, &token, &url, ask->cancel, error), off = false;
   if (good) {
+    uint32_t mine = atomic_fetch_add(&core->lastfm_turn, 1) + 1;
     stream_show_page(core, url.at);
     good = false;
-    for (int i = 0; i < 100 && !good && aza_sleep(ask->cancel, 3000); i++) {
+    // Asked once more after the page was closed: it may have been closed because it was done.
+    for (int i = 0; i < 100 && !good && !off && aza_sleep(ask->cancel, 3000); i++) {
+      off = atomic_load(&core->lastfm_turn) != mine;
       good = stream_lastfm_finish(core->http, &lastfm, token.at, &session, &name, ask->cancel, NULL);
     }
-    if (!good) aza_fail(error, aza_cancelled(ask->cancel) ? AZA_CANCELLED : AZA_FAILED, "Last.fm approval timed out");
+    if (!good && !off) aza_fail(error, aza_cancelled(ask->cancel) ? AZA_CANCELLED : AZA_FAILED, "Last.fm approval timed out");
   }
   if (good) set_pair(core, "lastfm", "key", aza_all(&session), "name", aza_all(&name));
   aza_free(&token);
   aza_free(&url);
   aza_free(&session);
   aza_free(&name);
-  return good;
+  return good || off;
+}
+
+void stream_lastfm_cancel(StreamCore *core) {
+  atomic_fetch_add(&core->lastfm_turn, 1);
 }
 
 StreamTicket stream_lastfm_sign_in(StreamCore *core, StreamDone done, void *context) {

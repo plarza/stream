@@ -54,7 +54,14 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
                 MainActor.assumeIsolated { Stage.shared.zoom(1) }
                 return nil
             }
-            guard e.keyCode == 49, held.isEmpty, NSApp.keyWindow === MacApp.shared.window, !(NSApp.keyWindow?.firstResponder is NSText) else { return e }
+            let editor = NSApp.keyWindow?.firstResponder as? NSText
+            // With ⌘ the arrows are the text's while there is one, and the menu's otherwise.
+            if let editor, held == .command, (123...126).contains(e.keyCode) {
+                editor.keyDown(with: e)
+                return nil
+            }
+            guard e.keyCode == 49, held.isEmpty, NSApp.keyWindow === MacApp.shared.window, editor == nil else { return e }
+            if e.isARepeat { return nil }
             MainActor.assumeIsolated { AppModel.shared.toggle() }
             return nil
         }
@@ -104,6 +111,33 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         card.contentViewController?.view.window?.makeKey()
     }
     func popoverDidClose(_ notification: Notification) { card.contentViewController = nil }
+
+    /// Paused and told to the other devices first, for two seconds at most. Nobody sees it wait.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let core = model.core, !leaving else { return .terminateNow }
+        leaving = true
+        window.orderOut(nil)
+        card.performClose(nil)
+        if let status { NSStatusBar.system.removeStatusItem(status) }
+        let was = model.player.isPlaying
+        stream_pause(core)
+        Task {
+            if was { try? await Task.sleep(for: .milliseconds(128)) } // until the pause is written down
+            try? await answer(core) { stream_leave(core, $0, $1) }
+            reply()
+        }
+        // By a timer, not a task: asked to quit from the main queue, that queue stands still until there is an answer.
+        let limit = Timer(timeInterval: 2, repeats: false) { _ in MainActor.assumeIsolated { MacApp.shared.reply() } }
+        RunLoop.main.add(limit, forMode: .common)
+        RunLoop.main.add(limit, forMode: .modalPanel)
+        return .terminateLater
+    }
+    private var leaving = false, replied = false
+    private func reply() {
+        guard !replied else { return }
+        replied = true
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
 
     // Closing the window keeps music playing from the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -204,7 +238,16 @@ private struct Sheets: View {
     @State private var model = AppModel.shared
     var body: some View {
         Color.clear
-            .sheet(isPresented: $model.soundCloudAsks) { SoundCloudWeb { model.soundCloudAsks = false; model.signInToSoundCloud(token: $0) }.frame(width: 480, height: 640) }
+            .sheet(isPresented: $model.soundCloudAsks) { VStack(spacing: 0) {
+                    SoundCloudWeb { model.soundCloudAsks = false; model.signInToSoundCloud(token: $0) }
+                    HStack {
+                        Spacer()
+                        Button("Cancel", role: .cancel) { model.soundCloudAsks = false }.keyboardShortcut(.cancelAction)
+                    }
+                    .padding(12)
+                }
+                .frame(width: 480, height: 680)
+            }
             .azaUI(Life.app, accent: Life.accent, asksAtLaunch: false)
             .preferredColorScheme(.dark)
     }

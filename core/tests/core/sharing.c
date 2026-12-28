@@ -286,6 +286,13 @@ static void downloads_move_with_their_folder_and_leave_none_behind(void) {
   CHECK(wait_page(p.phone, night.id, is_whole_album));
   const char *from = download_path(p.phone, "Neon Coast - Night Drive");
   const char *to = in_dir(p.phone, "elsewhere/Stream");
+  // The app is gone as they are about to be moved.
+  char *root = stream_downloads_folder(p.phone->core);
+  stream_library_set(p.phone->core->lib, "downloads.leaving", root);
+  stream_library_set(p.phone->core->lib, "downloads.folder", to);
+  free(root);
+  device_again(p.phone);
+  for (int i = 0; i < 512 && aza_exists(from); i++) aza_sleep(NULL, 16);
   stream_set_downloads_folder(p.phone->core, to);
   until(p.phone, 8, "the downloads to move", is_in, (void *)to);
   StreamId song = song_named(p.phone, "Neon Lights").id;

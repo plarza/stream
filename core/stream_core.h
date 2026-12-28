@@ -629,6 +629,7 @@ void stream_soundcloud_sign_out(StreamCore *core);
 void stream_set_lastfm_key(StreamCore *core, const char *key, const char *secret);
 // Opens Last.fm's approval page, and waits for it.
 StreamTicket stream_lastfm_sign_in(StreamCore *core, StreamDone _Nullable done, void *_Nullable context);
+void stream_lastfm_cancel(StreamCore *core);  // its page was closed
 void stream_lastfm_sign_out(StreamCore *core);
 
 typedef struct {

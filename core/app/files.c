@@ -196,15 +196,7 @@ static bool read_kept(AzaDb *db, void *context) {
   return aza_db_good(db);
 }
 
-// Where new ones go from now on, too.
-void stream_move_downloads(StreamCore *core, const char *to) {
-  StreamKeeping *keeping = core->keeping;
-  pthread_mutex_lock(&keeping->lock);
-  char *from = keeping->downloads;
-  bool same = strcmp(from, to) == 0;
-  if (!same) keeping->downloads = aza_text(aza_str(to));
-  pthread_mutex_unlock(&keeping->lock);
-  if (same) return;
+static void move_from(StreamCore *core, const char *from) {
   Kept kept = {0};
   AzaBuf new = {0};
   stream_library_read(core->lib, read_kept, &kept);
@@ -225,7 +217,48 @@ void stream_move_downloads(StreamCore *core, const char *to) {
   free(kept.ids.items);
   free(kept.names.items);
   aza_arena_free(&kept.arena);
+}
+
+#define LEAVING "downloads.leaving"  // the folders they are still being moved out of, a line each: the app may be gone in the middle of it
+
+void stream_finish_moving(StreamCore *core) {
+  char *leaving = stream_library_get(core->lib, LEAVING);
+  char *here = stream_downloads_folder(core);
+  AzaBuf left = {0};
+  AzaStr rest = aza_str(leaving ? leaving : "");
+  while (rest.at && rest.length) {
+    char *from = aza_text(aza_split(&rest, AZA_STR("\n")));
+    if (from[0] && strcmp(from, here) != 0) {
+      if (aza_exists(from)) move_from(core, from);
+      else aza_add_format(&left, "%s%s", left.length ? "\n" : "", from);  // on a disk that isn't there now
+    }
+    free(from);
+  }
+  if (leaving && leaving[0]) stream_library_set(core->lib, LEAVING, aza_all(&left).at);
+  aza_free(&left);
+  free(here);
+  free(leaving);
+}
+
+// Where new ones go from now on, too.
+void stream_move_downloads(StreamCore *core, const char *to) {
+  StreamKeeping *keeping = core->keeping;
+  char *from = stream_downloads_folder(core);
+  if (strcmp(from, to) != 0) {
+    char *before = stream_library_get(core->lib, LEAVING);
+    AzaBuf leaving = {0};
+    aza_add_format(&leaving, "%s%s%s", from, before && before[0] ? "\n" : "", before ? before : "");
+    stream_library_set(core->lib, LEAVING, aza_all(&leaving).at);
+    aza_free(&leaving);
+    free(before);
+  }
+  stream_library_set(core->lib, "downloads.folder", to);
+  pthread_mutex_lock(&keeping->lock);
+  free(keeping->downloads);
+  keeping->downloads = aza_text(aza_str(to));
+  pthread_mutex_unlock(&keeping->lock);
   free(from);
+  stream_finish_moving(core);
 }
 
 // ---- the cache ------------------------------------------------------------------------------------

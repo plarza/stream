@@ -146,6 +146,7 @@ final class AppModel {
         self.core = core
         Stage.shared.opened(core)
         audio = AudioOutput(core: core, muted: Self.isTesting || Self.argument("-muteOutput") == "YES")
+        audio.failed = { Stage.shared.say("The sound can’t be started right now") }
         audio.volume = volume
         playerChanged()
         if Self.isTesting, let m = Self.argument("-musicFolder") { setMusicFolders([m]) }
@@ -205,7 +206,7 @@ final class AppModel {
         if now != before { player = now }
         audio.setPlaying(now.isPlaying)
         nowPlaying?.update(now)
-        if now.id != before.id { updateHandoff() }
+        if now.id != before.id { updateHandoff() } else if handoff != nil, now != before { handoff?.userInfo = handoffInfo() }
         handoff?.needsSave = true
     }
 
@@ -218,6 +219,19 @@ final class AppModel {
     }
 
     // MARK: Playing
+
+    /// Asked for by voice, which has taken the sound already: nothing goes on by itself after it.
+    func pause() {
+        guard let core else { return }
+        audio.dontGoOn()
+        stream_pause(core)
+    }
+
+    func resume() {
+        guard let core else { return }
+        if player.id == 0 { return playLast() }
+        if !audio.goOnAfter() { stream_resume(core) }
+    }
 
     func toggle() {
         guard let core else { return }
@@ -322,7 +336,7 @@ final class AppModel {
             } else {
                 try await answer(core) { stream_play_item(core, id, value("shuffle") == "1", $0, $1) }
             }
-            await until { stream_generation(self.core, STREAM_QUEUE) != before && Playing(self.core).isPlaying }
+            await until { self.core.map { stream_generation($0, STREAM_QUEUE) != before && Playing($0).isPlaying } ?? true }
         case "open":
             guard id != 0 else { return }
             try await answer(core, reading: Self.show) { stream_look_up(core, id, $0, $1) }
@@ -333,7 +347,7 @@ final class AppModel {
         case "seek":
             guard let ms = value("ms").flatMap(UInt32.init) else { return }
             stream_seek(core, ms)
-            await until { stream_position_ms(self.core) >= ms }
+            await until { self.core.map { stream_position_ms($0) >= ms } ?? true }
         case "search":
             Stage.shared.search(value("q") ?? "")
         case "settings":
@@ -430,13 +444,20 @@ final class AppModel {
 
     private func handoffInfo() -> [String: Any] {
         var info: [String: Any] = ["position": stream_position_ms(core), "track": String(cString: stream_text(player.id))]
+        // It goes on after this was written: the other device adds the time since.
+        if player.isPlaying { info["since"] = Date.now.timeIntervalSince1970 }
+        info["length"] = player.seconds
         if let from = player.from { info["contextTitle"] = from }
         return info
     }
 
     func continueActivity(_ activity: NSUserActivity) {
         guard let track = activity.userInfo?["track"] as? String else { return }
-        let ms = (activity.userInfo?["position"] as? NSNumber)?.uint32Value ?? 0
+        let number = { (key: String) in (activity.userInfo?[key] as? NSNumber)?.doubleValue }
+        var at = (number("position") ?? 0) / 1000
+        if let since = number("since") { at += max(0, Date.now.timeIntervalSince1970 - since) }
+        if let length = number("length"), length > 1 { at = min(at, length - 1) }
+        let ms = UInt32(max(0, at) * 1000)
         Task {
             await opened()
             ask { core in try await answer(core) { stream_hand_off(core, stream_id(track), ms, 0, $0, $1) } }
@@ -522,7 +543,12 @@ private nonisolated enum Listening {
             },
             open_url: { _, address in
                 guard let url = URL(string: String(cString: address)) else { return }
-                MainActor.assumeIsolated { WebAuth.shared.open(url) { if let core = AppModel.shared.core { stream_spotify_cancel(core) } } }
+                MainActor.assumeIsolated {
+                    WebAuth.shared.open(url) {
+                        guard let core = AppModel.shared.core else { return }
+                        if url.host()?.hasSuffix("last.fm") == true { stream_lastfm_cancel(core) } else { stream_spotify_cancel(core) }
+                    }
+                }
             },
             signed_out: { _ in MainActor.assumeIsolated { Account.shared.turnedAway() } }
         )

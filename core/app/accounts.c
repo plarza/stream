@@ -20,7 +20,7 @@ typedef struct {
 } Accounts;
 
 // What belongs to the device, not to an account, and goes along into a new library.
-static const char *const DEVICE[] = {"device.id", "folders", "downloads.folder"};
+static const char *const DEVICE[] = {"device.id", "folders", "downloads.folder", "downloads.leaving"};
 
 static void read_pairs(AzaArena *arena, const AzaJson *json, Pairs *pairs) {
   AZA_EACH(one, aza_json_is(json, AZA_OBJECT) ? json : NULL) {

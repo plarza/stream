@@ -531,6 +531,12 @@ StreamCore *stream_open(const StreamConfig *config, const StreamListener *listen
 
 // ---- going to work --------------------------------------------------------------------------------
 
+static bool finish_moving(StreamAsk *ask, AzaError *error) {
+  (void)error;
+  stream_finish_moving(ask->core);
+  return true;
+}
+
 static bool start(StreamAsk *ask, AzaError *error) {
   (void)error;
   StreamCore *core = ask->core;
@@ -538,6 +544,9 @@ static bool start(StreamAsk *ask, AzaError *error) {
   stream_shared_watch(core);
   stream_restore_accounts(core);
   stream_rescan(core);
+  StreamAsk *moving = stream_ask_new(core, NULL, NULL, 0);
+  moving->quiet = true;
+  stream_ask_in(STREAM_ACCOUNTS, moving, finish_moving);
   stream_resume_downloads(core);
   stream_feeds_warm(core->feeds);
   stream_begin_held(core);
@@ -790,7 +799,6 @@ void stream_scan(StreamCore *core) {
 
 static bool set_downloads(StreamAsk *ask, AzaError *error) {
   (void)error;
-  stream_library_set(ask->core->lib, "downloads.folder", ask->with);
   stream_move_downloads(ask->core, ask->with);
   stream_folders_moved(ask->core);
   // Songs in the old one may be inside a music folder, and the new one may be.

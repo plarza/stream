@@ -10,7 +10,8 @@ import AppKit
 /// Lock screen, Control Center, media keys, AirPlay and headphone buttons.
 @MainActor
 final class NowPlayingCenter {
-    private var artworkFor: StreamId = 0
+    /// The song, and where its cover is.
+    private var artworkFor: String?
 
     func attach(model: AppModel) {
         let c = MPRemoteCommandCenter.shared()
@@ -37,7 +38,7 @@ final class NowPlayingCenter {
     func update(_ now: Playing) {
         let center = MPNowPlayingInfoCenter.default()
         guard now.id != 0 else {
-            artworkFor = 0
+            artworkFor = nil
             center.nowPlayingInfo = nil
             #if os(macOS)
             center.playbackState = .stopped
@@ -50,11 +51,12 @@ final class NowPlayingCenter {
         info[MPMediaItemPropertyAlbumTitle] = now.album
         info[MPMediaItemPropertyPlaybackDuration] = now.seconds
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = now.at
-        info[MPNowPlayingInfoPropertyPlaybackRate] = now.isPlaying ? 1.0 : 0.0
-        if artworkFor != now.id {
-            artworkFor = now.id
+        info[MPNowPlayingInfoPropertyPlaybackRate] = now.isPlaying && !now.waiting ? 1.0 : 0.0
+        let its = "\(now.id) \(now.art ?? "")"
+        if artworkFor != its {
+            artworkFor = its
             info[MPMediaItemPropertyArtwork] = nil
-            show(now)
+            show(now, its)
         }
         center.nowPlayingInfo = info
         // The Mac's only: iOS takes play/pause from the audio session and the playback rate, and logs an entitlement
@@ -64,9 +66,12 @@ final class NowPlayingCenter {
         #endif
     }
 
-    private func show(_ now: Playing) {
+    private func show(_ now: Playing, _ its: String) {
         Task {
-            guard let cover = await Self.cover(now.art), artworkFor == now.id else { return }
+            let cover = await Self.cover(now.art)
+            guard artworkFor == its else { return }
+            // Once more the next time anything about the song changes.
+            guard let cover else { return artworkFor = nil }
             MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = Self.artwork(cover)
         }
     }

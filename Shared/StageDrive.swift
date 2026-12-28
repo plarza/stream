@@ -1,4 +1,7 @@
 #if DEBUG
+#if os(macOS)
+import AppKit
+#endif
 import ImageIO
 import QuartzCore
 import UniformTypeIdentifiers
@@ -41,6 +44,11 @@ enum StageDrive {
             case "shot": shot(step[1], app, gpu, device)
             case "link": if let url = URL(string: step[1]) { await AppModel.shared.perform(url); print("link: done, said \(AppModel.shared.lastSaid)") }
             case "quit": exit(0)
+            case "select": Stage.shared.tell { az_text_selected(Int32(n[0]), Int32(n[1])) }
+            #if os(macOS)
+            case "leave": RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }   // as ⌘Q does
+            case "leavehere": NSApp.terminate(nil)             // from the main queue
+            #endif
             default: print("drive: no \(step[0])")
             }
             await Task.yield()

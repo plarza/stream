@@ -71,6 +71,24 @@ struct PlayingTests {
         #expect(model.player.status == STREAM_PAUSED)
     }
 
+    private func siri(_ type: AVAudioSession.InterruptionType) {
+        model.audio.interrupted([AVAudioSessionInterruptionTypeKey: type.rawValue, AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume.rawValue])
+    }
+
+    @Test func pausedByVoiceItStaysPaused() async throws {
+        await playing()
+        siri(.began)
+        await until("paused for Siri") { model.player.status == STREAM_PAUSED }
+        _ = try await PauseIntent().perform()
+        siri(.ended)
+        try? await Task.sleep(for: .milliseconds(256))
+        #expect(model.player.status == STREAM_PAUSED)
+        siri(.began)
+        _ = try await ResumeIntent().perform()
+        siri(.ended)
+        await until("resumed by voice") { model.player.isPlaying }
+    }
+
     @Test func unpluggedHeadphonesPause() async {
         await playing()
         model.audio.moved([AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue])
