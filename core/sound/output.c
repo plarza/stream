@@ -228,6 +228,12 @@ static void remember(Output *output, const float *stereo, size_t frames, uint64_
   }
 }
 
+uint64_t output_piece_left(Output *output) {
+  uint64_t took = atomic_load_explicit(&output->last_took, RELAXED);
+  uint64_t since = less(nanoseconds(), atomic_load_explicit(&output->last_at, RELAXED));
+  return since < 1000000000 ? less(took, since * output_rate(output) / 1000000000) : 0;
+}
+
 void output_heard(Output *output, float *out, size_t count) {
   uint64_t all = atomic_load_explicit(&output->heard_count, ACQUIRE);
   uint64_t took = atomic_load_explicit(&output->last_took, RELAXED);
@@ -273,8 +279,6 @@ static void look_on(Output *output, uint64_t played, size_t frames) {
   size_t first = frames < RING - at ? frames : RING - at;
   remember(output, output->ring + at * 2, first, &count);
   remember(output, output->ring, frames - first, &count);
-  atomic_store_explicit(&output->last_took, frames, RELAXED);
-  atomic_store_explicit(&output->last_at, nanoseconds(), RELAXED);
   atomic_store_explicit(&output->heard_count, count, RELEASE);
 }
 
@@ -319,6 +323,10 @@ uint32_t output_render(Output *output, float *left, float *right, uint32_t frame
   uint32_t real = 0;
   if (!atomic_exchange_explicit(&output->rendering, true, ACQUIRE)) {
     real = fill(output, left, right, frames);
+    if (real) {
+      atomic_store_explicit(&output->last_took, real, RELAXED);
+      atomic_store_explicit(&output->last_at, nanoseconds(), RELAXED);
+    }
     atomic_store_explicit(&output->rendering, false, RELEASE);
   }
   // What isn't there is silence.

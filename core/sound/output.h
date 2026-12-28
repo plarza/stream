@@ -46,7 +46,7 @@ typedef struct {
   _Atomic bool watched;  // somebody looks at `heard`
   _Atomic float heard[HEARD_KEPT];
   _Atomic uint64_t heard_count;
-  _Atomic uint64_t last_took;  // how many of them the device took last, and when, in nanoseconds
+  _Atomic uint64_t last_took;  // how many frames the device took last, and when, in nanoseconds
   _Atomic uint64_t last_at;
 
   // The decoder sleeps here while the ring is full or the player is paused.
@@ -56,6 +56,7 @@ typedef struct {
 
 void output_open(Output *output);
 void output_close(Output *output);
+uint64_t output_piece_left(Output *output);  // of what the device took last, the frames there wasn't time for since
 
 static inline uint64_t output_generation(Output *output) {
   return atomic_load_explicit(&output->generation, memory_order_acquire);

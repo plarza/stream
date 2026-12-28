@@ -81,6 +81,7 @@ struct StreamPlaying {
   void (*tell)(void *context, const StreamEvent *event);
   void *context;
   _Atomic bool mixing;       // songs into each other
+  uint64_t resumed;  // the frame a pause ended at
   _Atomic uint32_t latency;  // from the device's buffers to the ear, in ms: long over AirPlay
   AzaPlace player;
   AzaPlace shown;
@@ -158,10 +159,19 @@ static uint32_t position(StreamPlaying *playing) {
   return ms < end ? (uint32_t)ms : end;
 }
 
+// What reaches the ear now. The device takes sound in pieces, some time before it's heard: of the last piece only as much is counted as there was time
+// for since, so that the place moves evenly. It never goes back behind where playing was taken up, by a pause that ended or a jump.
 static uint32_t position_heard(StreamPlaying *playing) {
   uint32_t ms = position(playing);
-  uint32_t latency = playing->status == STREAM_PLAYING ? atomic_load_explicit(&playing->latency, memory_order_relaxed) : 0;
-  return ms > latency ? ms - latency : 0;
+  uint64_t late = atomic_load_explicit(&playing->latency, memory_order_relaxed);
+  if (playing->status != STREAM_PLAYING || !late) return ms;
+  uint64_t played = output_played(&playing->output), rate = output_rate(&playing->output);
+  late += output_piece_left(&playing->output) * 1000 / rate;
+  uint64_t since = played > playing->resumed ? (played - playing->resumed) * 1000 / rate : 0;
+  if (late > since) late = since;
+  const Segment *segment = audible(playing, played);
+  uint32_t least = segment && segment->ms < ms ? segment->ms : ms;  // nothing of it was taken yet: where it was asked to be
+  return ms > late && ms - late > least ? (uint32_t)(ms - late) : least;
 }
 
 uint32_t stream_playing_position(const StreamPlaying *constant) {
@@ -413,6 +423,7 @@ static void resume_now(StreamPlaying *playing) {
   bool paused = playing->status == STREAM_PAUSED;
   if (paused && (playing->feeding || output_pending(&playing->output) > 0)) {
     playing->status = STREAM_PLAYING;
+    playing->resumed = output_played(&playing->output);
     output_set_playing(&playing->output, true);
   } else if (playing->queue.songs->count == 0) {
     return;

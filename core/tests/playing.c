@@ -714,6 +714,39 @@ static void autoplay_follows_on_from_the_last_song_without_a_gap(void) {
   fake_free(fake);
 }
 
+// A device that takes large pieces, long before they're heard: the place goes on evenly, and never back.
+static void the_place_never_goes_back(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *one = song("Singles/Loose Song.opus", 6000);
+  snprintf((char *)one->title, strlen(one->title) + 1, "opus1.opus");
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 48000, 100);
+  play(fake, &one, 1);
+  hear(fake, &ear, 16000);
+  uint32_t last = stream_playing_position(fake->playing);
+  CHECK(last > 150 && last <= 334);
+  stream_playing_pause(fake->playing);
+  uint32_t paused = stream_playing_position(fake->playing);
+  CHECK(paused >= last && paused <= 334);
+  stream_playing_resume(fake->playing);
+  last = paused;
+  for (int i = 0; i < 24; i++) {
+    float left[4096], right[4096];
+    if (i % 8 == 0) stream_playing_render(fake->playing, left, right, 4096);
+    uint32_t now = stream_playing_position(fake->playing);
+    CHECK(now >= last && now - last < 64);
+    last = now;
+    aza_sleep(NULL, 10);
+  }
+  CHECK(last > paused);
+  stream_playing_seek(fake->playing, 200);
+  hear(fake, &ear, 512);
+  CHECK_INT(stream_playing_position(fake->playing), 200);
+  free(ear.items);
+  aza_snap_drop(one);
+  fake_free(fake);
+}
+
 static void a_song_counts_once_enough_of_it_was_heard(void) {
   Fake *fake = fake_new();
   const StreamTrack *all[2] = {song("Singles/Loose Song.opus", 6000), song("flac1.flac", 726)};
@@ -1335,6 +1368,7 @@ int main(int count, char **arguments) {
       ASIDE(it_opens_where_it_was_left),
       ASIDE(an_episode_goes_on_where_it_was_and_another_devices_song_waits),
       ASIDE(autoplay_follows_on_from_the_last_song_without_a_gap),
+      ASIDE(the_place_never_goes_back),
       ASIDE(a_song_counts_once_enough_of_it_was_heard),
       ASIDE(songs_go_into_each_other_on_the_beat),
       ASIDE(a_song_put_next_while_the_mix_is_ready_is_the_one_that_comes),
