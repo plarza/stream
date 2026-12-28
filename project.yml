@@ -58,7 +58,7 @@ targets:
       - path: iOS
       # The core: C, on protocol's.
       - path: core
-        includes: ["*.c", "sound/*.c", "sound/*.m", "services/*.c", "services/*.m", "app/*.c", "app/*.m"]
+        includes: ["*.c", "sound/*.c", "sound/*.m", "services/*.c", "services/*.m", "app/*.c", "app/*.m", "verses/*.c"]
         excludes: ["bench/**", "tests/**", "build/**"]
       - path: ui
         includes: ["*.c"]
@@ -144,7 +144,7 @@ targets:
       - path: macOS
       # The core: C, on protocol's.
       - path: core
-        includes: ["*.c", "sound/*.c", "sound/*.m", "services/*.c", "services/*.m", "app/*.c", "app/*.m"]
+        includes: ["*.c", "sound/*.c", "sound/*.m", "services/*.c", "services/*.m", "app/*.c", "app/*.m", "verses/*.c"]
         excludes: ["bench/**", "tests/**", "build/**"]
       - path: ui
         includes: ["*.c"]

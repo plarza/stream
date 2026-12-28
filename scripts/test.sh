@@ -100,7 +100,7 @@ run() {
   xcodebuild -project Stream.xcodeproj -scheme Stream-iOS -destination "platform=iOS Simulator,id=$SIM" \
     -derivedDataPath $T/dd "$@"
 }
-if changed $T/.app project.yml deps.lock Shared iOS ui c tests/AppTests; then
+if changed $T/.app project.yml deps.lock Shared iOS ui core tests/AppTests; then
   xcodegen generate >/dev/null
   budget 512 "build" $T/build.log run build-for-testing -quiet \
     || { grep -E 'error:' $T/build.log || tail -20 $T/build.log; exit 1; }

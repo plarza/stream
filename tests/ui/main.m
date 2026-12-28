@@ -489,6 +489,31 @@ static void flows(void) {
   drag(200, 200, 0, 300, true), film(@"t-settings-back", T, EACH), run(1), look();
 }
 
+static void window_flows(void) {
+  enum { EACH = 8 };
+  const double T = 1 / 20.0;
+  screen(true, 1280, 800, 1);
+  fake_play(9, 2, 63000);
+  look();
+  run(1.5);
+  app.pointer(640, 420), run(.5), look();
+  tap(640, 420), film(@"a-open", T, EACH), run(1), look();
+  app.key(27, false), film(@"b-back", T, EACH), run(1), look();
+  tap(640, 26), film(@"c-search", T, EACH), run(1), look();
+  typed("ty"), film(@"d-results", T, EACH), run(1), look();
+  tap(640, 125), film(@"e-artist", T, EACH), run(1), look();
+  app.key(27, false), film(@"f-artist-back", T, EACH), run(1), look();
+  app.key(27, false), run(1), app.key(27, false), film(@"g-search-away", T, EACH), run(1), look();
+  tap(40, 770), film(@"h-player", T, EACH), run(1), look();
+  touch_named("Lyrics"), film(@"i-lyrics", T, EACH), run(1), look();
+  touch_named("Queue"), film(@"j-queue", T, EACH), run(1), look();
+  touch_named("Next"), film(@"k-next", T, EACH), run(1), look();
+  app.key(27, false), film(@"l-player-away", T, EACH), run(1), look();
+  touch_named("Queue"), film(@"m-beside", T, EACH), run(1), look();
+  app.key(27, false), run(1), look();
+  ui_settings(""), film(@"n-settings", T, EACH), run(1), look();
+}
+
 // ---- what a frame costs
 
 static int by_size(const void *a, const void *b) {
@@ -1411,6 +1436,9 @@ int main(int argc, char **argv) {
     } else if (argc > 2 && !strcmp(argv[1], "flows")) {
       out = @(argv[2]);
       flows();
+    } else if (argc > 2 && !strcmp(argv[1], "window-flows")) {
+      out = @(argv[2]);
+      window_flows();
     } else if (argc > 2 && !strcmp(argv[1], "shots")) {
       out = @(argv[2]);
       shots();

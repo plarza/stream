@@ -404,20 +404,21 @@ static void sounds_like(const StreamTrack *t, float x, float y, bool middle, flo
 static void things(const StreamPlayer *p, Spot to, float out, float yaw, float floor) {
   const StreamTrack *t = p->track;
   const char *art = art_of_song(t);
-  float in = in_.at, q = clampf(in, 0, 1), s = on.wide ? 50 : 48, apart = on.wide ? on.w * .8f : on.w;
+  float in = in_.at, q = clampf(in, 0, 1), s = on.wide ? 50 : 48, list = on.wide ? ease(side.at, 0, 1) : 0, apart = on.wide ? on.w * mix(.8f, .5f, list) : on.w;
+  float gone = fminf(fabsf(pull.at), 1);                      // with a list beside it, one goes into the dark before it is there
   Spot from = {.x = (on.wide ? 20 : 14) + s / 2, .y = on.h - dock_height() + (on.wide ? 39 : 36), .size = s};
   float size = mix(from.size, to.size, in), x = mix(from.x, to.x, in) - on.w / 2 + pull.at * apart * q, y = on.h / 2 - mix(from.y, to.y, in);
   Room r = room(mix(1500, to.size * 3.4f, q));
   r.before = (Vec2){(x + size * .2f) * q, y * q};             // in front of the jacket and its record, which turn as one thing does
   int scene = az_scene_begin(on.w, on.h, r), first = next_body();
   float lean = on.wide && on.px >= 0 && in > .9f ? clampf(on.px / on.w - .5f, -.5f, .5f) * .18f : 0;
-  int front = sleeve(art, (Pose){.at = {x, y, 60 * sinf(q * PI)}, .yaw = (yaw + lean) * in}, size, 1);
+  int front = sleeve(art, (Pose){.at = {x, y, 60 * sinf(q * PI)}, .yaw = (yaw + lean) * in}, size, 1 - list * ease(gone, .1f, .9f));
   if (first != front) first = front;
   float slide = out * ease(in, .55f, 1.02f);
   if (slide > .002f) record(front, &(Disc){t->album_id, art, *t->album ? t->album : t->title, who(t), 12}, slide, turn);
   if (fabsf(pull.at) > .001f) {
     const StreamTrack *other = pull.at > 0 ? p->before : p->after;
-    if (other) sleeve(art_of_song(other), (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1);
+    if (other) sleeve(art_of_song(other), (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1 - list * ease(1 - gone, .1f, .9f));
   }
   if (floor > 0) mirror_from(first, y - size / 2 - 2, size * .42f, .36f * q);
   az_scene_end();
@@ -426,7 +427,10 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
     az_shadow((Rect){px - seen_ / 2 + 8, py - size / 2 + 24, seen_ - 8, size * .94f}, 8, 34, fade(BLACK, .40f * k));
     if (slide > .1f) az_shadow((Rect){px + seen_ * slide - disc / 2 + 6, py - disc / 2 + 16, disc, disc}, disc / 2, 30, fade(BLACK, .32f * k));
   }
+  bool cut = list > 0 && gone > .001f;
+  if (cut) az_clip((Rect){0, 0, on.w * mix(1, .574f, list), on.h});
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
+  if (cut) az_unclip();
   disc_size = slide > .1f && fabsf(pull.at) < .001f ? size * .957f * cosf(yaw) : 0;
   disc_at = (Vec2){on.w / 2 + x + size * slide * cosf(yaw), on.h / 2 - y};
   disc_from = on.w / 2 + x + size / 2 * cosf(yaw);
@@ -542,7 +546,7 @@ static void draw_window(const StreamPlayer *p, float dt) {
   if (v > .9f) az_hot((Rect){m - size * .72f - on.w * .205f * z, cy - size / 2, size * 1.45f, size}, H_COVER, 0, "Album");
   if (v > .9f && disc_size > 0) az_hot((Rect){disc_from, disc_at.y - disc_size / 2, disc_at.x + disc_size / 2 - disc_from, disc_size}, H_DISC, 0, "Record");
   Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 204};
-  float a = v * ease(side.at, .35f, 1);
+  float a = v * ease(side.at, .55f, 1);
   if (last == PLAYER_LYRICS) draw_words(t, r, on.w > 1500 ? 34 : 28, a, dt, side.at < .5f, p->status == STREAM_PLAYING);
   else draw_queue(r, a);
 
