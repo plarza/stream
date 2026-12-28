@@ -231,6 +231,11 @@ static void shots(void) {
   settled(@"p19-choices");
   app.key(27, false);
   run(1);
+  az_lock(), say_undo("Removed 1 song"), az_unlock();
+  run(.3);
+  look();
+  save(@"p19-undo");
+  run(6);
 
   ui_show(playlist(1));
   settled(@"p20-playlist");

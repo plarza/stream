@@ -244,6 +244,14 @@ final class Stage {
             // Only looked at when it is asked for, or when it may well be the link that is wanted.
             let now = Clipboard.string ?? ""
             tell { now.withCString { ui_pasted($0) } }
+        #if os(iOS)
+        case UI_SHARE:
+            guard let url = URL(string: text), let view, var top = view.window?.rootViewController else { break }
+            while let next = top.presentedViewController { top = next }
+            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = view
+            top.present(sheet, animated: true)
+        #endif
         #if os(macOS)
         case UI_SHOW_FILE:
             let url = URL(filePath: text)

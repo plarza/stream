@@ -14,6 +14,7 @@ static struct {
 } finger;
 static char said[256];
 static double said_at = -100;
+static bool said_undo;                                         // and it can be taken back
 static const float PRESS = .42f;                              // seconds until a still finger holds
 static const float SLACK = 8;                                 // a finger that moves less than this touches
 
@@ -23,6 +24,16 @@ void say(const char *text) {
   if (!text || !*text) return;
   snprintf(said, sizeof said, "%s", text);
   said_at = on.now;
+  said_undo = false;
+}
+void say_undo(const char *text) {
+  say(text);
+  said_undo = true;
+}
+static void undone(void *context, const StreamAnswer *a) {
+  (void)context;
+  say(a->error == STREAM_OK ? a->text : a->message);
+  host.wish(UI_FELT, a->error == STREAM_OK ? "done" : "no");
 }
 void answered(void *context, const StreamAnswer *a) {
   (void)context;
@@ -96,28 +107,38 @@ void ui_pasted(const char *text) {
 static void draw_said(void) {
   if (!*said) return;
   float t = (float)(on.now - said_at);
-  if (t > 2.4f) {
+  float stays = said_undo ? 4.8f : 2.1f;
+  if (t > stays + .3f) {
     *said = 0;
     return;
   }
   TextStyle type_ = {.size = 14.5f, .weight = 600, .color = BLACK};
-  float a = ease(t, 0, .16f) * (1 - ease(t, 2.1f, 2.4f)), most = fminf(on.page - 76, 520), wide = az_text_width(said, type_), w = fminf(wide, most);
-  int lines = wide > most ? 2 : 1;
+  float back = said_undo ? 74 : 0;
+  float a = ease(t, 0, .16f) * (1 - ease(t, stays, stays + .3f)), most = fminf(on.page - 76, 520) - back, wide = az_text_width(said, type_), w = fminf(wide, most);
+  int lines = wide > most && !said_undo ? 2 : 1;
   float h = 22 + lines * 18, from = 10 * (1 - ease(t, 0, .2f));
   // Over what plays it is at the top: its buttons are at the foot.
   float y = player_in() > .5f ? on.top + 18 - from : on.h - dock_height() - (dock_height() ? 0 : on.foot) - 18 - h + from;
-  Rect r = {on.page / 2 - w / 2 - 18, y, w + 36, h};
+  Rect r = {on.page / 2 - (w + back) / 2 - 18, y, w + back + 36, h};
   az_shadow((Rect){r.x, r.y + 5, r.w, r.h}, 20, 18, fade(BLACK, .4f * a));
   az_fill(r, 20, (Color){.92f, .92f, .94f, a});
   type_.color.a = a;
-  if (lines == 1) az_text(on.page / 2, y + 25, said, in_middle(type_));
+  if (lines == 1) az_text(r.x + 18, y + 25, said, within(type_, w));
   else {
     az_clip(r);
     paragraph(r.x + 18, y + 24, most, said, type_, 18, true);
     az_unclip();
   }
-  if (t < .2f || t > 2.05f) on.moving = true;
-  else az_wake_in(2.1f - t);
+  if (said_undo) {
+    Rect undo = {r.x + r.w - 72, y, 72, h};
+    bool live = t < stays;
+    float in = live ? fmaxf(hand(H_UNDO, 0), over(undo) ? .5f : 0) : 0;
+    az_fill((Rect){undo.x + 5, y + 5, undo.w - 10, h - 10}, (h - 10) / 2, fade(BLACK, (.88f - .2f * in) * a));
+    az_text(undo.x + undo.w / 2, y + 25, "Undo", in_middle((TextStyle){.size = 13.5f, .weight = 640, .color = fade(WHITE, a)}));
+    if (live) az_hot(undo, H_UNDO, 0, "Undo");
+  }
+  if (t < .2f || t > stays - .05f) on.moving = true;
+  else az_wake_in(stays - t);
 }
 
 // Nothing yet: where music can come from.
@@ -417,10 +438,14 @@ static void act(AzHot h, float y) {
   case H_CONNECT: settings_open("Spotify"); break;
   case H_FOLDERS: settings_open("Music folders"); break;
   case H_SONG_OUT:
-    if (f && f->rows && h.n < (int)f->rows->count) stream_remove_songs(core, f->id, &f->rows->rows[h.n].key, 1);
+    if (f && f->rows && h.n < (int)f->rows->count) take_out(f->id, &f->rows->rows[h.n].key, 1);
     break;
   case H_DONE:
     if (f) f->editing = false;
+    break;
+  case H_UNDO:
+    said_at = on.now - 60;
+    stream_undo(core, undone, NULL);
     break;
   case H_BACK: page_back(); break;
   case H_TOP: page_top(); break;
@@ -615,6 +640,7 @@ static void secondary(float x, float y) {
 
 static bool key(int k, bool command) {
   if (!core) return false;
+  if (command && k == 'z') return stream_undo(core, undone, NULL), true;
   if (command) return az_menu_is_open() || choices_open() || player_is_open() ? false : edit_key(page_keyed(), k);
   if (k == 127 && !az_typing()) return page_is_open() && !player_is_open() && edit_key(page_keyed(), k);
   if (k == 27) {

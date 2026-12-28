@@ -53,7 +53,7 @@ typedef struct {
   int64_t began;
   bool counted;
   bool scrobbled;
-  bool prepared;
+  uint32_t prepared;  // the key of the next song, once it was fetched; another may take its place
 } Heard;
 
 // What the decoder is to do next.
@@ -1297,7 +1297,7 @@ typedef struct {
 // Answers the next song, held, once it's time to fetch it.
 static const StreamTrack *look_ahead(StreamPlaying *playing, const Segment *segment, uint64_t *due) {
   Heard *heard = &playing->heard;
-  if (!segment || heard->prepared) return NULL;
+  if (!segment || playing->queue.repeat) return NULL;
   uint64_t length = queue_current(&playing->queue)->track->duration_ms;
   uint64_t at = segment->ms + heard->here;
   uint64_t left = length > at ? length - at : 0;
@@ -1305,9 +1305,10 @@ static const StreamTrack *look_ahead(StreamPlaying *playing, const Segment *segm
     sooner(due, (left - PREPARE_MS) * output_rate(&playing->output) / 1000);
     return NULL;
   }
-  heard->prepared = true;
-  const Entry *next = playing->queue.repeat ? NULL : queue_entry(&playing->queue, queue_after(&playing->queue, playing->queue.current));
-  return next ? aza_snap_hold(next->track) : NULL;
+  const Entry *next = queue_entry(&playing->queue, queue_after(&playing->queue, playing->queue.current));
+  if (!next || next->key == heard->prepared) return NULL;
+  heard->prepared = next->key;
+  return aza_snap_hold(next->track);
 }
 
 // The queue ran out, and all of it was heard.

@@ -57,6 +57,18 @@ static void a_playlist_is_made_and_edited(void) {
   SHELF(d, STREAM_PLAYLISTS, "New");
   SONGS(d, stream_songs_of(list), "");
   CHECK(!page_of(d, list));
+  // And back, one step after another.
+  static const struct { const char *said; const char *songs; } BACK[] = {
+      {"“Later” is back", "Kettle|Sunrise|Tunnel|Dew"}, {"Named “Late” again", "Kettle|Sunrise|Tunnel|Dew"}, {"Moved back", "Sunrise|Tunnel|Dew|Kettle"},
+      {"2 songs taken out again", "Sunrise|Tunnel"},     {"1 song is back", "Tunnel|Sunrise|Tunnel"},
+  };
+  for (size_t i = 0; i < sizeof BACK / sizeof *BACK; i++) {
+    Got back = GOT(d, stream_undo(d->core, got_it, &got));
+    CHECK_STR(aza_str(back.text), BACK[i].said);
+    SONGS(d, stream_songs_of(list), BACK[i].songs);
+  }
+  SHELF(d, STREAM_PLAYLISTS, "New|Late");
+  CHECK_STR(aza_str(GOT(d, stream_undo(d->core, got_it, &got)).message), "Nothing to undo");
   device_free(d);
 }
 

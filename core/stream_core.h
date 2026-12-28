@@ -130,7 +130,7 @@ typedef struct {
   const char *message;  // "" when it went well
   const StreamItem *_Nullable item;    // a playlist made or imported; a thing looked up
   const StreamTrack *_Nullable track;  // a song looked up
-  const char *_Nullable text;          // a file's path
+  const char *_Nullable text;          // a file's path; what was undone
 } StreamAnswer;
 
 typedef void (*StreamDone)(void *_Nullable context, const StreamAnswer *answer);
@@ -368,6 +368,7 @@ typedef struct {
   StreamItems artists;  // played lately on any device, newest first
   StreamItems albums;
   StreamItems songs;
+  StreamItems fresh;  // of the last weeks, by artists you follow, that you haven't opened: newest first, with the artist's name as subtitle
 } StreamHome;
 
 const StreamHome *_Nullable stream_home(const StreamCore *core);  // a snapshot
@@ -536,6 +537,9 @@ void stream_rename_playlist(StreamCore *core, StreamId playlist, const char *nam
 void stream_delete_playlist(StreamCore *core, StreamId playlist);
 // By the keys of their rows.
 void stream_remove_songs(StreamCore *core, StreamId playlist, const StreamId *keys, uint32_t count);
+// Takes the last of these edits back: songs added, removed or moved, a playlist deleted or renamed. The answer's `text`
+// says what came of it.
+StreamTicket stream_undo(StreamCore *core, StreamDone _Nullable done, void *_Nullable context);
 void stream_move_song(StreamCore *core, StreamId playlist, StreamId key, StreamId before);  // before 0: to the end
 // Keeps it on a service too, or stops; the copy there stays, as yours.
 void stream_set_copy_on(StreamCore *core, StreamId playlist, StreamSource service, bool on);

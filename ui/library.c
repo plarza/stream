@@ -299,12 +299,19 @@ StreamList picked_songs(Feed *f, int i) {
   one = t ? t->id : 0;
   return stream_these(&one, t != NULL);
 }
+void take_out(StreamId playlist, const StreamId *keys, uint32_t n) {
+  char what[48];
+  if (!n) return;
+  snprintf(what, sizeof what, n == 1 ? "Removed 1 song" : "Removed %u songs", n);
+  stream_remove_songs(core, playlist, keys, n);
+  say_undo(what);
+}
 void take_out_picked(Feed *f, int i) {
   if (!f->page || !f->page->yours || !f->rows) return;
   if (row_picked(f, i) || (i < 0 && f->picked_n)) {
     uint32_t n = gather(f, true);
-    stream_remove_songs(core, f->id, chosen_ids, n);
-  } else if (i >= 0 && i < (int)f->rows->count) stream_remove_songs(core, f->id, &f->rows->rows[i].key, 1);
+    take_out(f->id, chosen_ids, n);
+  } else if (i >= 0 && i < (int)f->rows->count) take_out(f->id, &f->rows->rows[i].key, 1);
   picked_clear(f);
 }
 
@@ -591,9 +598,9 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   }
 }
 
-// ---- the shelf: pinned, then played lately, then every playlist and album, once each
+// ---- the shelf: pinned, then what those you follow just brought out, then played lately, then every playlist and album, once each
 
-enum { MOST = SHELF, NEWEST = 4 };
+enum { MOST = SHELF, NEWEST = 4, FRESH = 8 };
 static StreamShelf *playlists, *albums, *uploads;
 static const StreamItems *lists[3];
 static const StreamHome *home;
@@ -630,6 +637,12 @@ static void add(const StreamItem *it) {
   if (count == MOST || *at) return;
   all[count++] = *it;
   *at = count;
+}
+
+bool shelf_is_new(int n) {
+  for (uint32_t i = 0; home && i < home->fresh.count; i++)
+    if (n < count && home->fresh.items[i].id == all[n].id) return true;
+  return false;
 }
 
 static void look_at(StreamShelf *s, int i, bool *changed) {
@@ -669,6 +682,7 @@ void library_frame(bool hidden) {
   memset(places, 0, sizeof places);
   if (home) {
     for (uint32_t i = 0; i < home->pins.count; i++) add(home->pins.items + i);
+    for (uint32_t i = 0; i < home->fresh.count && i < FRESH; i++) add(home->fresh.items + i);
     for (uint32_t i = 0; i < home->recents.count; i++)
       if (home->recents.items[i].kind == STREAM_ALBUM || home->recents.items[i].kind == STREAM_PLAYLIST) add(home->recents.items + i);
   }

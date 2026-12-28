@@ -610,6 +610,36 @@ static StreamItems heard_of(Homing *h, StreamKind kind) {
   return settle(h->arena, &some);
 }
 
+static bool has_id(const StreamItemList *items, StreamId id) {
+  for (size_t i = 0; i < items->count; i++) {
+    if (items->items[i].id == id) return true;
+  }
+  return false;
+}
+
+// What the artists you follow brought out lately, as their pages said last. Opened once, it's among the recents.
+static StreamItems read_fresh(Homing *h, AzaWatch *watch) {
+  enum { DAYS = 32, MOST = 32 };
+  static const char SQL[] =
+      "SELECT r.value, a.name FROM artists a JOIN pages p ON p.id = a.id, json_each(json_extract(p.json, '$.releases')) r\n"
+      "WHERE a.saved = 1 AND a.source = 1 AND r.value ->> 'date' BETWEEN date('now', 'localtime', ?1) AND date('now', 'localtime') AND r.value ->> 'kind' <> 'Compilation'\n"
+      "  AND NOT EXISTS (SELECT 1 FROM recents WHERE id = r.value ->> '$.item.id') AND NOT EXISTS (SELECT 1 FROM albums WHERE saved = 1 AND id = r.value ->> '$.item.id')\n"
+      "ORDER BY r.value ->> 'date' DESC, a.k_name, r.key";
+  StreamItemList fresh = {0};
+  if (!is_shown(h, STREAM_SPOTIFY)) return settle(h->arena, &fresh);
+  hear_of(watch, h->db, SQL);
+  char since[16];
+  snprintf(since, sizeof since, "-%d days", DAYS);
+  AzaQuery *query = aza_query_values(h->db, SQL, STREAM_VALUES(v_text(since)));
+  while (aza_next(query)) {
+    StreamRelease release;
+    if (fresh.count == MOST || !stream_read_release(h->arena, aza_json_read(h->arena, aza_col_str(query, 0), NULL), &release) || has_id(&fresh, release.item.id)) continue;
+    release.item.subtitle = aza_put_text(h->arena, aza_col_str(query, 1));
+    AZA_PUSH(&fresh, release.item);
+  }
+  return settle(h->arena, &fresh);
+}
+
 const StreamHomeHeld *stream_read_home(AzaDb *db, const char *device, uint32_t off, AzaWatch *watch) {
   Homing h = {.db = db, .off = off};
   StreamIds pinned = {0};
@@ -642,6 +672,7 @@ const StreamHomeHeld *stream_read_home(AzaDb *db, const char *device, uint32_t o
   home->artists = heard_of(&h, STREAM_ARTIST);
   home->albums = heard_of(&h, STREAM_ALBUM);
   home->songs = heard_of(&h, STREAM_TRACK);
+  home->fresh = read_fresh(&h, watch);
   if (home->recents.count > 24) home->recents.count = 24;
   free(h.all.items);
   free(h.asked.items);
@@ -654,7 +685,7 @@ bool stream_same_home(const StreamHomeHeld *x, const StreamHomeHeld *y) {
   const StreamHome *a = &x->shown;
   const StreamHome *b = &y->shown;
   return stream_same_items(&a->pins, &b->pins) && stream_same_items(&a->recents, &b->recents) && stream_same_items(&a->artists, &b->artists) &&
-         stream_same_items(&a->albums, &b->albums) && stream_same_items(&a->songs, &b->songs);
+         stream_same_items(&a->albums, &b->albums) && stream_same_items(&a->songs, &b->songs) && stream_same_items(&a->fresh, &b->fresh);
 }
 
 // ---- what a page said last ------------------------------------------------------------------------

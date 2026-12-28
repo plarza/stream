@@ -78,12 +78,23 @@ static void beat(float x, float y, float r, StreamId id) {    // a small round b
   az_icon(now ? AZ_PAUSE : AZ_PLAY, x + (now ? 0 : r * .06f), y, r * .92f, BLACK);
 }
 
+// The round sticker a new record comes with.
+static void sticker(Vec2 at, float size, float alpha) {
+  float r = clampf(size * .145f, 11, 25);
+  az_shadow((Rect){at.x - r, at.y - r + 1.5f, r * 2, r * 2}, r, 5, fade(BLACK, .40f * alpha));
+  az_fill((Rect){at.x - r, at.y - r, r * 2, r * 2}, r, fade(WHITE, alpha));
+  az_text(at.x, at.y + r * .245f, "New", in_middle((TextStyle){.size = r * .70f, .weight = 760, .color = fade(BLACK, alpha)}));
+}
+
 void wall_draw(float leaving, StreamId hole) {
   int n;
   const StreamItem *all = shelf(&n);
   float back = -340 * leaving, t = columns.at - floorf(columns.at), size = place(0).size;
   bool still = leaving < .01f;
-  int scene = az_scene_begin(on.w, on.h, room(on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100));
+  float distance = on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100;
+  struct { Vec2 at; float size, light; } stickers[16];
+  int new_ = 0;
+  int scene = az_scene_begin(on.w, on.h, room(distance));
   for (int i = 0; i < n; i++) {
     Spot s = wall_spot(i);
     if (s.y > on.h + s.size * 1.6f) break;
@@ -92,12 +103,15 @@ void wall_draw(float leaving, StreamId hole) {
       cover_soon(art_of(all + i), s.size);
       continue;
     }
-    if (all[i].kind != STREAM_ARTIST) stand(all + i, stands(i, s, back, t), s.size, (1 - (on.wide ? .30f : .62f) * away_at(s.y)) * (i == pressed_at ? 1 - .30f * press.at : 1));
+    float light = (1 - (on.wide ? .30f : .62f) * away_at(s.y)) * (i == pressed_at ? 1 - .30f * press.at : 1);
+    int front = all[i].kind == STREAM_ARTIST ? -1 : stand(all + i, stands(i, s, back, t), s.size, light).front;
+    if (front >= 0 && new_ < 16 && shelf_is_new(i)) stickers[new_++] = (typeof(*stickers)){seen_at(front, s.size * .345f, s.size * .345f, distance), s.size, light};
     if (still) az_hot((Rect){s.x - s.size / 2 - 4, s.y - s.size / 2 - 4, s.size + 8, s.size + 8}, H_ITEM, i, kept(all[i].title));
   }
   az_scene_end();
   float here = 1 - ease(leaving, .05f, .9f);
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, here);
+  for (int i = 0; i < new_ && here > 0; i++) sticker(stickers[i].at, stickers[i].size, here * stickers[i].light);
   for (int i = 0; i < n && here > 0; i++) {                   // an artist isn't a record: only a picture of them, and flat
     if (all[i].kind != STREAM_ARTIST || all[i].id == hole) continue;
     Spot s = wall_spot(i);

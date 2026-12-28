@@ -322,25 +322,36 @@ static bool is_here(StreamCore *core, StreamId id) {
   return its.shown;
 }
 
-// Fetches the pages in the library that were never here, one after another and slowly enough that what's asked for
-// on screen goes first: opened, each is there, with a network or without.
+static bool fetch(StreamCore *core, StreamId id, bool again, AzaCancel *cancel, AzaError *error);
+
+// One of the pages nobody asked for yet, unless there's no going on. Slowly enough that what's asked for on screen goes first.
+static bool fetch_one_ahead(StreamCore *core, StreamId id, bool again, AzaCancel *cancel) {
+  StreamWeb *web = stream_web_held(core);
+  if (web) stream_web_drop(web);
+  if (!web || atomic_load(&core->metered) || aza_cancelled(cancel)) return false;
+  AzaError why = {0};
+  bool good = fetch(core, id, again, cancel, &why);
+  // A service that has had enough says so to everything: the rest waits for the next time.
+  if (!good && (why.problem == AZA_NO_NETWORK || strstr(why.message, "rate limiting"))) return false;
+  // An artist's page asks for all their releases, ten at a time.
+  aza_sleep(cancel, stream_kind_of(id) == STREAM_ARTIST && !again ? 4096 : 1024);
+  return true;
+}
+
+// Has the artists you follow brought anything out? Asked once a day. Then fetches the pages in the library that were
+// never here, one after another: opened, each is there, with a network or without.
 static bool fetch_ahead(StreamAsk *ask, AzaError *error) {
   (void)error;
+  enum { NEWS_S = 1 << 16 };
   StreamCore *core = ask->core;
+  StreamIds artists = {0};
   StreamIds pages = {0};
-  stream_library_read(core->lib, read_ahead, &pages);
-  for (size_t i = 0; i < pages.count && !aza_cancelled(ask->cancel); i++) {
-    StreamWeb *web = stream_web_held(core);
-    if (web) stream_web_drop(web);
-    if (!web || atomic_load(&core->metered)) break;
-    if (is_here(core, pages.items[i])) continue;
-    AzaError why = {0};
-    bool good = stream_fetch_page(core, pages.items[i], ask->cancel, &why);
-    // A service that has had enough says so to everything: the rest waits for the next time.
-    if (!good && (why.problem == AZA_NO_NETWORK || strstr(why.message, "rate limiting"))) break;
-    // An artist's page asks for all their releases, ten at a time.
-    aza_sleep(ask->cancel, stream_kind_of(pages.items[i]) == STREAM_ARTIST ? 4096 : 1024);
-  }
+  stream_library_old_artists(core->lib, stream_now() - NEWS_S, &artists);
+  bool on = true;
+  for (size_t i = 0; on && i < artists.count; i++) on = fetch_one_ahead(core, artists.items[i], is_here(core, artists.items[i]), ask->cancel);
+  if (on) stream_library_read(core->lib, read_ahead, &pages);
+  for (size_t i = 0; on && i < pages.count; i++) on = is_here(core, pages.items[i]) || fetch_one_ahead(core, pages.items[i], false, ask->cancel);
+  free(artists.items);
   free(pages.items);
   atomic_store(&core->ahead, false);
   return true;
@@ -380,6 +391,7 @@ typedef struct {
   AzaArena *arena;
   AzaCancel *cancel;
   AzaError *error;
+  bool again;  // only for what's new
 } Fetch;
 
 // The songs of a list from the Web API, into the library.
@@ -658,7 +670,14 @@ static bool fetch_artist(Fetch *f) {
   AskArtist ask = {.f = f, .web = stream_web_held(f->core), .session = session_for_page(f)};
   AllReleases all = {.f = f, .web = ask.web};
   bool good = ask.session || ask.web || stream_fail_signed_out(f->error);
-  if (good) {
+  StreamKeptPage last = {0};
+  if (f->again && ask.session) {
+    // The query has the newest; what came before is known.
+    if (stream_read_kept(&all.arena, aza_str(stream_library_page(f->core->lib, &all.arena, f->id)), &last)) all.releases = last.releases, last.releases = (typeof(last.releases)){0};
+    stream_free_kept(&last);
+    ask_overview(&ask);
+    good = ask.answer && artist_from_overview(f, ask.answer, &all);
+  } else if (good) {
     aza_together(f->core->pool, (AzaWork[]){ask_releases, ask.session ? ask_overview : ask_artist}, (void *[]){&all, &ask}, 2);
     good = ask.answer && (ask.session ? artist_from_overview(f, ask.answer, &all) : artist_from_web(f, ask.answer, &all));
   }
@@ -812,9 +831,9 @@ static bool fetch_cloud_playlist(Fetch *f, uint64_t n) {
 }
 
 // Brings a page up to date from its service. A page that's only here needs nothing.
-bool stream_fetch_page(StreamCore *core, StreamId id, AzaCancel *cancel, AzaError *error) {
+static bool fetch(StreamCore *core, StreamId id, bool again, AzaCancel *cancel, AzaError *error) {
   AzaArena arena = {0};
-  Fetch f = {.core = core, .id = id, .arena = &arena, .cancel = cancel, .error = error};
+  Fetch f = {.core = core, .id = id, .again = again, .arena = &arena, .cancel = cancel, .error = error};
   StreamSource source = stream_source_of(id);
   StreamKind kind = stream_kind_of(id);
   bool good = true;
@@ -834,6 +853,10 @@ bool stream_fetch_page(StreamCore *core, StreamId id, AzaCancel *cancel, AzaErro
   }
   aza_arena_free(&arena);
   return good;
+}
+
+bool stream_fetch_page(StreamCore *core, StreamId id, AzaCancel *cancel, AzaError *error) {
+  return fetch(core, id, false, cancel, error);
 }
 
 // ---- saving ---------------------------------------------------------------------------------------
@@ -868,6 +891,8 @@ static bool save(StreamAsk *ask, AzaError *error) {
   if (!web) return false;
   bool good = save_there(core, web, its, ask->cancel, error);
   stream_web_drop(web);
+  // Followed from a list, their page may never have been here.
+  if (good && its->on && stream_kind_of(its->id) == STREAM_ARTIST) start_ahead(core);
   return good;
 }
 

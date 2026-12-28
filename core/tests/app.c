@@ -709,6 +709,59 @@ static void an_album_only_a_song_mentions(void) {
   aza_remove_tree(path);
 }
 
+static bool read_new(AzaDb *db, void *context) {
+  const StreamHomeHeld *home = stream_read_home(db, DEVICE, 0, NULL);
+  AzaBuf *said = context;
+  aza_clear(said);
+  for (uint32_t i = 0; i < home->shown.fresh.count; i++) aza_add_format(said, "%s by %s,", home->shown.fresh.items[i].title, home->shown.fresh.items[i].subtitle);
+  aza_snap_drop(home);
+  return true;
+}
+
+// What an artist you follow brought out these weeks, until it's opened, and nothing that is still to come.
+static void what_is_new_by_those_you_follow(void) {
+  char path[32];
+  AzaError error = {0};
+  AzaArena arena = {0};
+  AzaBuf page = {0};
+  AzaBuf said = {0};
+  StreamLibrary *lib = new_library(path, &error);
+  static const char *const names[] = {"Tomorrow", "Today", "Lately", "Long ago", "The best of"};
+  static const int ago[] = {-1, 0, 20, 40, 3};
+  aza_add_text(&page, "{\"songs\":[],\"detail\":\"\",\"releases\":[");
+  for (int i = 0; i < 5; i++) {
+    time_t then = time(NULL) - ago[i] * 86400;
+    struct tm day;
+    char date[16];
+    strftime(date, sizeof date, "%Y-%m-%d", localtime_r(&then, &day));
+    aza_add_format(&page, "%s{\"item\":{\"id\":\"spotify:album:%d\",\"kind\":\"Album\",\"source\":\"Spotify\",\"title\":\"%s\",\"subtitle\":\"2026\",\"art\":null,\"downloaded\":false},\"kind\":\"%s\",\"date\":\"%s\"}",
+                   i ? "," : "", i, names[i], i == 4 ? "Compilation" : "Album", date);
+  }
+  aza_add_text(&page, "]}");
+  StreamId who = stream_id("spotify:artist:a");
+  stream_library_put_artist(lib, &(StreamItem){.id = who, .kind = STREAM_ARTIST, .source = STREAM_SPOTIFY, .title = "Someone", .subtitle = "Artist"}, STREAM_AS_IT_WAS);
+  stream_library_set_page(lib, who, aza_all(&page));
+  stream_library_read(lib, read_new, &said);
+  CHECK_STR(aza_all(&said), "");
+  stream_library_set_saved(lib, who, true);
+  stream_library_read(lib, read_new, &said);
+  CHECK_STR(aza_all(&said), "Today by Someone,Lately by Someone,");
+  stream_library_add_recent(lib, &(StreamItem){.id = stream_id("spotify:album:1"), .kind = STREAM_ALBUM, .source = STREAM_SPOTIFY, .title = "Today", .subtitle = ""});
+  stream_library_read(lib, read_new, &said);
+  CHECK_STR(aza_all(&said), "Lately by Someone,");
+  StreamIds old = {0};
+  stream_library_old_artists(lib, stream_now() - 60, &old);
+  CHECK_INT(old.count, 0);
+  stream_library_old_artists(lib, stream_now() + 60, &old);
+  CHECK_INT(old.count, 1);
+  free(old.items);
+  aza_free(&page);
+  aza_free(&said);
+  aza_arena_free(&arena);
+  stream_library_close(lib);
+  aza_remove_tree(path);
+}
+
 typedef struct {
   int songs;
 } Filling;
@@ -815,6 +868,7 @@ int main(void) {
   RUN(pages_that_are_damaged);
   RUN(what_your_lists_hold_is_kept_up);
   RUN(an_album_only_a_song_mentions);
+  RUN(what_is_new_by_those_you_follow);
   RUN(every_keystroke);
   return DONE();
 }

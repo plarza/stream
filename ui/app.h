@@ -66,6 +66,7 @@ void cover_again(const char *art);                            // it is another p
 Room room(float distance);
 int sleeve(const char *art, Pose p, float size, float light);
 typedef struct { int front; float size; } Stood;              // the body in front, and how big it is
+Vec2 seen_at(int body, float x, float y, float distance);
 Stood stand(const StreamItem *it, Pose p, float size, float light);   // a playlist is a stack: what was added last looks out behind it
 const char *who(const StreamTrack *t);                        // who it is by; "" where nobody knows
 const char *art_of_song(const StreamTrack *t);
@@ -101,7 +102,7 @@ void scroll_wheel(Scroll *s, AzWheel how, float dy, float end);
 enum {
   H_NONE, H_ITEM, H_ITEM_PLAY, H_FOUND, H_RELEASE, H_ROW, H_ROW_MORE, H_SEARCH, H_CLEAR, H_ME, H_SHORTCUT,
   H_BAR, H_SCRUB, H_TOGGLE, H_NEXT, H_PREVIOUS, H_SHUFFLE, H_REPEAT, H_LYRICS, H_QUEUE, H_ADD, H_WHO, H_COVER, H_LINE, H_VOLUME,
-  H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_BACK, H_CLOSE, H_CHOICE, H_AWAY,
+  H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_BACK, H_CLOSE, H_CHOICE, H_AWAY, H_UNDO,
   H_CONNECT, H_FOLDERS, H_SONG_GRIP, H_SONG_OUT, H_DONE,
   H_ROW_NEXT, H_SEE_COVER, H_COVER_AWAY, H_PILL, H_FIND, H_FIND_END, H_BIO, H_AGAIN, H_STOP_DOWNLOADS, H_FORGET, H_FORGET_ALL, H_PROBLEM,
   H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP,
@@ -211,6 +212,7 @@ void library_frame(bool hidden);
 void library_close(void);
 bool library_known(void);                                     // it was read, even if it is empty
 int shelf_place(StreamId id);                                 // -1: not there
+bool shelf_is_new(int n);                                    // a release of these weeks that was not opened yet
 
 // ---- screens
 typedef struct { float x, y, size, yaw, pitch; } Spot;        // where a cover stands on the screen
@@ -360,6 +362,8 @@ void settings_typed(const char *id, const char *text, bool done);
 void name_playlist(StreamId rename, const StreamList *songs, bool import);
 
 bool hold(AzHot h);                                           // the choices for what a finger rests on
+void say_undo(const char *text);                              // with a button that takes it back
+void take_out(StreamId playlist, const StreamId *keys, uint32_t n);
 void say(const char *text);                                   // for a moment, near the foot
 void answered(void *context, const StreamAnswer *a);          // a `done` that says what went wrong
 void open_album_of(const StreamTrack *t);

@@ -731,6 +731,9 @@ static void a_song_counts_once_enough_of_it_was_heard(void) {
   }
   UNTIL(said(fake, "c"));
   CHECK_INT(atomic_load(&fake->prepared), 1);
+  // Another song takes the next one's place: it is fetched too.
+  stream_playing_play_next(fake->playing, all, 1);
+  UNTIL(atomic_load(&fake->prepared) == 2);
   free(ear.items);
   let_go(all, 2);
   fake_free(fake);

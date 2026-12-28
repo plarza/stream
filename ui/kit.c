@@ -308,6 +308,14 @@ static Vec3 beside(const Body *b, float x, float y, float z) {   // a place told
   return (Vec3){b->x.w + b->x.x * x + b->y.x * y + b->z.x * z, b->y.w + b->x.y * x + b->y.y * y + b->z.y * z, b->z.w + b->x.z * x + b->y.z * y + b->z.z * z};
 }
 
+// Where such a place is on the screen, seen from `distance`.
+Vec2 seen_at(int body, float x, float y, float distance) {
+  const Body *b = az_body_at(body);
+  Vec3 at = beside(b, x, y, b->half.z);
+  float k = distance / (distance - at.z);
+  return (Vec2){on.w / 2 + at.x * k, on.h / 2 - at.y * k};
+}
+
 // Without a picture of its own a thing is a sleeve of plain card; an album's has its name printed on it, and an empty playlist's has nothing in it.
 const char *art_of(const StreamItem *it) {
   if (it->art && *it->art) return it->art;

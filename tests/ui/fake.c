@@ -107,12 +107,14 @@ static StreamItem home_items[40];
 const StreamHome *stream_home(const StreamCore *c) {
   static StreamHome h;
   (void)c;
+  static StreamItem fresh[2];
+  fresh[0] = album_items[5], fresh[1] = album_items[1];
   int n = 0;
   if (fake_playlists < 0) return h = (StreamHome){}, SNAP(&h);
   home_items[n++] = playlist_items[1];
   home_items[n++] = album_items[9];
   for (int i = 0; i < 12; i++) home_items[n++] = i % 3 == 2 && i / 3 < fake_playlists ? playlist_items[i / 3] : album_items[(i * 7 + 2) % ALBUMS];
-  h = (StreamHome){.pins = {2, home_items}, .recents = {12, home_items + 2}};
+  h = (StreamHome){.pins = {2, home_items}, .recents = {12, home_items + 2}, .fresh = {2, fresh}};
   return SNAP(&h);
 }
 void stream_set_pinned(StreamCore *c, const StreamItem *i, bool on) { (void)c, (void)i, (void)on, gen++; }
@@ -407,6 +409,7 @@ ANSWERS(stream_lastfm_sign_in, StreamCore *c)
 void stream_move_song(StreamCore *c, StreamId p, StreamId k, StreamId b) { fake_moved = k, fake_before = b; }
 void stream_rename_playlist(StreamCore *c, StreamId p, const char *n) {}
 void stream_delete_playlist(StreamCore *c, StreamId p) {}
+StreamTicket stream_undo(StreamCore *c, StreamDone done, void *x) { return (void)c, done(x, &(StreamAnswer){.message = "", .text = "1 song is back"}), 1; }
 void stream_remove_songs(StreamCore *c, StreamId p, const StreamId *k, uint32_t n) { fake_removed += n; }
 void stream_remove_download(StreamCore *c, StreamList l) { fake_note("undownload"); }
 void stream_stop_download(StreamCore *c, StreamList l) { fake_note("stop"); }

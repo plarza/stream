@@ -45,10 +45,27 @@ typedef struct {
   bool busy;
 } Kept;
 
+// An edit, as what takes it back. Texts are in its arena.
+typedef enum { TOOK_OUT, DELETED, PUT_IN, MOVED, NAMED } Edited;
+typedef struct {
+  const char *id;
+  AzaStr position;  // of one that went; else empty
+  AzaStr song;
+} Row;
+typedef struct {
+  AzaArena arena;
+  Edited what;
+  const char *playlist;
+  AZA_LIST(Row) rows;  // of `entries`
+  const char *before;           // the place it had, or the name
+  bool pinned;
+} Step;
+
 struct StreamCopying {
   pthread_mutex_t lock;
   pthread_cond_t turn;
   AZA_LIST(Kept *) all;
+  AZA_LIST(Step *) steps;  // the latest last
 };
 
 static const StreamSource SERVICES[] = {STREAM_SPOTIFY, STREAM_SOUNDCLOUD};
@@ -67,7 +84,51 @@ StreamCopying *stream_copying_new(void) {
   return copying;
 }
 
+static Step *step_new(Edited what, const char *playlist) {
+  Step *step = AZA_NEW(Step);
+  step->what = what;
+  step->playlist = aza_put_text(&step->arena, aza_str(playlist));
+  return step;
+}
+
+static void step_free(Step *step) {
+  if (!step) return;
+  free(step->rows.items);
+  aza_arena_free(&step->arena);
+  free(step);
+}
+
+static void step_row(Step *step, AzaStr id) {
+  AZA_PUSH(&step->rows, (Row){.id = aza_put_text(&step->arena, id)});
+}
+
+// A row that's about to go, with what it holds.
+static void step_gone(Step *step, AzaDb *db, AzaStr id) {
+  AzaQuery *query = SQL_ASK(db, "SELECT position, song FROM entries WHERE id = ?1", v_str(id));
+  if (!aza_next(query)) return;
+  step_row(step, id);
+  step->rows.items[step->rows.count - 1].position = aza_put_str(&step->arena, aza_col_str(query, 0));
+  step->rows.items[step->rows.count - 1].song = aza_put_str(&step->arena, aza_col_str(query, 1));
+  aza_done(query);
+}
+
+// Done: it can be taken back from now on. As long as there are not many after it.
+static void step_keep(StreamCopying *copying, Step *step) {
+  enum { MOST = 64 };
+  Step *first = NULL;
+  pthread_mutex_lock(&copying->lock);
+  if (copying->steps.count == MOST) {
+    first = copying->steps.items[0];
+    memmove(copying->steps.items, copying->steps.items + 1, --copying->steps.count * sizeof *copying->steps.items);
+  }
+  AZA_PUSH(&copying->steps, step);
+  pthread_mutex_unlock(&copying->lock);
+  step_free(first);
+}
+
 void stream_copying_free(StreamCopying *copying) {
+  for (size_t i = 0; i < copying->steps.count; i++) step_free(copying->steps.items[i]);
+  free(copying->steps.items);
   for (size_t i = 0; i < copying->all.count; i++) {
     for (int s = 0; s < STREAM_SOURCES; s++) free(copying->all.items[i]->problem[s]);
     free(copying->all.items[i]);
@@ -363,6 +424,7 @@ typedef struct {
   size_t gone_count;
   const char *key;
   const char *before;   // or NULL
+  Step *step;           // told what was there before; or NULL
 } Edit;
 
 static void append(AzaTx *tx, const Edit *edit) {
@@ -374,7 +436,9 @@ static void append(AzaTx *tx, const Edit *edit) {
   for (size_t i = 0; i < edit->songs.count; i++) {
     const Song *song = &edit->songs.items[i];
     AzaSet fields[] = {{"position", v_str(places[i])}, {"song", v_str(song_json(&arena, song))}};
-    aza_insert(tx, "entries", aza_put_format(&arena, "%s/%s", edit->id, song->key), fields, 2);
+    AzaStr row = aza_put_format(&arena, "%s/%s", edit->id, song->key);
+    aza_insert(tx, "entries", row, fields, 2);
+    if (edit->step) step_row(edit->step, row);
   }
   aza_arena_free(&arena);
 }
@@ -389,7 +453,11 @@ static bool write_new(AzaTx *tx, void *context) {
 
 static bool write_changes(AzaTx *tx, void *context) {
   const Edit *edit = context;
-  for (size_t i = 0; i < edit->gone_count; i++) aza_erase(tx, "entries", aza_str(edit->gone[i]));
+  if (edit->step) edit->step->rows.count = 0;  // tried again
+  for (size_t i = 0; i < edit->gone_count; i++) {
+    if (edit->step) step_gone(edit->step, aza_tx_db(tx), aza_str(edit->gone[i]));
+    aza_erase(tx, "entries", aza_str(edit->gone[i]));
+  }
   append(tx, edit);
   return aza_db_good(aza_tx_db(tx));
 }
@@ -458,9 +526,10 @@ static bool add(StreamAsk *ask, AzaError *error) {
   const Wanted *its = STREAM_WITH(Wanted, ask);
   StreamTrackList tracks = {0};
   if (!stream_songs_or_fetch(ask->core, &its->songs, &tracks, ask->cancel, error)) return false;
-  Edit edit = {.id = bare(its->playlist)};
+  Edit edit = {.id = bare(its->playlist), .step = step_new(PUT_IN, bare(its->playlist))};
   add_tracks(ask->core, &ask->arena, &tracks, &edit.songs);
   stream_library_share(ask->core->lib, write_changes, &edit);
+  step_keep(ask->core->copying, edit.step);
   free(edit.songs.items);
   stream_drop_tracks(&tracks);
   copy_soon(ask->core, its->playlist);
@@ -482,10 +551,20 @@ static StreamAsk *quiet_edit(StreamCore *core, Wanted wanted) {
   return ask;
 }
 
+static bool write_name(AzaTx *tx, void *context) {
+  const Edit *edit = context;
+  AzaStr before = aza_one_str(aza_tx_db(tx), &edit->step->arena, "SELECT name FROM playlists WHERE id = ?1", "t", edit->id);
+  edit->step->before = before.at;
+  aza_set(tx, "playlists", aza_str(edit->id), "name", v_text(edit->name));
+  return aza_db_good(aza_tx_db(tx));
+}
+
 static bool rename_it(StreamAsk *ask, AzaError *error) {
   (void)error;
   const Wanted *its = STREAM_WITH(Wanted, ask);
-  stream_library_share(ask->core->lib, write_field, &(Field){"playlists", aza_str(bare(its->playlist)), "name", v_text(its->name)});
+  Edit edit = {.id = bare(its->playlist), .name = its->name, .step = step_new(NAMED, bare(its->playlist))};
+  stream_library_share(ask->core->lib, write_name, &edit);
+  step_keep(ask->core->copying, edit.step);
   stream_shown(ask->core, its->showing);
   copy_soon(ask->core, its->playlist);
   return true;
@@ -502,7 +581,16 @@ void stream_rename_playlist(StreamCore *core, StreamId playlist, const char *nam
 }
 
 static bool write_deleted(AzaTx *tx, void *context) {
-  AzaStr id = aza_str(context);
+  Step *step = context;
+  AzaStr id = aza_str(step->playlist);
+  step->rows.count = 0;
+  StreamTexts rows = {0};
+  AzaArena arena = {0};
+  AzaQuery *query = SQL_ASK(aza_tx_db(tx), "SELECT id FROM entries WHERE id > ?1 || '/' AND id < ?1 || '0'", v_str(id));
+  while (aza_next(query)) AZA_PUSH(&rows, aza_put_str(&arena, aza_col_str(query, 0)));
+  for (size_t i = 0; i < rows.count; i++) step_gone(step, aza_tx_db(tx), rows.items[i]);
+  free(rows.items);
+  aza_arena_free(&arena);
   aza_delete(tx, "playlists", id);
   aza_clear_under(tx, "entries", id);
   return aza_db_good(aza_tx_db(tx));
@@ -511,8 +599,11 @@ static bool write_deleted(AzaTx *tx, void *context) {
 static bool delete_it(StreamAsk *ask, AzaError *error) {
   (void)error;
   const Wanted *its = STREAM_WITH(Wanted, ask);
+  Step *step = step_new(DELETED, bare(its->playlist));
+  step->pinned = stream_is_pinned(ask->core, its->playlist);
   stream_unpin(ask->core, its->playlist);
-  stream_library_share(ask->core->lib, write_deleted, (void *)bare(its->playlist));
+  stream_library_share(ask->core->lib, write_deleted, step);
+  step_keep(ask->core->copying, step);
   return true;
 }
 
@@ -524,9 +615,10 @@ void stream_delete_playlist(StreamCore *core, StreamId playlist) {
 static bool take_out(StreamAsk *ask, AzaError *error) {
   (void)error;
   const Wanted *its = STREAM_WITH(Wanted, ask);
-  Edit edit = {.id = bare(its->playlist), .gone = AZA_PUTS(&ask->arena, const char *, its->count + 1), .gone_count = its->count};
+  Edit edit = {.id = bare(its->playlist), .gone = AZA_PUTS(&ask->arena, const char *, its->count + 1), .gone_count = its->count, .step = step_new(TOOK_OUT, bare(its->playlist))};
   for (uint32_t i = 0; i < its->count; i++) edit.gone[i] = stream_text(its->keys[i]);
   stream_library_share(ask->core->lib, write_changes, &edit);
+  step_keep(ask->core->copying, edit.step);
   copy_soon(ask->core, its->playlist);
   return true;
 }
@@ -554,6 +646,10 @@ static bool write_moved(AzaTx *tx, void *context) {
     else last = place;
   }
   if (found) aza_done(query);
+  AzaStr place = aza_one_str(aza_tx_db(tx), &edit->step->arena, "SELECT position FROM entries WHERE id = ?1", "t", edit->key);
+  edit->step->rows.count = 0;
+  step_row(edit->step, aza_str(edit->key));
+  edit->step->before = place.at;
   aza_set(tx, "entries", aza_str(edit->key), "position", v_str(aza_order_between(&arena, last, after)));
   aza_arena_free(&arena);
   return aza_db_good(aza_tx_db(tx));
@@ -562,14 +658,77 @@ static bool write_moved(AzaTx *tx, void *context) {
 static bool move_it(StreamAsk *ask, AzaError *error) {
   (void)error;
   const Wanted *its = STREAM_WITH(Wanted, ask);
-  Edit edit = {.id = bare(its->playlist), .key = stream_text(its->key), .before = its->before ? stream_text(its->before) : NULL};
+  Edit edit = {.id = bare(its->playlist), .key = stream_text(its->key), .before = its->before ? stream_text(its->before) : NULL, .step = step_new(MOVED, bare(its->playlist))};
   stream_library_share(ask->core->lib, write_moved, &edit);
+  step_keep(ask->core->copying, edit.step);
   copy_soon(ask->core, its->playlist);
   return true;
 }
 
 void stream_move_song(StreamCore *core, StreamId playlist, StreamId key, StreamId before) {
   stream_ask_in_order(quiet_edit(core, (Wanted){.playlist = playlist, .key = key, .before = before}), move_it);
+}
+
+// ---- taken back -----------------------------------------------------------------------------------
+
+typedef struct {
+  const Step *step;
+  size_t count;  // songs that came back, or went
+  AzaArena arena;
+  AzaStr name;
+} Back;
+
+static bool write_back(AzaTx *tx, void *context) {
+  Back *back = context;
+  const Step *step = back->step;
+  back->count = 0;
+  if (step->what == DELETED) aza_restore(tx, "playlists", aza_str(step->playlist));
+  if (step->what == NAMED && step->before) aza_set(tx, "playlists", aza_str(step->playlist), "name", v_text(step->before));
+  for (size_t i = 0; i < step->rows.count; i++) {
+    AzaStr row = aza_str(step->rows.items[i].id);
+    if (step->what == PUT_IN) back->count += aza_erase(tx, "entries", row);
+    else if (step->what == MOVED) back->count += step->before && aza_set(tx, "entries", row, "position", v_text(step->before));
+    else back->count += aza_insert(tx, "entries", row, (AzaSet[]){{"position", v_str(step->rows.items[i].position)}, {"song", v_str(step->rows.items[i].song)}}, 2);
+  }
+  back->name = aza_one_str(aza_tx_db(tx), &back->arena, "SELECT name FROM playlists WHERE id = ?1", "t", step->playlist);
+  return aza_db_good(aza_tx_db(tx));
+}
+
+static void say_back(AzaBuf *said, const Back *back) {
+  const char *name = back->name.at ? back->name.at : "";
+  switch (back->step->what) {
+    case TOOK_OUT: aza_add_format(said, back->count == 1 ? "%zu song is back" : "%zu songs are back", back->count); break;
+    case PUT_IN: aza_add_format(said, back->count == 1 ? "%zu song taken out again" : "%zu songs taken out again", back->count); break;
+    case DELETED: aza_add_format(said, "“%s” is back", name); break;
+    case NAMED: aza_add_format(said, "Named “%s” again", name); break;
+    case MOVED: aza_add_text(said, "Moved back"); break;
+  }
+}
+
+static bool undo(StreamAsk *ask, AzaError *error) {
+  StreamCore *core = ask->core;
+  Step *step = NULL;
+  pthread_mutex_lock(&core->copying->lock);
+  if (core->copying->steps.count) step = core->copying->steps.items[--core->copying->steps.count];
+  pthread_mutex_unlock(&core->copying->lock);
+  if (!step) return aza_fail(error, AZA_FAILED, "Nothing to undo");
+  Back back = {.step = step};
+  StreamId id = stream_id_format("%s%s", PREFIX, step->playlist);
+  AzaBuf said = {0};
+  stream_library_share(core->lib, write_back, &back);
+  StreamItem item;
+  if (step->pinned && stream_library_item(core->lib, &back.arena, id, &item)) stream_pin(core, &item);
+  say_back(&said, &back);
+  ask->answer.text = aza_put_text(&ask->arena, aza_all(&said));
+  copy_soon(core, id);
+  aza_free(&said);
+  aza_arena_free(&back.arena);
+  step_free(step);
+  return true;
+}
+
+StreamTicket stream_undo(StreamCore *core, StreamDone done, void *context) {
+  return stream_ask_in_order(stream_ask_new(core, done, context, 0), undo);
 }
 
 static bool keep_copy(StreamAsk *ask, AzaError *error) {

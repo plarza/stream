@@ -1227,6 +1227,25 @@ void stream_library_set_page(StreamLibrary *lib, StreamId id, AzaStr json) {
   LIBRARY_RUN(lib, "INSERT INTO pages VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET json = excluded.json, at = excluded.at", v_id(id), v_str(json), v_int(stream_now()));
 }
 
+// The pages of artists you follow that were last read before `before`, oldest first.
+static bool read_old_artists(AzaDb *db, void *context) {
+  struct {
+    StreamIds *ids;
+    int64_t before;
+  } *its = context;
+  AzaQuery *query = aza_query(db, "SELECT a.id FROM artists a LEFT JOIN pages p ON p.id = a.id WHERE a.saved = 1 AND a.source = 1 AND coalesce(p.at, 0) < ?1 ORDER BY p.at, a.k_name", "i", its->before);
+  while (aza_next(query)) AZA_PUSH(its->ids, stream_id_str(aza_col_str(query, 0)));
+  return aza_db_good(db);
+}
+
+void stream_library_old_artists(StreamLibrary *lib, int64_t before, StreamIds *ids) {
+  struct {
+    StreamIds *ids;
+    int64_t before;
+  } its = {.ids = ids, .before = before};
+  stream_library_read(lib, read_old_artists, &its);
+}
+
 // ---- what you did here ----------------------------------------------------------------------------
 
 typedef struct {
@@ -1253,7 +1272,7 @@ static bool write_noted(AzaDb *db, void *context) {
 
 // In milliseconds: two in one second keep their order.
 void stream_library_add_recent(StreamLibrary *lib, const StreamItem *item) {
-  stream_library_write(lib, write_noted, &(Noted){NOTE("recents"), .item = item, .at = aza_now_ms(), .most = 64});
+  stream_library_write(lib, write_noted, &(Noted){NOTE("recents"), .item = item, .at = aza_now_ms(), .most = 256});
 }
 
 void stream_library_add_picked(StreamLibrary *lib, const StreamItem *item) {

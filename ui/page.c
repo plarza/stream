@@ -427,8 +427,8 @@ void head_actions(Feed *f, float x, float y, float alpha) {
     bool here = p->downloaded >= p->can_download;
     PUT(p->coming ? AZ_STOP : here ? AZ_SAVED : AZ_SAVE, H_DOWNLOAD, p->coming ? "Stop downloading" : here ? "Remove download" : "Download", here || p->coming);
   }
-  bool saves = p && !p->yours && p->item.source != STREAM_LOCAL;
-  if (saves) PUT(p->saved ? AZ_CHECK : AZ_PLUS, H_SAVE, p->saved ? "In your library" : "Add to library", p->saved);
+  bool saves = p && !p->yours && p->item.source != STREAM_LOCAL && !(artist && p->item.source != STREAM_SPOTIFY);
+  if (saves && !artist) PUT(p->saved ? AZ_CHECK : AZ_PLUS, H_SAVE, p->saved ? "In your library" : "Add to library", p->saved);
   bool finds = !album && !artist && !show;
   if (finds) PUT(AZ_SEARCH, H_FIND, "Find", *f->find != 0);
   if (p && (on.wide || !finds || !saves)) {
@@ -437,8 +437,20 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   }
   PUT(p ? AZ_MORE : AZ_SORT, H_MORE, p ? "More" : "Sort", false);
 #undef PUT
-  float room_ = text_width() - 104 - 10, step = fminf(46, (room_ - 14) / fmaxf(n - 1, 1) - 1);
-  x += 104 + 30;
+  float room_ = text_width() - 104 - 10;
+  x += 104;
+  if (saves && artist) {                                      // a word: what it does isn't to be guessed
+    const char *name = p->saved ? "Following" : "Follow";
+    float wide = az_text_width(name, type(15.5f, 620, 1)) + 40;
+    Rect r = {x + 10, y - 22, wide, 44};
+    az_fill(r, 22, fade(WHITE, (p->saved ? .10f + .08f * over(r) : .18f + .08f * over(r) + .10f * hand(H_SAVE, 0)) * alpha));
+    az_text(r.x + wide / 2, y + 5.5f, name, in_middle(type(15.5f, 620, (p->saved ? .72f : 1) * alpha)));
+    if (alpha > .5f) az_hot(r, H_SAVE, 0, name);
+    x += wide + 10;
+    room_ -= wide + 10;
+  }
+  float step = fminf(46, (room_ - 14) / fmaxf(n - 1, 1) - 1);
+  x += 30;
   for (int i = 0; i < n; i++) button(all[i].icon, x + i * step, y, 17, fade(WHITE, (all[i].lit ? 1 : .66f) * alpha), all[i].what, all[i].name);
 }
 
