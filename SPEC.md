@@ -25,7 +25,7 @@ Shared/, iOS/, macOS/   Swift: what only the system has
 ```
 
 - **C** owns everything on screen and everything known: one Metal layer, and nothing the main thread is busy with can hold up a frame.
-- **Swift** owns what only the system has: the window, the keyboard, the AVAudioSession/AVAudioEngine output, MPNowPlayingInfoCenter and
+- **Swift** owns what only the system has: the window (AppKit on the Mac, there within a tenth of a second or so), the keyboard, the AVAudioSession/AVAudioEngine output, MPNowPlayingInfoCenter and
   remote commands, App Intents (Siri/Shortcuts), Handoff (NSUserActivity), the Mac menu bar
   item, and sign-in browser sheets.
 - **Sound.** Every song is decoded by the same decoder into a lock-free ring of 2^19 stereo `f32`
@@ -34,10 +34,18 @@ Shared/, iOS/, macOS/   Swift: what only the system has
   clock sleeps until the next thing is due, so playing wakes the processor a few times a second and
   a paused player not at all. The next song is decoded right behind the last, on the frame: encoder
   padding is cut by what the file says about it (iTunSMPB, edit lists, LAME, Opus pre-skip).
+- **One song goes into the next on the beat** (`core/sound/mix.c`; Settings → Mix songs together, on until turned off). The last
+  40 s of a song are kept back while the first 40 s of the next are decoded; both are heard for their tempo, their beat to a
+  thousandth of a second, their bars and their keys. The first song's tempo is bent to the second's over eight beats (9 % at most),
+  never through a drum; the second is untouched from its first sample. The bass changes hands in the middle. What comes of it is
+  listened to before it is played: where the beats don't meet it is moved once, and else let go of. Without a beat to go by the next
+  begins while the last dies away. Never within an album that plays in order, a podcast, or a song shorter than 90 s, and only when
+  both songs are on this device whole. A queue changed at the last moment takes the mix back.
+- **What may be played next is opened before it's asked for:** the song after this one, and one the mouse rests on.
 - **Spotify is one source among others:** something that gives bytes and a gain
   (`spotify::Session`). Your own files need nothing of it, and playing goes on without it.
 - **Lists are whole snapshots.** Counted references to memory that never changes: a screen that looks at one costs an atomic load, at any length.
-- **Pictures** are the engine's: 2048, 1024 and 512 pixels, by how large they are seen, on the GPU, from the sharpest copy there is (Spotify's 2000 pixel originals, a playlist's four covers each on their own) and kept on disk.
+- **Pictures** are the engine's: 2048, 1024 and 512 pixels, by how large they are seen, on the GPU, from the sharpest copy there is (Spotify's 2000 pixel originals, a playlist's four covers each on their own) and kept on disk as the GPU reads them (ASTC 4 × 4): seen before, they are on the first frame. A window nobody sees gives its memory back.
 
 ## Spotify
 

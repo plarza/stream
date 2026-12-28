@@ -29,7 +29,7 @@ For Spotify, make an app at developer.spotify.com with the redirect URI
 1. **Find.** The [core](core/), in C, keeps one library in SQLite: Spotify, SoundCloud and your
    music folders, read in place. A song on several services plays from its best copy.
 2. **Decode.** One decoder for every source fills an eleven-second ring that the audio device
-   empties: gapless on the frame, at the quality the file has, with ReplayGain or Spotify's
+   empties: on the beat from one song into the next, gapless on the frame within an album, at the quality the file has, with ReplayGain or Spotify's
    normalization. It wakes the processor a few times a second.
 3. **Show.** [`ui/`](ui/) draws both apps in C, on the engine in aza/ui: one Metal layer, and nothing
    runs while nothing moves.
