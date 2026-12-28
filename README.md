@@ -34,7 +34,9 @@ For Spotify, make an app at developer.spotify.com with the redirect URI
    normalization. It wakes the processor a few times a second.
 3. **Show.** [`ui/`](ui/) draws both apps in C, on the engine in aza/ui: one Metal layer, and nothing
    runs while nothing moves.
-4. **Sync.** Signed in with aza, settings, pins, history, playlists and the files themselves are
+4. **Touch.** Drag through a song and hear what is under the finger; turn its record and it sounds as it is turned. The whole
+   song is listened to in some 40 milliseconds, and stands on its line and in the record's grooves.
+5. **Sync.** Signed in with aza, settings, pins, history, playlists and the files themselves are
    the same on every device, encrypted, never transcoded.
 
 What Stream leaves out, and why, is in [SPEC.md](SPEC.md).

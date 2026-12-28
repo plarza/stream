@@ -2,72 +2,88 @@
 #include "app.h"
 
 static Spring here, grown;
-static bool scrubs;
-static float scrub_to, seek_from = -1;
-static StreamId scrub_of;                                    // the song that is moved through; 0 once another plays: then the finger has nothing
-static StreamId playing_now(void) {
-  const StreamPlayer *p = stream_player(core);
-  StreamId id = p && p->track ? p->track->id : 0;
-  stream_release(p);
-  return id;
-}
+// The song in the hand. It is heard as it is moved through: `hears` is where, which goes on from under a finger that rests.
+static struct { bool on, lost; StreamGrip how; StreamId of; float to, hears; double moved; } hand;
+static float seek_from = -1;
 static double sought;
-static bool scrub_lost;
+
+static float now_plays(StreamId *id) {                        // and how many seconds it has
+  const StreamPlayer *p = stream_player(core);
+  *id = p && p->track ? p->track->id : 0;
+  float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
+  stream_release(p);
+  return total;
+}
+static void take(StreamGrip how) {
+  StreamId id;
+  float total = now_plays(&id);
+  if (total <= 0) return;
+  hand.hears = song_at();
+  hand = (typeof(hand)){.on = true, .how = how, .of = id, .to = hand.hears / total, .hears = hand.hears, .moved = on.now};
+  stream_take(core, how);
+  host.wish(UI_HELD, "1");
+}
+static void let_go(bool there) {
+  if (!hand.on) return;
+  hand.on = false;
+  stream_let_go(core, there, (uint32_t)(hand.hears * 1000));
+  host.wish(UI_HELD, "");
+  if (there) seek_from = hand.hears, sought = on.now;
+}
+// Where the hand has it now is heard, and answers where that is.
+static void hold(float total) {
+  float to = hand.to * total, hears = stream_move(core, (uint32_t)(to * 1000)) / 1000.f;
+  hand.hears = hand.how == STREAM_BY_LINE && on.now - hand.moved > .10 && hears >= to && hears < to + 60 ? fminf(hears, total) : to;
+}
 void dock_reset(void) {
-  scrubs = scrub_lost = false;
-  scrub_of = 0;
+  hand = (typeof(hand)){};
   seek_from = -1;
 }
 
 float dock_height(void) { return ((on.wide ? 76 : 70) + (on.wide ? 0 : fmaxf(on.foot - 6, 10))) * clampf(here.at, 0, 1); }
-bool scrubbing(void) { return scrubs; }
+bool scrubbing(void) { return hand.on; }
 
 float song_at(void) {
-  const StreamPlayer *p = stream_player(core);
-  float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
-  stream_release(p);
-  if (scrubs) return scrub_to * total;
+  if (hand.on) return hand.hears;
   // Where it was let go is where it is, until the core has got there.
   if (seek_from >= 0 && on.now - sought < .25) return seek_from;
   return stream_position_ms(core) / 1000.f;
 }
 
-void scrub(AzPhase phase, float x, AzHot h) {
-  const StreamPlayer *p = stream_player(core);
-  float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
-  stream_release(p);
-  if (phase == AZ_TOUCH) scrub_of = playing_now();
-  if (!scrub_of || scrub_of != playing_now()) return (void)(scrubs = false, scrub_of = 0);
-  scrub_to = clampf((x - h.r.x) / fmaxf(h.r.w, 1), 0, 1);
-  scrubs = phase < AZ_UP;
-  if (phase != AZ_UP || total <= 0) return;
-  seek_from = scrub_to * total;
-  sought = on.now;
-  stream_seek(core, (uint32_t)(seek_from * 1000));
+// Another song plays: then the finger has nothing, until it comes down again.
+static bool still_has(float *total) {
+  StreamId id;
+  *total = now_plays(&id);
+  if (hand.on && hand.of != id) let_go(false), hand.lost = true;
+  return !hand.lost && *total > 0;
 }
 
+void scrub(AzPhase phase, float x, AzHot h) {
+  float total;
+  if (phase == AZ_TOUCH) hand.lost = false, take(STREAM_BY_LINE);
+  if (!still_has(&total) || !hand.on) return;
+  float to = clampf((x - h.r.x) / fmaxf(h.r.w, 1), 0, 1);
+  if (to != hand.to) hand.to = to, hand.moved = on.now;
+  hold(total);
+  if (phase >= AZ_UP) let_go(phase == AZ_UP);
+}
+
+static void move_by(AzPhase phase, float seconds, StreamGrip how) {
+  float total;
+  if (phase == AZ_TOUCH) return (void)(hand.lost = false);
+  if (!still_has(&total)) return (void)(hand.lost = hand.lost && phase < AZ_UP);
+  if (!hand.on && phase == AZ_MOVE) take(how);
+  if (!hand.on) return;
+  if (seconds != 0) hand.to = clampf(hand.hears / total + seconds / total, 0, 1), hand.moved = on.now;   // from where it has gone on to
+  if (seconds != 0) hold(total);
+  if (phase >= AZ_UP) let_go(phase == AZ_UP);
+}
 void scrub_part(AzPhase phase, float part) {
-  const StreamPlayer *p = stream_player(core);
-  float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
-  stream_release(p);
-  scrub_by(phase, part * total);
+  StreamId id;
+  move_by(phase, part * now_plays(&id), STREAM_BY_LINE);
 }
-void scrub_by(AzPhase phase, float seconds) {
-  if (phase == AZ_TOUCH) return (void)(scrub_lost = false);
-  const StreamPlayer *p = stream_player(core);
-  float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
-  stream_release(p);
-  if (total <= 0) return;
-  if (!scrubs && phase == AZ_MOVE && !scrub_lost) scrub_to = song_at() / total, scrub_of = playing_now();
-  if (scrub_of != playing_now()) scrub_lost = true, scrubs = false;
-  if (scrub_lost) return (void)(scrub_lost = phase < AZ_UP);
-  scrubs = phase < AZ_UP;
-  scrub_to = clampf(scrub_to + seconds / total, 0, 1);
-  if (phase != AZ_UP) return;
-  seek_from = scrub_to * total;
-  sought = on.now;
-  stream_seek(core, (uint32_t)(seek_from * 1000));
-}
+void scrub_by(AzPhase phase, float seconds) { move_by(phase, seconds, STREAM_BY_LINE); }
+void scrub_turn(AzPhase phase, float seconds) { move_by(phase, seconds, STREAM_BY_RECORD); }
 
 // ---- how loud
 
@@ -97,14 +113,15 @@ bool dock_step(float dt) {
   here.to = p && p->track;
   bool playing = p && p->status == STREAM_PLAYING;
   stream_release(p);
-  if (scrubs && scrub_of != playing_now()) scrubs = false, scrub_lost = true;
-  grown.to = scrubs && !player_is_open();
+  float total;
+  if (hand.on && still_has(&total)) hold(total);
+  grown.to = hand.on && !player_is_open();
   if (on.wide && dock_height() > 0) grown.to = grown.to || (on.py > on.h - dock_height() - 10 && on.py < on.h - dock_height() + 12);
   bool moving = az_spring(&here, dt, .45f, .05f);
   moving |= az_spring(&grown, dt, .24f, 0);
   // The line moves by half a pixel at most between two of these; nothing else wakes the screen for it.
   if (playing && !player_is_open()) az_wake_in(.25f);
-  return moving || scrubs;
+  return moving || hand.on;
 }
 
 void dock_draw(float away) {
@@ -129,15 +146,23 @@ void dock_draw(float away) {
 
   // The edge.
   float total = fmaxf(t->duration_ms / 1000.f, 1), at = clampf(song_at() / total, 0, 1), thick = mix(2, 5, grown.at);
-  az_fill((Rect){0, y - thick / 2, on.w, thick}, 0, fade(WHITE, .14f));
-  az_fill((Rect){0, y - thick / 2, on.w * at, thick}, 0, WHITE);
+  float come = 0;
+  int strip = grown.at > .01f ? strip_of(t, &come) : -1;      // under the mouse the song stands up on it
+  if (strip >= 0 && come > 0) {
+    float up = grown.at * come, high = mix(thick, 44, up);
+    az_gradient((Rect){0, y - 46, on.w, 46}, 0, fade(BLACK, 0), fade(BLACK, .82f * up), 0, 1);
+    az_wave((Rect){0, y - high / 2, on.w, high}, strip, at, up, 2, hand.on ? 1 : 0, WHITE, fade(WHITE, .30f));
+  } else {
+    az_fill((Rect){0, y - thick / 2, on.w, thick}, 0, fade(WHITE, .14f));
+    az_fill((Rect){0, y - thick / 2, on.w * at, thick}, 0, WHITE);
+  }
   if (on.wide && away < .05f) az_hot((Rect){0, y - 12, on.w, 26}, H_SCRUB, 0, "Position");   // a finger moves through the song in the player
   if (grown.at > .02f) {
     char text[16];
-    float to = scrubs ? at : clampf(on.px / on.w, 0, 1), x = clampf(on.w * to, 40, on.w - 40);
+    float to = hand.on ? at : clampf(on.px / on.w, 0, 1), x = clampf(on.w * to, 40, on.w - 40);
     clock_text(text, to * total);
-    az_fill((Rect){x - 30, y - 44, 60, 28}, 14, fade(RGB(0x202023), grown.at));
-    az_text(x, y - 25, text, in_middle(numbers(type(13, 600, grown.at))));
+    az_fill((Rect){x - 30, y - 62, 60, 28}, 14, fade(RGB(0x202023), grown.at));
+    az_text(x, y - 43, text, in_middle(numbers(type(13, 600, grown.at))));
   }
 
   float s = on.wide ? 50 : 48, left = on.wide ? 20 : 14;

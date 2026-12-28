@@ -19,6 +19,7 @@ typedef enum {
   UI_ROUTE,             // where sound goes, beside "x y w h"
   UI_VOLUME,            // text: 0 to 1, to keep
   UI_SHARE,             // text: a link, to whomever; on an iPhone
+  UI_HELD,              // text: "1" while a song is in the hand and "" once it isn't: until then its sound is wanted in small pieces
 } UiWish;
 
 typedef struct {

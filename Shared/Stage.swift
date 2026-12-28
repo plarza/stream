@@ -256,6 +256,7 @@ final class Stage {
         case UI_FELT: (text == "grab" ? Haptic.grab : text == "done" ? .done : text == "no" ? .no : .tick).play()
         case UI_VOLUME: model.volume = Double(text) ?? model.volume
         case UI_ROUTE: route(text.split(separator: " ").compactMap { Double($0) })
+        case UI_HELD: model.audio.inHand = !text.isEmpty
         case UI_COPY: Clipboard.string = text
         case UI_PASTE, UI_LINK:
             // Only looked at when it is asked for, or when it may well be the link that is wanted.

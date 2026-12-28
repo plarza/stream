@@ -47,6 +47,11 @@ Shared/, iOS/, macOS/   Swift: what only the system has
 - **Every line you have heard is kept** (`core/verses/`), so that a song is found by a line of its words, also misheard or half typed.
   A word is a code of one to four bytes, a repeated line only a number, a time a few bits: about 0.8 kB a song, searched as it lies there without
   unpacking (a thousandth of a second or so for a few thousand songs). The words of your library are looked up slowly in the background: never on a network that costs.
+- **A song in the hand is heard** (`core/sound/hand.c`). Moved through along its line, what is under the finger sounds at once and goes on from there while the finger
+  rests; a record that is turned sounds as fast as it is turned, on or back. A second decoder keeps twenty seconds round the finger, and the device's thread takes its sound from
+  there. The player, History, Last.fm and your other devices hear nothing of it until it is let go of, and then it goes on without a gap. Only a song that is here whole.
+- **A song is seen whole** (`core/app/shape.c`): eight parts of it are decoded at the same time, four minutes in 26 to 48 ms on an M5, and how loud, deep and high it is
+  kept in 3 kB. It stands on its own line in the player and on the bar under the mouse, and is cut into the record: its loud parts are the bright rings.
 - **What may be played next is opened before it's asked for:** the song after this one, and one the mouse rests on.
 - **Spotify is one source among others:** something that gives bytes and a gain
   (`spotify::Session`). Your own files need nothing of it, and playing goes on without it.
@@ -240,7 +245,7 @@ said and tried again. This, `old_node.rs` and `aza-sync-import` are the only old
   Spotify's normalization data for Spotify tracks.
 - What the file has is what's played: nothing is changed but its rate, when the device's is another
   (sinc, kept running from song to song), its gain, and a limiter that only works above full scale.
-- **Mac:** the device takes 4,096 frames at a time, a dozen times a second rather than a hundred.
+- **Mac:** the device takes 4,096 frames at a time, a dozen times a second rather than a hundred; 512 while a song is in the hand.
 - A call or Siri pauses, and it goes on after if it was playing. Unplugged headphones pause, on the Mac too. “Pause” and “Resume” said to Siri do that and nothing else. Quitting the Mac app pauses first and tells the other devices, for two seconds at most. A new
   device, another rate and the system's audio starting afresh go on where it was.
 - No EQ.

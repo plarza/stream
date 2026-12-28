@@ -208,9 +208,6 @@ static bool step(float dt, double now) {
   hear_step(dt, p && p->status == STREAM_PLAYING);
   stream_release(p);
   moving = moving || on.moving || scrubbing();
-  static double lively;                                       // between two pushes of a wheel nothing moves, and it isn't over
-  if (moving || az_hand_down() || now < lively) lively = now;
-  az_calm = now - lively > .25;
   return moving || slow || on.slow;
 }
 

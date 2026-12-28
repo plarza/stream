@@ -169,7 +169,7 @@ static void shots(void) {
   settled(@"p02-wall-playing");
   app.wheel(AZ_FINGERS, 0, 130, 200, 400);
   settled(@"p03-scrolled");
-  app.wheel(AZ_FINGERS, 0, -900, 200, 400);
+  app.wheel(AZ_FINGERS, 0, -900, 200, 400), app.wheel(AZ_LIFTED, 0, 0, 200, 400);
   app.pinch(AZ_TOUCH, 1, 200, 400);
   app.pinch(AZ_UP, 3.2f, 200, 400);
   settled(@"p04-one");
@@ -217,6 +217,18 @@ static void shots(void) {
   run(.16);
   save(@"p14-player-opening");
   settled(@"p15-player");
+  {                                                           // moved through, and the finger is still there
+    look();
+    int n;
+    const AzHot *all = az_hots(&n);
+    AzRect r = {};
+    for (int i = 0; i < n; i++)
+      if (all[i].what == H_SCRUB) r = all[i].r;
+    drag(r.x + r.w * .3f, r.y + r.h / 2, r.w * .4f, 0, false);
+    settled(@"p15-player-scrubbed");
+    app.touch(AZ_GONE, 0, 0, now);
+    run(1);
+  }
   tap(42, 814);
   settled(@"p16-lyrics");
   tap(360, 814);
@@ -261,9 +273,13 @@ static void shots(void) {
   look();
   app.pointer(640, 420);
   settled(@"m02-wall-hover");
+  app.pointer(700, 900 - 76);
+  settled(@"m02-song-stands-up");
+  app.pointer(700, 400);
+  run(.5);
   app.wheel(AZ_FINGERS, 0, 330, 700, 400);
   settled(@"m03-wall-down");
-  app.wheel(AZ_FINGERS, 0, -900, 700, 400);
+  app.wheel(AZ_FINGERS, 0, -900, 700, 400); app.wheel(AZ_LIFTED, 0, 0, 700, 400);
   app.pinch(AZ_TOUCH, 1, 700, 400);
   app.pinch(AZ_UP, 1.9f, 700, 400);
   settled(@"m04-wall-near");
@@ -598,29 +614,83 @@ static int by_size(const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 static double worst_p95;
+// AREA=1: how many times over each kind of shape covers the screen, and what covers most of it.
+static void areas(AzOut o) {
+  static const char *const kinds[] = {"fill", "shadow", "image", "glyph", "glass", "scene", "edge", "wave"};
+  double all[8] = {}, clipped[8] = {}, screen = W * K * H * K;
+  int n[8] = {};
+  for (int i = 0; i < o.shape_count; i++) {
+    const Shape *s = o.shapes + i;
+    float grow = s->p.w > 0 ? s->p.w : 1, w = (s->rect.z + grow) * fabsf(s->turn.x), h = (s->rect.w + grow) * fabsf(s->turn.w);
+    float x0 = fmaxf(s->rect.x - w, 0), x1 = fminf(s->rect.x + w, W * K), y0 = fmaxf(s->rect.y - h, 0), y1 = fminf(s->rect.y + h, H * K);
+    double a = fmaxf(x1 - x0, 0) * fmaxf(y1 - y0, 0) / screen;
+    x0 = fmaxf(x0, s->clip.x), x1 = fminf(x1, s->clip.z), y0 = fmaxf(y0, s->clip.y), y1 = fminf(y1, s->clip.w);
+    double c = fmaxf(x1 - x0, 0) * fmaxf(y1 - y0, 0) / screen;
+    all[s->id[0]] += a, clipped[s->id[0]] += c, n[s->id[0]]++;
+    if (a > .2) printf("    %s %.2f, seen %.2f, alpha %.2f\n", kinds[s->id[0]], a, c, s->c0.a);
+  }
+  for (int k = 0; k < 8; k++)
+    if (n[k]) printf("  %s %d: %.2f (%.2f)", kinds[k], n[k], all[k], clipped[k]);
+  puts("");
+}
+// What a frame costs the GPU at full speed. A lone one says little: with so little to do the GPU slows its clock, by three times. So every
+// eighth is drawn again and again without a rest, and it costs what lies between the end of one and of the next.
 static void bench(const char *name, int n, void (^each)(int i)) {
-  static double gpus[1024], cpus[1024];
+  enum { BURST = 16, EVERY = 8, KINDS = 4 };
+  static const char *const kinds[KINDS] = {"scene", "shapes", "blur", "wash"};
+  static double gpus[1024], cpus[1024], of[KINDS][1024];
+  static const char *only;
+  if (!only) only = getenv("ONLY") ?: "";
   id<MTLTexture> t = target(MTLStorageModePrivate);
+  bool counts = strstr(name, only);
+  int m = 0;
   for (int i = -8; i < n; i++) @autoreleasepool {
     if (i >= 0) each(i);
     double began = CACurrentMediaTime();
     fake_now = now += 1 / 120.0;
     app.step(1 / 120.f, now);
-    id<MTLCommandBuffer> cb = [queue commandBuffer];
-    az_gpu_draw(gpu, cb, frame(), t);
-    [cb commit];
-    double cpu = (CACurrentMediaTime() - began) * 1e3;
-    [cb waitUntilCompleted];
-    if (i < 0) continue;
-    cpus[i] = cpu;
-    gpus[i] = (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
+    AzOut o = frame();
+    double cpu = CACurrentMediaTime() - began;
+    int times = i >= 0 && counts && i % EVERY == EVERY / 2 ? BURST : 1;
+    id<MTLCommandBuffer> all[BURST];
+    for (int k = 0; k < times; k++) {
+      double from = CACurrentMediaTime();
+      az_gpu_free(gpu, 1);
+      if (!k) from = CACurrentMediaTime();
+      all[k] = [queue commandBuffer];
+      az_gpu_draw(gpu, all[k], o, t);
+      [all[k] commit];
+      if (!k) cpu += CACurrentMediaTime() - from;
+    }
+    [all[times - 1] waitUntilCompleted];
+    if (counts && i == n / 5 && getenv("AREA")) printf("%s\n", name), areas(o);
+    if (i >= 0) cpus[i] = cpu * 1e3;
+    if (times == 1) continue;
+    double gaps[BURST];
+    for (int k = 1; k < BURST; k++) gaps[k - 1] = (all[k].GPUEndTime - all[k - 1].GPUEndTime) * 1e3;
+    qsort(gaps, BURST - 1, sizeof *gaps, by_size);
+    gpus[m] = gaps[BURST / 4];                                // the quicker ones: what else is on the GPU only adds
+    AzPass p[64];
+    for (int j = 0; j < KINDS; j++) of[j][m] = 0;
+    for (int j = az_gpu_passes(p, 64); j--;)
+      for (int q = 0; q < KINDS; q++)
+        if (!strcmp(p[j].name, kinds[q])) of[q][m] += p[j].vertex + p[j].fragment;
+    m++;
   }
-  qsort(gpus, n, sizeof *gpus, by_size);
+  if (!counts) return;
+  qsort(gpus, m, sizeof *gpus, by_size);
   qsort(cpus, n, sizeof *cpus, by_size);
-  worst_p95 = MAX(worst_p95, gpus[n * 95 / 100]);
-  printf("%-20s gpu %5.2f  p95 %5.2f  max %5.2f    cpu %5.2f  p95 %5.2f  max %5.2f\n", name, gpus[n / 2], gpus[n * 95 / 100], gpus[n - 1], cpus[n / 2], cpus[n * 95 / 100], cpus[n - 1]);
+  worst_p95 = MAX(worst_p95, gpus[m - 1]);
+  printf("%-22s gpu %5.2f  worst %5.2f    cpu %5.2f  p95 %5.2f  max %5.2f", name, gpus[m / 2], gpus[m - 1], cpus[n / 2], cpus[n * 95 / 100], cpus[n - 1]);
+  if (getenv("PASSES"))
+    for (int q = 0; q < KINDS; q++) {
+      qsort(of[q], m, sizeof(double), by_size);
+      printf("   %s %.2f", kinds[q], of[q][m / 2]);
+    }
+  puts("");
 }
 static void benches(void) {
+  if (getenv("PASSES")) az_gpu_watch(dev);
   printf("Mac, 3840 x 2100                                       ms\n");
   screen(true, 1920, 1050, 2);
   fake_play(9, 2, 63000);
@@ -1543,6 +1613,56 @@ static void nothing_moves_nothing_is_drawn(void) {
 
 // ---- a window, with a mouse and keys
 
+static void a_pinch_leaves_the_wall_where_it_begins(void) {
+  for (int wide = 0; wide < 2; wide++) {
+    anew(wide, wide ? 1440 : 402, wide ? 900 : 874);
+    app.wheel(AZ_FINGERS, 0, 240, 300, 400), app.wheel(AZ_LIFTED, 0, 0, 300, 400);
+    go(1);
+    app.pinch(AZ_TOUCH, 1, 300, 500);
+    for (int i = 1; i <= 16; i++) app.pinch(AZ_MOVE, 1 - i / 32.f, 300, 500), go(1 / 60.0);
+    app.pinch(AZ_UP, .5f, 300, 500);
+    go(2);
+    float gap = wall_spot(0).y - wall_spot(0).size / 2 - head_height();
+    if (gap > 60) printf("gap %.0f, scrolled %.0f, how %d\n", gap, wall_scroll()->at, wall_scroll()->how);
+    SO(gap < 60);
+  }
+  stream_set_app_preference(NULL, "coversPhone", "3"), stream_set_app_preference(NULL, "coversMac", "224");
+}
+static void a_song_is_heard_as_it_is_moved_through(void) {
+  for (int wide = 0; wide < 2; wide++) {
+    anew(wide, wide ? 1440 : 402, wide ? 900 : 874);
+    ui_player(0), go(1.5);
+    AzRect r = named("Position")->r;
+    float y = r.y + r.h / 2;
+    fake_did[0] = 0;
+    app.touch(AZ_TOUCH, r.x + r.w * .25f, y, now), moves(r.x + r.w * .25f, y, r.w / 64, 0, 32);
+    SO(scrubbing() && !*fake_did);                            // nothing is told until it is let go of
+    float at = song_at();
+    go(.5);
+    SO(scrubbing() && fabsf(song_at() - at) < 1);
+    app.touch(AZ_UP, r.x + r.w * .75f, y, now), go(.1);
+    SO(!scrubbing() && !strcmp(fake_did, "seek ") && fabsf(song_at() - at) < 2);
+    fake_did[0] = 0;                                          // taken away by the system it is where it was
+    at = song_at();
+    app.touch(AZ_TOUCH, r.x + r.w * .75f, y, now), moves(r.x + r.w * .75f, y, -r.w / 64, 0, 32);
+    app.touch(AZ_GONE, r.x + r.w * .25f, y, now), go(.1);
+    SO(!scrubbing() && !*fake_did && fabsf(song_at() - at) < 2);
+  }
+}
+static void a_record_is_turned_by_hand(void) {
+  for (int wide = 0; wide < 2; wide++) {
+    anew(wide, wide ? 1440 : 402, wide ? 900 : 874);
+    ui_player(0), go(1.5);
+    AzRect r = named("Record")->r;
+    float x = r.x + r.w * .6f, y = r.y + r.h * .3f, at = song_at();
+    fake_did[0] = 0;
+    app.touch(AZ_TOUCH, x, y, now), moves(x, y, 0, r.h * .4f / 32, 32);   // down on its right side is on with the song
+    SO(scrubbing() && player_is_open() && !*fake_did && song_at() > at + .4f && song_at() < at + 8);
+    at = song_at();
+    app.touch(AZ_UP, x, y + r.h * .4f, now), go(.1);
+    SO(!scrubbing() && !strcmp(fake_did, "seek ") && fabsf(song_at() - at) < 1);
+  }
+}
 static void window_(void) { anew(true, 1280, 800), go(.5); }
 static void click(float x, float y, int n) {
   app.pointer(x, y), run(.02), frame();
@@ -1686,7 +1806,7 @@ static void the_end_of_a_list_gives_way(void) {
   SO(fabsf(page_scroll()->at) < 1);
   app.wheel(AZ_FINGERS, -1, 0, 900, 400), run(1 / 60.0);      // a little to the side at first, and then down
   for (int i = 0; i < 10; i++) app.wheel(AZ_FINGERS, 0, 20, 900, 400), run(1 / 60.0);
-  SO(page_scroll()->at > 150 && !az_calm);
+  SO(page_scroll()->at > 150);
   app.wheel(AZ_LIFTED, 0, 0, 900, 400), app.key('H', false), go(1);
   for (int i = 0; i < 10; i++) app.wheel(AZ_FINGERS, -12, 0, 900, 400), run(1 / 60.0);   // two fingers to the right
   app.wheel(AZ_LIFTED, 0, 0, 900, 400), go(1);
@@ -1744,6 +1864,9 @@ static int check(void) {
   escape_is_one_step();
   hands();
   with_less_motion_nothing_flies();
+  a_pinch_leaves_the_wall_where_it_begins();
+  a_song_is_heard_as_it_is_moved_through();
+  a_record_is_turned_by_hand();
   two_clicks_mean_one();
   a_click_is_where_it_ends();
   a_song_is_dragged_to_its_place_and_to_the_queue();

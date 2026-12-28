@@ -1,4 +1,5 @@
 // Stream's core for the interface's tests: a made-up library, and a player that only keeps time.
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "fake.h"
@@ -175,6 +176,35 @@ void stream_seek(StreamCore *c, uint32_t ms) {fake_note("seek");
   (void)c;
   now_playing.position_ms = ms;
   played_at = fake_now;
+}
+static uint32_t in_hand;
+void stream_take(StreamCore *c, StreamGrip how) { (void)how, in_hand = stream_position_ms(c); }
+uint32_t stream_move(StreamCore *c, uint32_t ms) { return (void)c, in_hand = ms; }
+void stream_let_go(StreamCore *c, bool there, uint32_t ms) {
+  if (there) stream_seek(c, ms);
+}
+// Verses and choruses, a break, and an end that dies away: another song for each.
+const StreamShape *stream_shape(StreamCore *c, const StreamTrack *t) {
+  (void)c;
+  static StreamShape shapes[8];
+  static StreamId of[8];
+  fake_held++;
+  int k = (int)(t->id % 8);
+  StreamShape *s = shapes + k;
+  if (of[k] == t->id) return s;
+  of[k] = t->id;
+  uint32_t seed = (uint32_t)t->id | 1;
+  float part = .5f, to = .5f, low = .5f;
+  for (int i = 0; i < STREAM_SHAPE; i++) {
+    seed = seed * 1664525 + 1013904223;
+    if (i % 96 == 0) to = i < 96 ? .28f : (seed >> 20) % 5 == 0 ? .22f : .5f + ((seed >> 16) % 100) / 220.f, low = ((seed >> 9) % 100) / 100.f;
+    part += (to - part) * .12f;
+    float end = i > 940 ? (STREAM_SHAPE - i) / 84.f : i < 16 ? i / 16.f : 1, beat = .72f + .28f * ((seed >> 24) / 255.f);
+    s->loud[i] = (uint8_t)(255 * fminf(1, part * beat * end * 1.1f));
+    s->deep[i] = (uint8_t)(255 * low);
+    s->high[i] = (uint8_t)(255 * (1 - low) * .6f);
+  }
+  return s;
 }
 void stream_set_shuffle(StreamCore *c, bool on) { (void)c, now_playing.shuffle = on; }
 void stream_set_repeat(StreamCore *c, bool on) { (void)c, now_playing.repeat = on; }

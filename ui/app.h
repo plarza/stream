@@ -80,11 +80,12 @@ typedef struct {
   uint32_t one, two, three;
   const char *label;       // "rrggbb rrggbb": paper and ink; "@name": a picture of it; NULL: not known
 } Pressing;
-typedef struct { StreamId album; const char *art, *title, *by; int songs; } Disc;
+typedef struct { StreamId album; const char *art, *title, *by; int songs; int strip; } Disc;   // strip: one more than what is cut into it, or 0
 const Pressing *pressing_of(StreamId album);
 const char *label_of(const Disc *d, const Pressing *made);
 Color label_color(const Disc *d, const Pressing *made);
 int record(int front, const Disc *d, float out, float turn);  // out of the middle of that sleeve
+int strip_of(const StreamTrack *t, float *in);                // how it sounds from end to end, for az_wave and a record's grooves; -1: not known. `in`: how much of it has come up
 void mirror_from(int first_body, float floor, float reach, float strength);        // everything since that body
 int next_body(void);
 
@@ -286,6 +287,7 @@ float dock_height(void);                                      // 0 while nothing
 void scrub(AzPhase phase, float x, AzHot h);
 void scrub_part(AzPhase phase, float part);                   // the same, by a share of the song
 void scrub_by(AzPhase phase, float seconds);                  // from where it is
+void scrub_turn(AzPhase phase, float seconds);                // the same, of the record: it sounds as fast as it is turned
 float song_at(void);                                          // seconds, or where the finger has it
 bool scrubbing(void);
 

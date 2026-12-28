@@ -394,7 +394,8 @@ int record(int front, const Disc *d, float out, float turn) {
       if (whole.layer >= 0) r->id[1] = whole.layer, r->id[2] &= ~(uint32_t)BLANK, r->side.a = whole.in;
     }
   }
-  int n = (int)share / 2;                                     // a side's worth
+  if (d->strip) az_grooves(b, d->strip - 1);                  // of one song: there is nothing between it and another
+  int n = d->strip ? 0 : (int)share / 2;                      // a side's worth
   for (int i = 0; i < n - 1 && i < 8; i++) r->gaps[i] = (i + 1.f) / n + .018f * sinf(i * 5.f + d->songs);
   az_behind_body(b, front);
   bodies = b + 1;
@@ -405,6 +406,24 @@ void mirror_from(int first, float floor, float reach, float strength) {
   int end = bodies;
   for (int b = first; b < end; b++) az_mirror(b, floor, reach, strength);
   bodies = end + (end - first);
+}
+
+// ---- a song from end to end
+
+int strip_of(const StreamTrack *t, float *in) {
+  static StreamId is;
+  static double came;
+  static bool had;
+  const StreamShape *s = stream_shape(core, t);
+  if (is != t->id) is = t->id, came = s ? -9 : 0, had = s != NULL;   // known already, it is simply there
+  if (s && !had) had = true, came = on.now;
+  *in = s ? ease((float)(on.now - came), 0, .45f) : 0;
+  if (!s) return -1;
+  if (*in < 1) on.moving = true;
+  static_assert(sizeof *s == 3 * AZ_STRIP);
+  int n = az_strip(t->id, s->loud);
+  stream_release(s);
+  return n;
 }
 
 // ---- a song that is about to be played

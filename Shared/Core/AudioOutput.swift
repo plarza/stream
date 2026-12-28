@@ -192,9 +192,12 @@ final class AudioOutput {
     /// The device's thread comes for 4,096 frames at a time where it can, not 512: a dozen times a second instead of
     /// a hundred. It's this app's own setting, not the device's.
     private func takeMoreAtOnce() {
+        engine.outputNode.auAudioUnit.maximumFramesToRender = 4096
+        take(4096)
+    }
+    private func take(_ frames: UInt32) {
         guard let unit = engine.outputNode.audioUnit else { return }
-        var frames: UInt32 = 4096
-        engine.outputNode.auAudioUnit.maximumFramesToRender = frames
+        var frames = frames
         AudioUnitSetProperty(unit, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &frames, UInt32(MemoryLayout<UInt32>.size))
     }
 
@@ -223,6 +226,15 @@ final class AudioOutput {
         }
     }
     #endif
+
+    /// While a song is moved through by hand the device comes for 512 frames at a time: what is under the finger is heard within a frame of the screen or two.
+    var inHand = false {
+        didSet {
+            #if os(macOS)
+            if inHand != oldValue, !noDevice { take(inHand ? 512 : 4096) }
+            #endif
+        }
+    }
 
     // MARK: What happens around it
 
