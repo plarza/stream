@@ -461,13 +461,117 @@ void about_to(StreamId song, bool touched) {
 
 bool over(Rect r) { return on.px >= r.x && on.px < r.x + r.w && on.py >= r.y && on.py < r.y + r.h; }
 
+// Pressed in at once, and out again a little slower, so that the shortest touch is seen.
+float hand(int what, int n) {
+  static struct { int what, n; float at; double seen; } all[32];
+  int free_ = 0;
+  for (int i = 0; i < 32; i++) {
+    if (all[i].what == what && all[i].n == n) {
+      free_ = i;
+      break;
+    }
+    if (all[i].seen < all[free_].seen) free_ = i;
+  }
+  bool in = pressed(what, n);
+  if (all[free_].what != what || all[free_].n != n) {
+    if (!in) return 0;
+    all[free_] = (typeof(*all)){what, n, 0, on.now};
+  }
+  float dt = clampf((float)(on.now - all[free_].seen), 0, 1 / 16.f), to = in;
+  all[free_].at = toward(all[free_].at, to, dt, in ? 40 : 12);
+  all[free_].seen = on.now;
+  if (fabsf(all[free_].at - to) > .004f) on.moving = true;
+  else all[free_].at = to;
+  return all[free_].at;
+}
 void button(AzIcon icon, float x, float y, float size, Color c, int what, const char *name) {
   Rect r = {x - 22, y - 22, 44, 44};
-  float k = pressed(what, 0) ? .86f : over(r) ? 1.08f : 1;
+  float in = hand(what, 0), k = (over(r) ? 1.08f : 1) * (1 - .16f * in);
   if (on.wide && !over(r)) c.a *= .86f;
-  if (pressed(what, 0)) c.a *= .7f;
-  az_icon(icon, x, y, size * k, c);
+  if (in > .01f && !on.wide) az_fill((Rect){x - 24, y - 24, 48, 48}, 24, fade(WHITE, .12f * in * c.a));
+  if (what == H_TOGGLE) play_or_pause(icon == AZ_PAUSE, x, y, size * k, c);
+  else az_icon(icon, x, y, size * k, c);
   if (c.a > .3f) az_hot(r, what, 0, name);
+}
+// One goes as the other comes, a little further than it ends.
+void play_or_pause(bool playing, float x, float y, float size, Color c) {
+  static bool was;
+  static double at = -9;
+  static double seen;
+  if (was != playing) {
+    was = playing;
+    at = on.now - seen > .5 ? -9 : on.now;
+  }
+  seen = on.now;
+  float t = clampf((float)(on.now - at) / .26f, 0, 1), k = t - 1, back = 1 + 2.7f * k * k * k + 1.7f * k * k;
+  if (t < 1) {
+    az_icon(playing ? AZ_PLAY : AZ_PAUSE, x, y, size * (1 - .6f * ease(t, 0, .6f)), fade(c, 1 - ease(t, 0, .45f)));
+    on.moving = true;
+  }
+  az_icon(playing ? AZ_PAUSE : AZ_PLAY, x, y, size * (.4f + .6f * back), fade(c, ease(t, .1f, .6f)));
+}
+float turns(Turning *t, StreamId is, const char *a, const char *b) {
+  if (t->is != is) {
+    memcpy(t->was, t->now, sizeof t->was);
+    copy_text(t->now[0], sizeof t->now[0], a);
+    copy_text(t->now[1], sizeof t->now[1], b);
+    t->at = t->is ? on.now : -9;
+    t->is = is;
+  }
+  float k = clampf((float)(on.now - t->at) / .30f, 0, 1);
+  if (k < 1) on.moving = true;
+  return k;
+}
+
+float changes(Changing *c, const char *art) {
+  if (strncmp(c->now, art, sizeof c->now - 1)) {
+    c->at = *c->now ? on.now : -9;
+    memcpy(c->was, c->now, sizeof c->was);
+    copy_text(c->now, sizeof c->now, art);
+  }
+  float k = ease((float)(on.now - c->at), 0, .5f);
+  if (k < 1) on.moving = true;
+  return k;
+}
+
+// ---- cards
+
+static const float CORNER = 46;                               // about as round as the screen's own
+void held_drag(Held *h, float dx, float dy) {
+  h->x.at += dx;
+  h->y.at += h->y.at < 0 && dy < 0 ? dy * .3f : dy;
+  h->x.speed = h->y.speed = 0;
+}
+bool held_step(Held *h, float dt, bool finger) {
+  if (finger) return true;
+  bool moving = az_spring(&h->x, dt, .42f, .12f);
+  return az_spring(&h->y, dt, .42f, .12f) || moving;
+}
+float held_far(const Held *h) { return clampf(hypotf(h->x.at * .5f, fmaxf(h->y.at, 0)) / (on.h * .7f), 0, 1); }
+Card card_of(const Held *h, Rect from, float round, Vec2 on_it, Vec2 there, float scale, float in) {
+  // Where the finger has it: smaller the further it is pulled, and still under it.
+  float far = held_far(h), k = 1 - .40f * far, x = h->fx + h->x.at - k * h->fx, y = h->fy + h->y.at - k * h->fy;
+  float s = mix(scale, k, in), wide = powf(fmaxf(in, 0), 1.4f);   // it closes round what it came from a little before it is there
+  Vec2 at = {mix(there.x, k * on_it.x + x, in), mix(there.y, k * on_it.y + y, in)};
+  Rect cut = {mix(from.x, x, wide), mix(from.y, y, wide), mix(from.w, on.w * k, wide), mix(from.h, on.h * k, wide)};
+  float off = clampf(fmaxf((1 - in) * 8, far * 24), 0, 1);
+  return (Card){cut, mix(round, CORNER * off, clampf(wide, 0, 1)), s, off, {at.x - s * on_it.x, at.y - s * on_it.y}};
+}
+void card_shade(const Card *c, float a) {
+  if (c->off > .01f) az_shadow((Rect){c->cut.x, c->cut.y + 12, c->cut.w, c->cut.h}, c->round, 34, fade(BLACK, .7f * c->off * a));
+}
+// Its rim catches a little light: black on black is still a thing.
+void card_end(int begun, const Card *c, float a) {
+  if (c->off <= .01f && fabsf(c->scale - 1) < .001f) return az_card_keep(begun);   // it fills the screen: there is nothing to cut
+  az_card_end(begun, c->cut, c->round, c->scale, c->move);
+  if (c->off > .01f) az_stroke(c->cut, c->round, .75f, fade(WHITE, .20f * c->off * a));
+}
+void steps_back(int begun, float by) {
+  if (by < .001f) return az_card_keep(begun);
+  az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .52f * by));
+  float k = 1 - .07f * by;
+  Rect to = {on.w * (1 - k) / 2, on.h * (1 - k) / 2, on.w * k, on.h * k};
+  az_card_end(begun, to, CORNER * clampf(by * 6, 0, 1), k, (Vec2){to.x, to.y});
 }
 
 static char labels[2][1 << 16];

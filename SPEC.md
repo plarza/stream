@@ -256,7 +256,7 @@ No tabs, sidebars or menus of sections. No text that only explains or fills a ga
 | Bar | The bottom of the page, edge to edge: cover, play, next, and the playback line, which can be dragged |
 | Page | The cover flies up and its record slides out; the songs under it |
 | Player | The same, larger. Lyrics and the queue take the cover's place |
-| Away | Everything opened goes with a swipe down. There are no back buttons |
+| Away | Everything opened is a card: it comes out of what was touched, goes with the finger that pulls it down, and back into where it came from, while what is under it steps back. There are no back buttons. In settings a page pushes the one before aside: a swipe to the right goes back to it, one down closes all |
 | Aside | A song pulled right plays next, left is taken out of your playlist or the queue. The bar and the player's cover pull to the next song or the one before. The wall pulled down asks Spotify what is new |
 | Hold | A song, a cover or the bar: play next, queue, playlist, album, artist, download |
 

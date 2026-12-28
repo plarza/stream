@@ -467,7 +467,8 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   stream_release(p);
   az_hot(r, H_ROW, i, t->title);
   bool picked = row_picked(f, i);
-  if (picked || over(r) || pressed(H_ROW, i)) az_fill((Rect){r.x + 4, r.y + 2, r.w - 8, r.h - 4}, 12, fade(WHITE, (picked ? .14f : .06f) * alpha));
+  float in = hand(H_ROW, i);
+  if (picked || over(r) || in > 0) az_fill((Rect){r.x + 4, r.y + 2, r.w - 8, r.h - 4}, 12, fade(WHITE, (picked ? .14f : fmaxf(over(r) ? .06f : 0, .11f * in)) * alpha));
   float x = r.x + 20, w = r.w - 40, y = r.y;
   char when[32], left[40], long_[32], line[96];
   day_text(when, e->released);
@@ -514,9 +515,10 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   bool heard = p && p->track && p->track->id == t->id, playing = heard && p->status == STREAM_PLAYING;
   stream_release(p);
   bool lit = over(r), down = pressed(H_ROW, i);
+  float in = hand(H_ROW, i);
   if ((lit && on.wide) || down) about_to(t->id, down);
   if (row_picked(f, i)) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, h / 2, fade(WHITE, .17f * alpha));
-  else if (lit || down) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, 10, fade(WHITE, (down ? .11f : .065f) * alpha));
+  else if (lit || in > 0) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, 10, fade(WHITE, fmaxf(lit ? .065f : 0, .11f * in) * alpha));
   float left = x + 20, right = x + w - 20, title = heard ? 680 : 480;
   char text[24];
 

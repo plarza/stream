@@ -428,6 +428,57 @@ static void films(void) {
   film(@"window-open", .055, 8);
 }
 
+// How a phone's screens go into each other: each flow a row of pictures, a sixteenth of a second apart.
+static void hold_down(float x, float y) {
+  look();
+  app.touch(AZ_TOUCH, x, y, now);
+}
+static void flows(void) {
+  enum { EACH = 10 };
+  const double T = 1 / 20.0;
+  screen(false, 402, 874, 3);
+  fake_play(22, 4, 75000);
+  look();
+  run(1.5);
+  hold_down(200, 330), film(@"a-press", .04, 4), app.touch(AZ_UP, 200, 330, now), film(@"a-press-open", T, EACH - 4);
+  run(1), look();
+  tap(200, 700), film(@"b-row", T, EACH), run(1), look();
+  app.touch(AZ_TOUCH, 200, 200, now);                        // held by a finger, further and further, and let go
+  for (int i = 0; i < 6; i++) {
+    for (int k = 1; k <= 4; k++) app.touch(AZ_MOVE, 200 + (i * 4 + k) * 3, 200 + (i * 4 + k) * 12, now), run(.01);
+    save([NSString stringWithFormat:@"c-close-%02d", i]);
+  }
+  app.touch(AZ_UP, 272, 488, now);
+  for (int i = 6; i < 11; i++) run(T), save([NSString stringWithFormat:@"c-close-%02d", i]);
+  run(1), look();
+  tap(150, 88), film(@"d-search", T, EACH), run(1), look();
+  typed("ty"), film(@"e-results", T, EACH), run(1), look();
+  tap(200, 200), film(@"f-artist", T, EACH), run(1), look();
+  app.wheel(AZ_FINGERS, 0, 700, 200, 400), run(1), look(), save(@"f-artist-down");
+  tap(110, 420), film(@"g-release", T, EACH), run(1), look();
+  drag(200, 200, 0, 300, true), film(@"h-back", T, EACH), run(1), look();
+  tap(150, 812), film(@"i-player", T, EACH), run(1), look();
+  tap(42, 814), film(@"j-lyrics", T, EACH), run(1), look();
+  tap(360, 814), film(@"k-queue", T, EACH), run(1), look();
+  tap(360, 814), film(@"l-cover", T, EACH), run(1), look();
+  tap(280, 720), film(@"m-next", T, EACH), run(1), look();
+  tap(201, 720), film(@"n-pause", T, EACH), run(1), look();
+  tap(280, 814), film(@"o-more", T, EACH), run(1), look();
+  tap(200, 200), film(@"p-more-away", T, EACH), run(1), look();
+  app.touch(AZ_TOUCH, 200, 300, now);
+  for (int i = 0; i < 5; i++) {
+    for (int k = 1; k <= 4; k++) app.touch(AZ_MOVE, 200, 300 + (i * 4 + k) * 12, now), run(.01);
+    save([NSString stringWithFormat:@"q-player-close-%02d", i]);
+  }
+  app.touch(AZ_UP, 200, 540, now);
+  for (int i = 5; i < 11; i++) run(T), save([NSString stringWithFormat:@"q-player-close-%02d", i]);
+  run(1), look();
+  ui_back(), run(1), ui_back(), run(1), look();
+  ui_settings(""), film(@"r-settings", T, EACH), run(1), look();
+  tap(200, 280), film(@"s-settings-page", T, EACH), run(1), look();
+  drag(200, 200, 0, 300, true), film(@"t-settings-back", T, EACH), run(1), look();
+}
+
 // ---- what a frame costs
 
 static int by_size(const void *a, const void *b) {
@@ -1180,7 +1231,41 @@ static void the_caret_is_where_it_is(void) {
 
   az_type_end();
 }
+static void a_page_goes_with_the_finger(void) {
+  anew(false, 402, 874);
+  AzRect r = named("IGOR")->r;
+  float x = r.x + r.w / 2, y = r.y + r.h / 2;
+  tap(x, y);
+  run(1.5);
+  frame();
+  SO(page_in(0) == 1 && page_over(0) == 1);
+  app.touch(AZ_TOUCH, 200, 200, now);
+  for (int i = 1; i <= 10; i++) run(.01), app.touch(AZ_MOVE, 200, 200 + i * 9, now);
+  run(.3);
+  frame();
+  SO(page_over(0) < 1 && page_over(0) > .6f);
+  app.touch(AZ_UP, 200, 290, now);                            // not far enough: it comes back
+  run(1.5);
+  frame();
+  SO(pages_open() == 1 && page_over(0) == 1);
+  app.touch(AZ_TOUCH, 200, 200, now);
+  for (int i = 1; i <= 10; i++) run(.01), app.touch(AZ_MOVE, 200 + i * 6, 200 + i * 20, now);
+  app.touch(AZ_UP, 260, 400, now);
+  run(.05);
+  frame();
+  SO(nth(H_ITEM, 4).r.w > 20);                               // on its way back the wall is there to be touched already
+  run(1);
+  SO(!pages_open());
+  ui_player(0);
+  run(1.5);
+  frame();
+  SO(player_over() == 1);
+  drag(200, 200, 0, 220, true);
+  run(1.5);
+  SO(!player_is_open() && player_over() == 0);
+}
 static int check(void) {
+  a_page_goes_with_the_finger();
   the_caret_is_where_it_is();
   a_list_stands_still_under_a_finger();
   up_scrolls_and_down_puts_away();
@@ -1313,6 +1398,9 @@ int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "films")) {
       out = @(argv[2]);
       films();
+    } else if (argc > 2 && !strcmp(argv[1], "flows")) {
+      out = @(argv[2]);
+      flows();
     } else if (argc > 2 && !strcmp(argv[1], "shots")) {
       out = @(argv[2]);
       shots();

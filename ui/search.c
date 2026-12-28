@@ -285,7 +285,8 @@ static void draw_rows(float alpha) {
     StreamItem it = *search_item(i);
     float y = y0 + row_y(i), m = y + h / 2, x = left + 88, right = left + w - 20;
     Rect r = {left + (on.wide ? -10 : 3), y + 2, w - (on.wide ? -20 : 6), h - 4};
-    if (pressed(H_FOUND, i) || i == keyed) az_fill(r, 14, fade(WHITE, .11f * alpha));
+    float in = i == keyed ? 1 : hand(H_FOUND, i);
+    if (in > 0) az_fill(r, 14, fade(WHITE, .11f * alpha * in));
     else if (over(r)) az_fill(r, 14, fade(WHITE, .06f * alpha));
     if (it.kind == STREAM_TRACK) x += swipe_draw(H_FOUND, i, r);
     if (it.kind == STREAM_TRACK && ((on.wide && over(r)) || i == keyed || pressed(H_FOUND, i))) about_to(it.id, pressed(H_FOUND, i));

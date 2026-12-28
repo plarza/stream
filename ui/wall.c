@@ -60,7 +60,7 @@ static Pose stands(int i, Spot s, float back, float t) {
   float up = i < SHELF ? raised[i] : 0, away = away_at(s.y);
   float jump = sinf(t * PI) * s.size * .22f * (float)((i * 7) % 3);   // on their way to another size some pass before others
   float in = i == pressed_at ? press.at : 0;
-  Pose p = {.at = {s.x - on.w / 2, on.h / 2 - s.y, back + jump - away * (on.wide ? 40 : 90) - in * s.size * .10f + up * s.size * .16f}, .pitch = s.pitch, .yaw = s.yaw};
+  Pose p = {.at = {s.x - on.w / 2, on.h / 2 - s.y, back + jump - away * (on.wide ? 40 : 90) - in * (on.wide ? s.size * .10f : 84) + up * s.size * .16f}, .pitch = s.pitch, .yaw = s.yaw};
   if (up > .001f && on.px >= 0) {
     p.yaw += clampf((on.px - s.x) / s.size, -.6f, .6f) * .50f * up;
     p.pitch += clampf((on.py - s.y) / s.size, -.6f, .6f) * .50f * up;
@@ -92,7 +92,7 @@ void wall_draw(float leaving, StreamId hole) {
       cover_soon(art_of(all + i), s.size);
       continue;
     }
-    if (all[i].kind != STREAM_ARTIST) stand(all + i, stands(i, s, back, t), s.size, 1 - (on.wide ? .30f : .62f) * away_at(s.y));
+    if (all[i].kind != STREAM_ARTIST) stand(all + i, stands(i, s, back, t), s.size, (1 - (on.wide ? .30f : .62f) * away_at(s.y)) * (i == pressed_at ? 1 - .30f * press.at : 1));
     if (still) az_hot((Rect){s.x - s.size / 2 - 4, s.y - s.size / 2 - 4, s.size + 8, s.size + 8}, H_ITEM, i, kept(all[i].title));
   }
   az_scene_end();
@@ -102,8 +102,8 @@ void wall_draw(float leaving, StreamId hole) {
     if (all[i].kind != STREAM_ARTIST || all[i].id == hole) continue;
     Spot s = wall_spot(i);
     if (s.y < -s.size || s.y > on.h + s.size) continue;
-    float k = 1 + (i < SHELF ? raised[i] : 0) * .03f - (i == pressed_at ? press.at * .05f : 0);
-    cover_round(all[i].art, s.x, s.y, s.size * k, here * (1 - .62f * away_at(s.y)));
+    float k = 1 + (i < SHELF ? raised[i] : 0) * .03f - (i == pressed_at ? press.at * .07f : 0);
+    cover_round(all[i].art, s.x, s.y, s.size * k, here * (i == pressed_at ? 1 - .3f * press.at : 1) * (1 - .62f * away_at(s.y)));
   }
 
   if (on.wide && still)                                       // its name under it, and what plays it on it
@@ -291,7 +291,7 @@ bool wall_step(float dt) {
     if (pressed(H_ITEM, i)) down = i;
   if (down >= 0) pressed_at = down;
   press.to = down >= 0;
-  moving |= az_spring(&press, dt, .22f, .15f);
+  moving |= az_spring(&press, dt, press.to > 0 ? .16f : .34f, press.to > 0 ? 0 : .25f);
   if (on.wide) {
     const AzHot *h = on.px >= 0 && !pages_open() && !player_is_open() && !search_on() && !az_menu_is_open() && !choices_open() ? az_hot_at(on.px, on.py) : NULL;
     if (h && (h->what == H_ITEM || h->what == H_ITEM_PLAY) && over(h->r) && fabsf(drawn_speed) < 900) up = chosen = h->n, by_key = false;

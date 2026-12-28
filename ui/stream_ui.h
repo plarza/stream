@@ -12,7 +12,7 @@ typedef enum {
   UI_PICK_MUSIC,        // folders of yours
   UI_PICK_DOWNLOADS,    // a folder for downloads
   UI_OPEN_URL,          // text
-  UI_FELT,              // a tick in the hand
+  UI_FELT,              // in the hand: a tick, or what it says: "grab", "done", "no"
   UI_COPY,              // text, to the clipboard
   UI_PASTE,             // what is on the clipboard, please: ui_pasted
   UI_LINK,              // the clipboard again, if it is a playlist's link: ui_pasted

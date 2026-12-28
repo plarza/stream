@@ -236,7 +236,7 @@ final class Stage {
         case UI_SIGN_OUT: Account.shared.signOut()
         case UI_SOUNDCLOUD: model.soundCloudAsks = true
         case UI_OPEN_URL: if let url = URL(string: text) { Task { _ = await Self.open(url) } }
-        case UI_FELT: Haptic.tick.play()
+        case UI_FELT: (text == "grab" ? Haptic.grab : text == "done" ? .done : text == "no" ? .no : .tick).play()
         case UI_VOLUME: model.volume = Double(text) ?? model.volume
         case UI_ROUTE: route(text.split(separator: " ").compactMap { Double($0) })
         case UI_COPY: Clipboard.string = text

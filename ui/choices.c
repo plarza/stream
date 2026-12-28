@@ -328,7 +328,8 @@ void choices_draw(void) {
     const Choice *c = choices + i;
     Rect r = {x + 6, m - HIGH / 2 + 1, w - 12, HIGH - 2};
     Color ink = c->red ? RED : WHITE;
-    if (pressed(H_CHOICE, i)) az_fill(r, 12, fade(WHITE, .13f * a));
+    float in = hand(H_CHOICE, i);
+    if (in > 0) az_fill(r, 12, fade(WHITE, .13f * a * in));
     else if (over(r)) az_fill(r, 12, fade(WHITE, .08f * a));
     az_icon(c->icon, x + 34, m, 16, fade(ink, (c->ticked || c->what != DO_SORTED ? .9f : .3f) * a));
     az_text(x + 62, m + 5.5f, c->title, within((TextStyle){.size = 16, .weight = c->ticked ? 640 : 500, .color = fade(ink, a)}, w - 80));

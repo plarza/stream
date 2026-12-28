@@ -109,6 +109,22 @@ enum {
 bool over(Rect r);                                            // the mouse is on it
 void about_to(StreamId song, bool touched);                   // it is under the mouse, or under a finger: so that it plays at once
 bool pressed(int what, int n);                                // the finger is
+// ---- a phone's screens are cards. One comes out of what was touched, goes with the finger that pulls it, and goes back there; what is under it steps back.
+typedef struct { Spring x, y; float fx, fy; } Held;           // by a finger that came down at fx, fy
+void held_drag(Held *h, float dx, float dy);
+bool held_step(Held *h, float dt, bool finger);               // let go, it comes back
+float held_far(const Held *h);                                // 0 where it belongs, 1 as good as gone
+typedef struct { Rect cut; float round, scale, off; Vec2 move; } Card;   // off: 0 where it fills the screen
+Card card_of(const Held *h, Rect from, float round, Vec2 on_it, Vec2 there, float scale, float in);   // `on_it` on the card comes from `there`, `scale` times as large
+void card_shade(const Card *c, float alpha);                  // before it
+void card_end(int begun, const Card *c, float alpha);
+void steps_back(int begun, float by);                         // the end of what is under a card
+float hand(int what, int n);                                  // 0 to 1: how far it is pressed in, and out again
+typedef struct { StreamId is; char now[2][256], was[2][256]; double at; } Turning;
+typedef struct { char now[512], was[512]; double at; } Changing;
+float changes(Changing *c, const char *art);                  // the same for a picture
+float turns(Turning *t, StreamId is, const char *a, const char *b);   // 0 to 1: from the words that were to those that are
+void play_or_pause(bool playing, float x, float y, float size, Color c);
 void button(AzIcon icon, float x, float y, float size, Color c, int what, const char *name);
 extern int hot_text;                                          // room for labels that must live until the next frame
 const char *kept(const char *s);
@@ -227,7 +243,8 @@ Feed *page_keyed(void);                                       // the one that ke
 float page_in(int i);                                         // how far in, 0 to 1
 StreamId page_id(int i);
 Feed *page_feed(void);                                        // the top one's
-void page_drag(float dy, float speed);
+void page_drag(float dx, float dy, float x0, float y0, float speed);
+float page_over(int i);                                       // how much it is over what is under it
 void page_drop(float speed);
 Scroll *page_scroll(void);
 void page_top(void);
@@ -303,6 +320,7 @@ bool player_is_open(void);
 void player_draw(void);
 bool player_drag(float x0, float y0, float dy, float speed);  // true: the finger has the player itself
 void player_drop(float speed);
+float player_over(void);
 Scroll *player_scroll(float x, float y);                      // what a finger there moves, or NULL
 void dock_reset(void);
 void player_wheel(AzWheel how, float dy);

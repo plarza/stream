@@ -26,7 +26,7 @@ void say(const char *text) {
 }
 void answered(void *context, const StreamAnswer *a) {
   (void)context;
-  if (a->error != STREAM_OK) say(a->message);
+  if (a->error != STREAM_OK) say(a->message), host.wish(UI_FELT, "no");
 }
 
 void open_thing(const StreamItem *it) {
@@ -150,11 +150,12 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
 
   float player = clampf(player_in(), 0, 1), opened = pages_open() ? clampf(page_in(0), 0, 1) : 0;
   bool player_covers = player >= .985f;
+  int all = on.wide ? 0 : az_card_begin(), lowest = on.wide ? 0 : az_card_begin();
   int from = 0;                                               // the first page that isn't wholly under another
   for (int i = 0; i < pages_open(); i++)
     if (page_in(i) >= .985f) from = i;
   bool covered = player_covers || (pages_open() && page_in(from) >= .985f);
-  float away = fmaxf(opened, player * .9f);
+  float away = on.wide ? fmaxf(opened, player * .9f) : 0;
   library_frame(covered || search_on());
   int things;
   shelf(&things);
@@ -184,17 +185,24 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     az_scene_skip();
   }
 
+  if (!on.wide) steps_back(lowest, covered ? 0 : page_over(0));
+
   int drawn = 0;
   if (!player_covers)
-    for (int i = from; i < pages_open() && drawn < 2; i++, drawn++) page_draw(i);
+    for (int i = from; i < pages_open() && drawn < 2; i++, drawn++) {
+      int under = on.wide ? 0 : az_card_begin();
+      page_draw(i);
+      if (!on.wide) steps_back(under, page_over(i + 1));
+    }
   for (; drawn < 2; drawn++) {
     az_scene_skip();
     az_scene_skip();
   }
   if (!player_covers) {
     if (beside_width() > 0) beside_draw();
-    dock_draw(ease(player, 0, .3f));
+    dock_draw(on.wide ? ease(player, 0, .3f) : 0);
   }
+  if (!on.wide) steps_back(all, player_covers || player <= .002f ? 0 : player_over());
   if (player > .002f) player_draw();
   seen_cover_draw();
   if (az_menu_is_open()) az_menu_draw(w, h, on.wide, safe);
@@ -265,7 +273,7 @@ bool hold(AzHot h) {
   default: stream_release(p); return false;
   }
   if (it) choices_for_item(it);
-  host.wish(UI_FELT, NULL);
+  host.wish(UI_FELT, "grab");
   stream_release(p);
   return true;
 }
@@ -324,6 +332,7 @@ static void act(AzHot h, float y) {
     if (!f) break;
     stream_play_next(core, picked_songs(f, h.n), answered, NULL);
     say("Plays next");
+  host.wish(UI_FELT, "done");
     break;
   case H_SEE_COVER:
     if (f) see_cover(page_art(), page_cover_spot());
@@ -431,7 +440,7 @@ static void act(AzHot h, float y) {
 
 // A drag goes to whatever is on top.
 static void drag(float dx, float dy) {
-  if (!dy && !finger.across && !seeing_cover()) return scroll_slows(-finger.speed_y);   // neither up nor down yet: which of the two it is decides what the finger has
+  if (!dy && !finger.across && !seeing_cover() && !page_is_pulled()) return scroll_slows(-finger.speed_y);   // neither up nor down yet: which of the two it is decides what the finger has
   if (choices_open()) {
     if (!on.wide) choices_drag(dy, finger.speed_y);
   } else if (seeing_cover()) seen_cover_turn(dx, dy);
@@ -442,7 +451,7 @@ static void drag(float dx, float dy) {
     else player_pull(AZ_MOVE, dx, finger.speed_x);
   } else if (player_is_open()) player_drag(finger.x0, finger.y0, dy, finger.speed_y);
   else if (on.wide) return;                                 // a mouse scrolls with its wheel
-  else if (pages_open()) page_drag(dy, finger.speed_y);
+  else if (pages_open()) page_drag(dx, dy, finger.x0, finger.y0, finger.speed_y);
   else if (search_on()) {
     az_type_end();
     search_drag(dy, finger.speed_y);
@@ -474,6 +483,7 @@ void swiped(int what, int n, bool right) {
   else if (what == H_ROW && f) stream_play_next(core, picked_songs(f, n), answered, NULL);
   else if (it && it->kind == STREAM_TRACK) stream_play_next(core, stream_these(&it->id, 1), answered, NULL);
   say("Plays next");
+  host.wish(UI_FELT, "done");
 }
 
 // Whether a finger that sets off sideways has something to move.

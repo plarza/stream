@@ -8,6 +8,7 @@ typedef struct {
   Feed *feed;
   Spot from;
   Spring in;
+  Held held;
   Scroll scroll;
 } Page;
 static Page pages[DEEP];
@@ -21,7 +22,8 @@ static Page *staying(void) {                                  // the uppermost t
 }
 bool page_is_open(void) { return staying(); }
 Feed *page_keyed(void) { return page_is_open() ? staying()->feed : NULL; }
-float page_in(int i) { return i < deep ? pages[i].in.at : 0; }
+float page_in(int i) { return i >= deep ? 0 : on.wide || held_far(&pages[i].held) < .001f ? pages[i].in.at : fminf(pages[i].in.at, .98f); }
+float page_over(int i) { return i < deep ? clampf(pages[i].in.at, 0, 1) * (1 - held_far(&pages[i].held)) : 0; }
 StreamId page_id(int i) { return i < deep ? pages[i].it.id : 0; }
 Feed *page_feed(void) { return deep ? pages[deep - 1].feed : NULL; }
 static void drop(Page *p);
@@ -406,12 +408,12 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   plays_from(f->id, &playing);
   Rect play = {x, y - 22, 104, 44};
   if (f->editing) {
-    az_fill(play, 22, fade(WHITE, (pressed(H_DONE, 0) ? .75f : .94f) * alpha));
+    az_fill(play, 22, fade(WHITE, (.94f - .24f * hand(H_DONE, 0)) * alpha));
     az_text(x + 52, y + 5.5f, "Done", in_middle((TextStyle){.size = 15.5f, .weight = 640, .color = fade(BLACK, alpha)}));
     if (alpha > .5f) az_hot(play, H_DONE, 0, "Done");
     return;
   }
-  az_fill(play, 22, fade(WHITE, (pressed(H_PLAY, 0) ? .75f : over(play) ? 1 : .94f) * alpha));
+  az_fill(play, 22, fade(WHITE, (.94f - .24f * hand(H_PLAY, 0) + (over(play) ? .06f : 0)) * alpha));
   az_icon(playing ? AZ_PAUSE : AZ_PLAY, x + 28, y, 15, fade(BLACK, alpha));
   az_text(x + 43, y + 5.5f, playing ? "Pause" : "Play", (TextStyle){.size = 15.5f, .weight = 640, .color = fade(BLACK, alpha)});
   if (alpha > .5f) az_hot(play, H_PLAY, 0, playing ? "Pause" : "Play");
@@ -459,6 +461,11 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
   Spot from = p->from;
   int place = shelf_place(p->it.id);
   if (place >= 0 && !search_on() && p == pages) from = wall_spot(place);
+  if (!on.wide) {                                             // the card it is on brings it here
+    from.x = left_edge() + size / 2;
+    from.y = cover_top(p) + size / 2 + up;
+    from.size = size;
+  }
   float shown = from.size;
   float x = mix(from.x, left_edge() + size / 2, in), y = mix(from.y, cover_top(p) + size / 2 + up, in), s = mix(shown, size, in);
   if (y + s < -40) {
@@ -472,13 +479,13 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
     return;
   }
   // The camera comes to stand in front of the two of them, so that they turn as one thing does.
-  Room r = room(mix(on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100, size * 3.4f, q));
-  r.before = (Vec2){(x + s * .16f - on.w / 2) * q, (on.h / 2 - y) * q};
+  Room r = room(mix(on.wide ? fmaxf(on.w, on.h) * 1.05f : size * 3.4f, size * 3.4f, q));
+  r.before = (Vec2){(x + s * .16f - on.w / 2) * (on.wide ? q : 1), (on.h / 2 - y) * (on.wide ? q : 1)};
   int scene = az_scene_begin(on.w, on.h, r);
   Rect here_ = {x - s / 2, y - s / 2, s, s};
   float turned = has_record(p) ? .46f * q : 0;
   x -= s * (1 - cosf(turned)) * .62f;                         // turned, its left edge still stands where the words begin
-  Pose pose = {.at = {x - on.w / 2, on.h / 2 - y, 90 * sinf(q * PI)}, .yaw = mix(from.yaw, has_record(p) ? -.46f : -.10f, in), .pitch = mix(from.pitch, 0, in)};
+  Pose pose = {.at = {x - on.w / 2, on.h / 2 - y, on.wide ? 90 * sinf(q * PI) : 0}, .yaw = mix(from.yaw, has_record(p) ? -.46f : -.10f, in), .pitch = mix(from.pitch, 0, in)};
   if (on.wide && in > .98f && over(here_)) {                  // it leans after the mouse here too
     pose.yaw += clampf((on.px - x) / s, -.6f, .6f) * .22f;
     pose.pitch += clampf((on.py - y) / s, -.6f, .6f) * .22f;
@@ -514,7 +521,7 @@ static void draw_releases(const Page *p, float x, float y0, float alpha) {
     float cx = x + size / 2 + i % c * (size + 16), cy = y0 + top_ + i / c * step + size / 2;
     if (cy - size / 2 > on.h) break;
     bool lit = over((Rect){cx - size / 2, cy - size / 2, size, size});
-    float back = pressed(H_RELEASE, i) ? 30 : lit ? -20 : 0;
+    float back = hand(H_RELEASE, i) * (on.wide ? 30 : 84) + (lit && on.wide ? -20 : 0);
     Pose q = {.at = {cx - on.w / 2, on.h / 2 - cy, -back}, .yaw = lit ? clampf((on.px - cx) / size, -.5f, .5f) * .4f : 0, .pitch = lit ? clampf((on.py - cy) / size, -.5f, .5f) * .4f : 0};
     if (release(p, i)->kind != STREAM_ARTIST) stand(release(p, i), q, size, 1);
   }
@@ -586,12 +593,25 @@ void page_draw(int i) {
   StreamItem it = p->it;
   it.title = title_of(p);
   it.art = picture_of(p);
-  float in = p->in.at, dark = ease(in, .04f, .80f), v = ease(in, .42f, 1), up = -p->scroll.at, slide = 44 * (1 - v);
+  // Out of its cover, wherever that is, and back into it.
+  Card way = {};
+  if (!on.wide) {
+    Spot from = p->from;
+    int place = shelf_place(p->it.id);
+    if (place >= 0 && !search_on() && p == pages) from = wall_spot(place);
+    float big = cover_size(p), small = from.size * .94f;
+    Rect cut = {from.x - small / 2, from.y - small / 2, small, small};
+    way = card_of(&p->held, cut, of_artist(p) ? small / 2 : 3, (Vec2){left_edge() + big / 2, cover_top(p) + big / 2 - p->scroll.at}, (Vec2){from.x, from.y}, from.size / big, p->in.at);
+    card_shade(&way, ease(p->in.at, 0, .2f));
+  }
+  int before = 0, card = on.wide ? 0 : az_card_begin();
+  az_hots(&before);
+  float in = p->in.at, dark = on.wide ? ease(in, .04f, .80f) : 1, v = on.wide ? ease(in, .42f, 1) : 1, up = -p->scroll.at, slide = 44 * (1 - v);
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
   az_hot((Rect){0, 0, on.w, on.h}, H_NONE, 0, NULL);
   Cover c = cover(it.art, 0);
   float deep_ = on.wide ? on.h : cover_top(p) + cover_size(p) * 1.75f;
-  if (c.layer >= 0 && up > -deep_) az_wash((Rect){0, on.wide ? 0 : up, on.w, deep_}, c.layer, c.color, .5f, fade(RGB(0x787878), dark * c.in), 1, NULL);
+  if (c.layer >= 0 && up > -deep_) az_wash((Rect){0, on.wide ? 0 : fminf(up, 0), on.w, deep_ + (on.wide ? 0 : fmaxf(up, 0))}, c.layer, c.color, .5f, fade(RGB(0x787878), dark * c.in), 1, NULL);
 
   float foot = on.h - dock_height(), size = title_size(it.title), left = left_edge();
   float text_w = text_width(), y = cover_top(p) + cover_size(p) + 26 + size + (on.wide ? 0 : up) + slide;
@@ -649,6 +669,8 @@ void page_draw(int i) {
       if (gone > .5f) az_hot((Rect){0, 0, on.w, on.top + 40}, H_TOP, 0, "Back to the top");   // and nothing under it is touched
     }
     az_fill((Rect){on.w / 2 - 18, on.top + 4, 36, 5}, 2.5f, fade(WHITE, .34f * v * (1 - ease(p->scroll.at, 0, 24))));
+    if (p->in.to <= 0) az_hots_keep(before);                  // on its way back nothing on it is touched any more
+    card_end(card, &way, ease(p->in.at, 0, .2f));
   }
 }
 
@@ -716,9 +738,13 @@ static void drop(Page *p) {
 
 bool page_step(float dt, bool held) {
   bool moving = false;
-  for (int i = 0; i < deep; i++)
-    if (!(held && i == deep - 1)) moving |= az_spring(&pages[i].in, dt, pages[i].in.to > 0 ? .46f : .40f, pages[i].in.to > 0 ? .08f : 0);
-  while (deep && pages[deep - 1].in.to == 0 && pages[deep - 1].in.at < .004f && !held) {
+  for (int i = 0; i < deep; i++) {
+    bool finger = held && i == deep - 1;
+    if (on.wide && finger) continue;
+    moving |= az_spring(&pages[i].in, dt, pages[i].in.to > 0 ? .44f : .38f, pages[i].in.to > 0 ? on.wide ? .08f : .10f : on.wide ? 0 : .06f);
+    if (pages[i].in.to > 0) moving |= held_step(&pages[i].held, dt, finger);   // going back it goes from where it was let go of
+  }
+  while (deep && pages[deep - 1].in.to == 0 && pages[deep - 1].in.at < .004f && !(held && on.wide)) {
     drop(pages + --deep);
     moving = true;
   }
@@ -742,7 +768,7 @@ void pages_close(void) {
   while (deep) drop(pages + --deep);
 }
 
-void page_drag(float dy, float v) {
+void page_drag(float dx, float dy, float x0, float y0, float v) {
   Page *p = top();
   if (!p) return;
   if (!pulled && (dy < 0 || p->scroll.at > 0)) {
@@ -753,14 +779,16 @@ void page_drag(float dy, float v) {
   }
   pulled = true;                                              // the finger has the page, not what's on it
   p->scroll = (Scroll){};
-  p->in.at = clampf(p->in.at - dy / (on.h * .62f), 0, 1);
-  p->in.speed = 0;
+  if (held_far(&p->held) < .0001f) p->held.fx = x0, p->held.fy = y0;
+  held_drag(&p->held, dx, dy);
 }
 void page_drop(float v) {
   Page *p = top();
   if (p && pulled) {
-    p->in.speed = -v / (on.h * .62f);
-    p->in.to = p->in.at > .80f && v < 500 ? 1 : v < -300 ? 1 : 0;
+    if (v > 420 || (v > -200 && p->held.y.at > 110)) {
+      p->in.to = 0;
+      p->in.speed = -clampf(v / on.h, 0, 5);
+    } else p->held.y.speed = v;
     if (!p->in.to) find_end();
   }
   pulled = false;
