@@ -7,8 +7,9 @@
 <p align="center"><img src="docs/showcase.webp" alt="An album on the Mac, and the library and the player on iPhone"></p>
 
 Spotify, SoundCloud and your own FLAC, ALAC, MP3 and other files play through one pipeline, so a
-playlist, an album or a search can mix them. Pin albums, read synced lyrics, download for
-offline and pick up on another device where you left off. Signed in with aza, your settings,
+playlist, an album or a search can mix them. Pin albums, read synced lyrics and find a
+song by a line of them, follow artists and see what they bring out, download for offline and pick up on
+another device where you left off. Signed in with aza, your settings,
 pins, history, playlists and your own files follow you.
 Spotify needs Premium and your own Spotify developer app.
 
