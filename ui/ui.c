@@ -449,9 +449,8 @@ static void drop(bool gone) {                                 // `gone`: it was 
   page_drop(v);
   search_drop(v);
   if (!pages_open() && !player_is_open() && !search_on() && !finger.across) wall_drop();
-  bool swipes = swipe.n >= 0 && swipe.what > 0;
   swipe_drop(gone);
-  if (finger.across && !swipes) player_pull(gone ? AZ_GONE : AZ_UP, 0, on.now - finger.last > .08 ? 0 : finger.speed_x);
+  if (player_pulls()) player_pull(gone ? AZ_GONE : AZ_UP, 0, on.now - finger.last > .08 ? 0 : finger.speed_x);
 }
 
 void swiped(int what, int n, bool right) {
@@ -493,7 +492,8 @@ static void touch(AzPhase phase, float x, float y, double t) {
     if (finger.on.what == H_VOLUME) volume_set(x, finger.on);
     if (finger.on.what == H_DISC) disc_touch(phase, x, y);
     if (finger.on.what == H_GRIP) queue_grip(phase, finger.on.n, y);
-    if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y);
+    if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y, finger.on.r.h);
+    swipe_touch(finger.on);
     return;
   }
   if (!finger.down) return;
@@ -507,7 +507,7 @@ static void touch(AzPhase phase, float x, float y, double t) {
   if (finger.scrub || finger.on.what == H_GRIP || finger.on.what == H_SONG_GRIP || finger.on.what == H_VOLUME) {
     if (finger.scrub) scrub(phase, x, finger.on);
     else if (finger.on.what == H_VOLUME) volume_set(x, finger.on);
-    else if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y);
+    else if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y, finger.on.r.h);
     else queue_grip(phase, finger.on.n, y);
     finger.x = x;
     if (phase >= AZ_UP) finger.down = finger.scrub = false;
@@ -585,18 +585,18 @@ static void secondary(float x, float y) {
 
 static bool key(int k, bool command) {
   if (!core) return false;
-  if (command) return az_menu_is_open() || choices_open() || player_is_open() ? false : edit_key(page_feed(), k);
-  if (k == 127 && !az_typing()) return page_is_open() && !player_is_open() && edit_key(page_feed(), k);
+  if (command) return az_menu_is_open() || choices_open() || player_is_open() ? false : edit_key(page_keyed(), k);
+  if (k == 127 && !az_typing()) return page_is_open() && !player_is_open() && edit_key(page_keyed(), k);
   if (k == 27) {
     if (choices_open()) choices_close();
     else if (az_menu_is_open()) az_menu_close();
     else if (seeing_cover()) see_cover_end();
     else if (player_is_open()) player_close();
-    else if (page_feed() && az_typing_is("find")) {
-      feed_find(page_feed(), "");
+    else if (page_is_open() && az_typing_is("find")) {
+      feed_find(page_keyed(), "");
       az_type_end();
-    } else if (page_feed() && page_feed()->picked_n) picked_clear(page_feed());
-    else if (pages_open()) page_back();
+    } else if (page_is_open() && page_keyed()->picked_n) picked_clear(page_keyed());
+    else if (page_is_open()) page_back();
     else if (search_on()) search_end();
     else if (beside_open()) beside_close();
     else return false;
@@ -652,6 +652,7 @@ void ui_close(void) {
   feeds_close();
   player_reset();
   finger = (typeof(finger)){};
+  swipe = (struct Swipe){.n = -1};
   *said = 0;
   core = NULL;
 }

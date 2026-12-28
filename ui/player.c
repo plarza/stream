@@ -11,6 +11,7 @@ static struct { bool on, moved; float angle; } grabbed;
 static double words_left;        // when the finger last had the words
 static bool pulled;
 static StreamId words_of;
+static const StreamLyrics *measured;   // whose lines stand where they do
 static struct { int n; uint64_t key; float y, start; bool on; } grip;
 static Spring pull;              // to the side, in widths: the next song comes in from the right
 static bool pulls;
@@ -40,6 +41,8 @@ void player_reset(void) {
   pulls = false;
   mode = PLAYER_COVER;
   words_of = 0;
+  stream_release(measured);
+  measured = NULL;
   grip.on = false;
 }
 void player_mode(PlayerMode m) {
@@ -58,7 +61,7 @@ void player_choose(PlayerMode m) {
 // ---- the words
 
 enum { MOST_LINES = 1024 };
-static float line_y[MOST_LINES + 1], words_end, words_view;
+static float line_y[MOST_LINES + 1], words_end, words_view, measured_w, measured_size;
 static int lines_n;
 
 static int line_now(const StreamLyrics *l) {
@@ -97,11 +100,17 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
   look.wide = 104;
   float step = size * 1.2f, y = 0;
   lines_n = l->line_count < MOST_LINES ? (int)l->line_count : MOST_LINES;
-  for (int i = 0; i < lines_n; i++) {
-    line_y[i] = y;
-    y += (*l->lines[i].text ? paragraph(0, 0, r.w, l->lines[i].text, look, step, false) : step) + size * .62f;
+  if (measured != l || measured_w != r.w || measured_size != size) {
+    stream_release(measured);                                 // held, so that no other can be where it was
+    measured = stream_keep(l);
+    measured_w = r.w;
+    measured_size = size;
+    for (int i = 0; i < lines_n; i++) {
+      line_y[i] = y;
+      y += (*l->lines[i].text ? paragraph(0, 0, r.w, l->lines[i].text, look, step, false) : step) + size * .62f;
+    }
+    line_y[lines_n] = y;
   }
-  line_y[lines_n] = y;
   if (words_of != t->id) {
     words = (Scroll){};
     words_of = t->id;
@@ -645,6 +654,7 @@ void player_wheel(AzWheel how, float dy) {
 
 // Pulled to the side it moves with the finger, and goes on to the song it was thrown at.
 float player_pulled(void) { return pull.at; }
+bool player_pulls(void) { return pulls; }
 void player_pull(AzPhase phase, float dx, float v) {
   const StreamPlayer *p = stream_player(core);
   bool end = !p || (pull.at + dx > 0 ? !p->before : !p->after);

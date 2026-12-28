@@ -14,7 +14,13 @@ static Page pages[DEEP];
 static int deep;
 
 int pages_open(void) { return deep; }
-bool page_is_open(void) { return deep && pages[deep - 1].in.to > 0; }
+static Page *staying(void) {                                  // the uppermost that isn't sliding away
+  for (int i = deep; i--;)
+    if (pages[i].in.to > 0) return pages + i;
+  return NULL;
+}
+bool page_is_open(void) { return staying(); }
+Feed *page_keyed(void) { return page_is_open() ? staying()->feed : NULL; }
 float page_in(int i) { return i < deep ? pages[i].in.at : 0; }
 StreamId page_id(int i) { return i < deep ? pages[i].it.id : 0; }
 Feed *page_feed(void) { return deep ? pages[deep - 1].feed : NULL; }
@@ -766,7 +772,7 @@ void page_wheel(AzWheel how, float dy) {
 
 // The song that return plays is the one that is picked; up and down pick the one beside it, and bring it into sight.
 bool page_key(int k) {
-  Page *p = top();
+  Page *p = staying();
   int n = p ? feed_count(p->feed) : 0;
   if (!n || grid_only(p) || (k != 'u' && k != 'd' && k != '\n')) return false;
   Feed *f = p->feed;

@@ -71,26 +71,47 @@ void paragraph_lit(float x, float y, float w, const char *s, TextStyle t, float 
     az_text(x, y + at, line, t);
     float in = bytes - begins;
     if (in > 0) {
-      bool right = az_text_from_right(line);                  // then the light comes from there
-      float wide = az_text_width(line, t), reach = wide + 8;
+      // What is sung already, and of the letter that is being sung as much as is due, each from the side it is read from.
+      float wide = az_text_width(line, t);
+      AzSpan lit_[33] = {{0, wide, false}};
+      int k = (int)in, spans = 1;
       if (in < n) {
-        int k = (int)in;
         while (k && (line[k] & 0xc0) == 0x80) k--;
         int z = k + 1;
         while ((line[z] & 0xc0) == 0x80) z++;
-        float a[2] = {}, b[2];
-        if (k) az_text_part(line, 0, k, t, a);
-        az_text_part(line, 0, z, t, b);
-        if (right) reach = mix(k ? wide - a[0] : 0, wide - b[0], (in - k) / (z - k));
-        else reach = mix(k ? a[1] : 0, b[1], (in - k) / (z - k));
+        spans = k ? az_text_spans(line, 0, k, t, lit_, 32) : 0;
+        AzSpan now;
+        if (az_text_spans(line, k, z, t, &now, 1)) {
+          float part = (now.to - now.from) * (in - k) / (z - k);
+          if (now.right) now.from = now.to - part;
+          else now.to = now.from + part;
+          bool joins = false;                                 // most often it goes on from what stands beside it
+          for (int i = 0; i < spans && !joins; i++) {
+            if (now.right != lit_[i].right || fabsf(now.right ? lit_[i].from - now.to : now.from - lit_[i].to) > 1) continue;
+            if (now.right) lit_[i].from = now.from;
+            else lit_[i].to = now.to;
+            AzSpan last_ = lit_[i];
+            lit_[i] = lit_[spans - 1];
+            lit_[spans - 1] = last_;
+            joins = true;
+          }
+          if (!joins) lit_[spans++] = now;
+        }
       }
       t.color = fade(full, .30f);
-      for (int i = 0; i < 4; i++) {                           // four thin steps make the front soft
-        float lit_ = 4 + reach + (1.5f - i) * t.size * .12f;
-        az_clip((Rect){right ? x + wide + 4 - lit_ : x - 4, y + at - t.size * 1.2f, lit_, t.size * 1.7f});
-        az_text(x, y + at, line, t);
-        az_unclip();
-      }
+      for (int j = 0; j < spans; j++)
+        for (int i = 0; i < 4; i++) {                         // four thin steps make the front soft
+          AzSpan a = lit_[j];
+          float soft = in < n && j == spans - 1 ? (1.5f - i) * t.size * .12f : 0;
+          if (a.right) a.from -= soft;
+          else a.to += soft;
+          if (a.from < 1) a.from -= 4;                        // a letter may lean out of the line
+          if (a.to > wide - 1) a.to += 4;
+          if (a.to <= a.from) continue;
+          az_clip((Rect){x + a.from, y + at - t.size * 1.2f, a.to - a.from, t.size * 1.7f});
+          az_text(x, y + at, line, t);
+          az_unclip();
+        }
     }
     at += step;
   }

@@ -6,6 +6,7 @@ char fake_did[256];
 uint64_t fake_moved, fake_before;
 const char **fake_words;
 uint32_t fake_removed;
+int fake_lines = 40;
 static void fake_note(const char *what) {
   size_t n = strlen(fake_did);
   if (n + strlen(what) + 2 < sizeof fake_did) snprintf(fake_did + n, sizeof fake_did - n, "%s ", what);
@@ -412,15 +413,16 @@ void stream_set_spotify_client(StreamCore *c, const char *s) {}
 float stream_download_of(const StreamCore *c, StreamId t) { return t % 23 == 0 ? .4f : -1; }
 
 const StreamLyrics *stream_lyrics(StreamCore *c, const StreamTrack *t) {
-  static StreamLyricLine l[40];
+  static StreamLyricLine l[1000];
   static StreamLyricWord w[] = {{0, "This "}, {0, "is "}, {0, "the "}, {0, "line "}, {0, "being "}, {0, "sung"}};
   static const char *words[] = {"First a short line", "and then one that is long enough to have to go on to a second line", "This is the line being sung", "with another after it", "", "and the last one of the verse"};
   static StreamLyrics v = {STREAM_LYRICS_FOUND, STREAM_WORDS, l, 40, "Test"};
-  for (int i = 0; i < 40; i++) l[i] = (StreamLyricLine){.start_ms = 4000 + i * 4200, .text = (fake_words ? fake_words : words)[i % 6]};
+  for (int i = 0; i < fake_lines; i++) l[i] = (StreamLyricLine){.start_ms = 4000 + i * 4200, .text = (fake_words ? fake_words : words)[i % 6]};
+  v.line_count = fake_lines;
   uint32_t at = stream_position_ms(c);
   int k = ((int)at - 4000) / 4200;
   for (int i = 0; i < 6; i++) w[i].start_ms = 4000 + k * 4200 + i * 500;
-  if (k >= 0 && k < 40 && k % 6 == 2) l[k].words = w, l[k].word_count = 6;
+  if (k >= 0 && k < fake_lines && k % 6 == 2) l[k].words = w, l[k].word_count = 6;
   return SNAP(&v);
 }
 void fake_duet(const char *all, const char *a, const char *b) {

@@ -375,8 +375,10 @@ static bool swipe_lost(void) {
   if (!swipe.lost && swipe_key(swipe.what, swipe.n) != swipe.key) swipe.lost = true, swipe.at = 0;
   return swipe.lost;
 }
+static uint64_t touched;                                      // the song it was when the finger came down
+void swipe_touch(AzHot h) { touched = h.what == H_ROW || h.what == H_FOUND || h.what == H_JUMP ? swipe_key(h.what, h.n) : 0; }
 void swipe_drag(AzHot h, float dx, bool out) {
-  if (swipe.n != h.n || swipe.what != h.what) swipe = (struct Swipe){.what = h.what, .n = h.n, .out = out, .key = swipe_key(h.what, h.n)};
+  if (swipe.n != h.n || swipe.what != h.what) swipe = (struct Swipe){.what = h.what, .n = h.n, .out = out, .key = touched};
   if (swipe_lost()) return;
   bool was = fabsf(swipe.at) > FAR;
   swipe.at += dx * (was && swipe.at * dx > 0 ? .4f : 1);
@@ -417,8 +419,8 @@ static const char *guests(const char *all, const char *owner) {
 }
 
 // A song that is carried to another place in its playlist. The others make way.
-void song_grip(Feed *f, AzPhase phase, int n, float y) {
-  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = carried.h, .on = true};
+void song_grip(Feed *f, AzPhase phase, int n, float y, float high) {
+  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = high, .on = true};
   carried.y = y;
   if (phase < AZ_UP || !carried.on) return;
   carried.on = false;

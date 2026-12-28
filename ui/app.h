@@ -149,7 +149,7 @@ float row_height(RowLook look);
 void song_row(Feed *f, int i, float x, float w, float middle, float alpha, RowLook look);
 RowLook row_look(const Feed *f, float w);
 void play_row(Feed *f, int i);
-void song_grip(Feed *f, AzPhase phase, int n, float y);
+void song_grip(Feed *f, AzPhase phase, int n, float y, float high);
 void press_row(Feed *f, int i);                               // plays it; with shift or command it is only picked
 bool row_picked(const Feed *f, int i);
 void pick_only(Feed *f, int i);
@@ -165,6 +165,7 @@ void dancing(float x, float y, Color c, bool playing);        // the bars beside
 
 // A row that is pulled to the side, on a phone: to the right it plays next, to the left it is taken out.
 extern struct Swipe { int what, n; float at; bool out, lost; uint64_t key; } swipe;
+void swipe_touch(AzHot on);
 void swipe_drag(AzHot on, float dx, bool out);
 void swipe_drop(bool gone);
 bool swipe_step(float dt);
@@ -214,6 +215,7 @@ void page_back(void);
 void pages_back(void);                                        // all of them
 int pages_open(void);                                         // those that are sliding away too
 bool page_is_open(void);                                      // one that is there to stay
+Feed *page_keyed(void);                                       // the one that keys are for
 float page_in(int i);                                         // how far in, 0 to 1
 StreamId page_id(int i);
 Feed *page_feed(void);                                        // the top one's
@@ -276,6 +278,7 @@ PlayerMode beside_mode(void);
 void names(const StreamTrack *t, float x, float y, float w, TextStyle s);   // who it is by, each name to be touched
 void beside_close(void);
 float player_pulled(void);
+bool player_pulls(void);                                      // the finger has it
 void player_pull(AzPhase phase, float dx, float speed);       // to the side: the next song, or the one before
 void volume_set(float x, AzHot h);
 void volume_mute(void);

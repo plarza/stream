@@ -484,6 +484,14 @@ static void benches(void) {
   bench("player opens", 90, ^(int i) { if (!i) ui_player(0); });
   bench("player", 60, ^(int i) { (void)i; });
   bench("lyrics", 120, ^(int i) { if (!i) ui_player(1); });
+  static const char *long_[6] = {"沈むように溶けてゆくように二人だけの空が広がる夜に", "그대를 사랑하는 마음이 봄날처럼 따뜻하게 피어나요", "نسم علينا الهوا من مفرق الوادي يا هوا دخل الهوا خدني على بلادي", "เพลงนี้มีชื่อยาวมากจนไม่มีที่พอให้เขียนทั้งหมดในบรรทัดเดียว", "लग जा गले कि फिर ये हसीं रात हो न हो", "and then one that is long enough to have to go on to a second line"};
+  ui_player(-1);
+  run(1);
+  fake_words = long_;
+  fake_lines = 1000;
+  bench("1000 lines, 6 scripts", 120, ^(int i) { if (!i) ui_player(1); });
+  fake_words = NULL;
+  fake_lines = 40;
 }
 
 // ---- in a window that nobody sees: how steadily frames come, on the screen it is on
@@ -813,7 +821,96 @@ static void languages(void) {
   }
   fake_words = NULL;
 }
+static void keys_are_for_the_page_that_stays(void) {
+  anew(true, 1280, 900);
+  see(1);
+  see(2);
+  app.key(27, false);
+  run(.02);
+  app.key('d', false);
+  SO(page_keyed()->id == fake_playlist(1).id && page_keyed()->picked_n == 1);
+  run(1);
+  SO(pages_open() == 1);
+  picked_clear(page_keyed());
+  app.key(27, false);
+  run(.02);
+  app.key('?', false);
+  run(1);
+  SO(search_on());
+  see(1);
+  app.key(27, false);
+  run(.02);
+  app.key(27, false);
+  SO(!search_on());
+}
+static void a_swipe_is_of_the_song_that_was_touched(void) {
+  anew(false, 402, 874);
+  see(0);
+  AzHot row = nth(H_ROW, 2);
+  float x = row.r.x + row.r.w * .8f, y = row.r.y + row.r.h / 2;
+  fake_removed = 0;
+  app.touch(AZ_TOUCH, x, y, now);
+  fake_lose(0);
+  frame();
+  for (int i = 1; i <= 16; i++) app.touch(AZ_MOVE, x - i * 12, y, now), run(.02);
+  app.touch(AZ_UP, x - 192, y, now);
+  SO(!fake_removed);
+}
+static void a_flick_over_the_filters_leaves_the_song_alone(void) {
+  anew(false, 402, 874);
+  ui_search("ty");
+  run(1);
+  frame();
+  AzRect r = named("Albums")->r;
+  fake_did[0] = 0;
+  StreamId was = stream_player(NULL)->track->id;
+  float x = r.x + r.w / 2, y = r.y + r.h / 2;
+  app.touch(AZ_TOUCH, x, y, now);
+  for (int i = 1; i <= 8; i++) run(.01), app.touch(AZ_MOVE, x - i * 24, y, now);
+  app.touch(AZ_UP, x - 192, y, now);
+  SO(stream_player(NULL)->track->id == was);
+  fake_held -= 2;
+}
+static void long_words_in_any_writing_cost_little(void) {
+  static char lines[6][128];
+  static const char *all[6];
+  for (int i = 0; i < 6; i++) {
+    char *to = lines[i];
+    for (int k = 0; k < 24; k++) {
+      int c = 0x4e00 + (i * 24 + k) * 37;
+      *to++ = (char)(0xe0 | c >> 12), *to++ = (char)(0x80 | (c >> 6 & 63)), *to++ = (char)(0x80 | (c & 63));
+    }
+    all[i] = lines[i];
+  }
+  anew(false, 402, 874);
+  fake_words = all;
+  fake_lines = 1000;
+  ui_player(1);
+  run(2);
+  frame();
+  SO(frame().atlas_dirty_to == 0);
+  named("Pause");
+  fake_words = NULL;
+  fake_lines = 40;
+  TextStyle t = {.size = 28, .weight = 700, .color = WHITE};
+  const char *both = "Supercalifragilisticexpialidocious日本語の歌詞がここに続く", *mixed = "hello حبيبي يا نور";
+  SO(az_text_line(both, 346, t) < (int)strlen(both));
+  char bad[600];
+  memset(bad, 0x80, sizeof bad);
+  bad[599] = 0;
+  SO(az_text_line(bad, 100, t) > 0);
+  AzSpan at[8];
+  int n = az_text_spans(mixed, 0, 8, t, at, 8);              // "hello " and the first letter, which is at the far end
+  SO(n == 2);
+  float lit = 0;
+  for (int i = 0; i < n; i++) lit += at[i].to - at[i].from;
+  SO(lit < az_text_width(mixed, t) * .6f);
+}
 static int check(void) {
+  keys_are_for_the_page_that_stays();
+  a_swipe_is_of_the_song_that_was_touched();
+  a_flick_over_the_filters_leaves_the_song_alone();
+  long_words_in_any_writing_cost_little();
   a_row_is_only_taken_out_by_letting_go();
   a_song_in_the_hand_stays_under_the_finger();
   many_songs_stay_picked();
