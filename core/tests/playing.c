@@ -730,11 +730,14 @@ static void the_place_never_goes_back(void) {
   CHECK(paused >= last && paused <= 334);
   stream_playing_resume(fake->playing);
   last = paused;
+  uint64_t looked = aza_ticks_ms();
   for (int i = 0; i < 24; i++) {
     float left[4096], right[4096];
     if (i % 8 == 0) stream_playing_render(fake->playing, left, right, 4096);
     uint32_t now = stream_playing_position(fake->playing);
-    CHECK(now >= last && now - last < 64);
+    uint64_t moment = aza_ticks_ms();
+    CHECK(now >= last && now - last <= moment - looked + 2);   // no further than there was time for
+    looked = moment;
     last = now;
     aza_sleep(NULL, 10);
   }
@@ -1056,7 +1059,9 @@ static void a_queue_changed_in_the_last_second_leaves_no_silence(void) {
   stream_playing_play_next(fake->playing, &songs[2], 1);
   double silence = hear_as_it_goes(fake, 4);
   printf("     silent for %.0f ms\n", silence);
+#if !__has_feature(thread_sanitizer)  // how fast it is: many times slower there
   CHECK(silence < 128);
+#endif
   CHECK(plays(fake, "drums 98 3100"));
   let_go(songs, 3);
   fake_free(fake);
