@@ -252,7 +252,7 @@ static void day_name(char out[64], const char *day) {          // "Today", "Yest
   mktime(&t);
   if (t.tm_year == now.tm_year && t.tm_yday == now.tm_yday) snprintf(out, 64, "Today");
   else if (t.tm_year == before.tm_year && t.tm_yday == before.tm_yday) snprintf(out, 64, "Yesterday");
-  else strftime(out, 64, t.tm_year == now.tm_year ? "%A %e %B" : "%A %e %B %Y", &t);
+  else strftime(out, 64, t.tm_year == now.tm_year ? "%A %-d %B" : "%A %-d %B %Y", &t);
 }
 
 static void draw_rows(float alpha) {
