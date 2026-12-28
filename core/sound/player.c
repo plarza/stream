@@ -91,6 +91,7 @@ struct StreamPlaying {
   AZA_LIST(Segment) segments;
   uint32_t rest;      // where it stands while nothing of it is buffered
   uint32_t feeding;   // the song being decoded, by its key; 0 when there's nobody decoding
+  bool over;          // that is the next, and the song last written is decoded to its end: also when it is the same again
   bool done;          // everything there is has been decoded
   bool held;          // the end of the last song written is kept back to be mixed
   const Tail *tail;   // of the song last written, once all of it is
@@ -310,6 +311,7 @@ static void feed(StreamPlaying *playing, uint64_t generation, uint32_t key, uint
   playing->held = false;
   playing->resumes = 0;
   playing->again = false;
+  playing->over = false;
   playing->feeding = key;
   playing->done = false;
   output_set_complete(&playing->output, false);
@@ -597,7 +599,7 @@ static void follow(StreamPlaying *playing) {
   uint32_t next = key_at(playing, at == QUEUE_NONE ? QUEUE_NONE : queue_after(queue, at));
   if (playing->feeding) {
     // The one being fetched, of which there's nothing yet.
-    bool begun = count == 0 || playing->segments.items[count - 1].key == playing->feeding;
+    bool begun = count == 0 || (playing->segments.items[count - 1].key == playing->feeding && !playing->over);
     bool alone = playing->held && playing->sleeps_after && count && playing->segments.items[count - 1].key == playing->sleeps_after;
     if (begun || (next == playing->feeding && !alone)) return;
     uint64_t written = output_written(output);
@@ -920,6 +922,7 @@ static bool put_together(Feeder *feeder, uint32_t key, uint32_t ms) {
     uint64_t song = (uint64_t)ms * rate / 1000 + mix.turn_at;
     Segment segment = {.frame = begins + mix.turn, .key = key, .ms = (uint32_t)(song * 1000 / rate), .song = song, .mixed = begins};
     AZA_PUSH(&playing->segments, segment);
+    playing->over = false;
     playing->held = false;
   }
   leave(playing);
@@ -966,6 +969,7 @@ static bool begin_segment(const Feeder *feeder, uint32_t key, uint32_t ms) {
     segment.resumed = playing->resumes == key;
     playing->resumes = 0;
     AZA_PUSH(&playing->segments, segment);
+    playing->over = false;
   }
   leave(playing);
   aza_raise(playing->bell);
@@ -1143,7 +1147,7 @@ static uint32_t next_song(Feeder *feeder, uint32_t key, Ending ending, uint32_t 
     }
     size_t index = queue_index(&playing->queue, key);
     if (index != QUEUE_NONE && failures < FAILURES) next = key_at(playing, queue_after(&playing->queue, index));
-    if (next) playing->feeding = next;
+    if (next) playing->feeding = next, playing->over = true;
   }
   leave(playing);
   return next;
@@ -1178,6 +1182,7 @@ static uint32_t from_its_end(Feeder *feeder, const Job *job) {
     uint64_t song = tail->song + job->from;
     Segment segment = {.frame = output_written(&playing->output), .key = job->key, .ms = (uint32_t)(song * 1000 / output_rate(&playing->output)), .song = song, .resumed = true};
     AZA_PUSH(&playing->segments, segment);
+    playing->over = false;
     playing->held = true;
     feeder->how = FEED_KEEP_END;
     feeder->end_key = job->key;
@@ -1188,7 +1193,17 @@ static uint32_t from_its_end(Feeder *feeder, const Job *job) {
   playing->resumes = 0;
   leave(playing);
   aza_raise(playing->bell);
-  return good ? next_song(feeder, job->key, SONG_FINISHED, 0) : 0;
+  if (!good) return 0;
+  // First enough of it on its way to the ear for all that has to happen before there's more.
+  uint64_t enough = (uint64_t)output_rate(&playing->output) * 4;
+  uint64_t there = output_pending(&playing->output);
+  if (feeder->tail && there < enough) {
+    size_t left = tail->count - feeder->from;
+    size_t some = left < enough - there ? left : (size_t)(enough - there);
+    if (!through(feeder, tail->stereo + feeder->from * 2, some)) return 0;
+    feeder->from += some;
+  }
+  return next_song(feeder, job->key, SONG_FINISHED, 0);
 }
 
 static void decode(Feeder *feeder, const Job *job) {
@@ -1237,7 +1252,7 @@ static void decode(Feeder *feeder, const Job *job) {
     // All that takes time, and something may have been put behind it meanwhile.
     size_t index = last ? queue_index(&playing->queue, last) : QUEUE_NONE;
     key = good && index != QUEUE_NONE && failures < FAILURES ? key_at(playing, queue_after(&playing->queue, index)) : 0;
-    if (good) playing->feeding = key;
+    if (good) playing->feeding = key, playing->over = key != 0;
     if (good && !key) {
       playing->done = true;
       output_set_complete(&playing->output, true);

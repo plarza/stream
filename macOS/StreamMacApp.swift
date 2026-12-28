@@ -7,7 +7,10 @@ import SwiftUI
 final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSPopoverDelegate {
     static let shared = MacApp()
     static func main() {
+        // The library and the GPU open while the system says hello to its window server, which takes longer than both.
+        _ = AppModel.shared
         let app = NSApplication.shared
+        az_tell("application")
         app.delegate = shared
         app.setActivationPolicy(AppModel.isTesting ? .accessory : .regular)
         app.run()
@@ -38,6 +41,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
             window.setFrameUsingName("main")
             window.setFrameAutosaveName("main")
         }
+        az_tell("window")
         if AppModel.isTesting { window.orderFront(nil) } else { window.makeKeyAndOrderFront(nil) }
     }
 

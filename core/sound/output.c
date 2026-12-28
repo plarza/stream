@@ -171,7 +171,11 @@ static void wait_for_room(Output *output, uint64_t generation) {
     // Paused, nothing leaves the ring: whoever plays again wakes this.
     uint32_t wait = AZA_FOREVER;
     if (writer.playing) {
-      uint64_t ms = less(held(output), ahead(output)) * 1000 / output_rate(output);
+      uint64_t frames = less(held(output), ahead(output));
+      // What was cut out is still counted until the device comes to it, and gone all at once then.
+      uint64_t from = atomic_load_explicit(&output->from, ACQUIRE);
+      uint64_t until = from == NEVER ? NEVER : less(from, output_played(output));
+      uint64_t ms = (frames < until ? frames : until) * 1000 / output_rate(output);
       wait = ms < 16 ? 16 : (uint32_t)ms;
     }
     output_sleep(output, wait, may_write, &writer);

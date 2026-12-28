@@ -119,6 +119,11 @@ final class AppModel {
         playerChanged()
         if Self.isTesting, let m = Self.argument("-musicFolder") { setMusicFolders([m]) }
         stream_start(core)
+        // What nobody sees comes after what they do.
+        DispatchQueue.main.async { if self.core == core { self.settle() } }
+    }
+
+    private func settle() {
         #if os(iOS)
         let shares = true
         #else

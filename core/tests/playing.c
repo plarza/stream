@@ -987,6 +987,66 @@ static void sleep_is_forgotten_when_it_should_be(void) {
   fake_free(fake);
 }
 
+// As a device does it: so much every so often, and nobody woken for it. Answers the longest silence, in ms.
+static double hear_as_it_goes(Fake *fake, double seconds) {
+  float left[4410];
+  float right[4410];
+  uint64_t began = aza_ticks_ms();
+  uint64_t took = 0;
+  uint64_t silent = 0;
+  uint64_t longest = 0;
+  while (took < (uint64_t)(seconds * 44100)) {
+    uint64_t due = (aza_ticks_ms() - began) * 441 / 10;
+    while (took < due) {
+      uint32_t some = due - took < 441 ? (uint32_t)(due - took) : 441;
+      uint32_t got = stream_playing_render(fake->playing, left, right, some);
+      silent = got < some ? silent + some - got : 0;
+      if (silent > longest) longest = silent;
+      took += some;
+    }
+    aza_sleep(NULL, 8);
+  }
+  return (double)longest / 44.1;
+}
+
+static void a_queue_changed_in_the_last_second_leaves_no_silence(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[3] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "One", 2), drums_of("drums 98 3100", "Third", 7)};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  play(fake, songs, 2);
+  stream_playing_seek(fake->playing, DRUMS_MS - 3000);
+  aza_sleep(NULL, 512);
+  hear_as_it_goes(fake, 2);
+  stream_playing_play_next(fake->playing, &songs[2], 1);
+  double silence = hear_as_it_goes(fake, 4);
+  printf("     silent for %.0f ms\n", silence);
+  CHECK(silence < 128);
+  CHECK(plays(fake, "drums 98 3100"));
+  let_go(songs, 3);
+  fake_free(fake);
+}
+
+static void repeat_on_and_off_again_repeats_nothing(void) {
+  Fake *fake = fake_new();
+  const StreamTrack *songs[2] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "Other", 5)};
+  Ear ear = {0};
+  stream_playing_set_device(fake->playing, 44100, 0);
+  stream_playing_set_mixing(fake->playing, true);
+  play(fake, songs, 2);
+  stream_playing_seek(fake->playing, DRUMS_MS - 42000);
+  aza_sleep(NULL, 512);
+  hear_slowly(fake, &ear, 44100 * 8);
+  stream_playing_set_repeat(fake->playing, true);
+  aza_sleep(NULL, 64);
+  hear_slowly(fake, &ear, 44100);
+  stream_playing_set_repeat(fake->playing, false);
+  hear_slowly(fake, &ear, 44100 * 34);
+  UNTIL(plays(fake, "drums 104 2300"));
+  free(ear.items);
+  let_go(songs, 2);
+  fake_free(fake);
+}
+
 static void an_album_is_never_mixed(void) {
   Fake *fake = fake_new();
   const StreamTrack *songs[2] = {drums_of("drums 100 900", "One", 1), drums_of("drums 104 2300", "One", 2)};
@@ -1283,6 +1343,8 @@ int main(int count, char **arguments) {
       ASIDE(a_song_taken_out_again_isnt_heard),
       ASIDE(a_queue_changed_while_two_play_together_changes_where_the_second_takes_over),
       ASIDE(sleep_is_forgotten_when_it_should_be),
+      ASIDE(a_queue_changed_in_the_last_second_leaves_no_silence),
+      ASIDE(repeat_on_and_off_again_repeats_nothing),
       ASIDE(a_queue_of_a_hundred_thousand_songs_never_keeps_anyone_waiting),
       ASIDE(whatever_is_asked_at_once_it_plays_on),
       ASIDE(whatever_is_asked_while_songs_are_mixed_it_plays_on),
