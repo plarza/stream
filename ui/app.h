@@ -340,6 +340,7 @@ bool player_step(float dt, bool held);
 float player_in(void);
 bool player_is_open(void);
 void player_draw(void);
+bool player_key(int key);                                     // the queue's songs, by the arrow keys
 bool player_drag(float x0, float y0, float dy, float speed);  // true: the finger has the player itself
 void player_drop(float speed, bool gone);
 void player_lift(AzPhase phase, float dy, float speed);       // up out of the bar, under the finger

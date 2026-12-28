@@ -16,6 +16,7 @@ static float sheet_top(void) { return mix(on.h - dock_height(), held.y.at, in_.a
 static StreamId words_of;
 static const StreamLyrics *measured;   // whose lines stand where they do
 static struct { int n; uint64_t key; float y, start; bool on; } grip;
+static int queue_keyed = -1;
 static Spring pull;              // to the side, in widths: the next song comes in from the right
 static bool pulls;
 static StreamId shown, was_before, was_after;
@@ -59,6 +60,7 @@ void player_mode(PlayerMode m) {
   side.to = m != PLAYER_COVER;
   if (m != PLAYER_COVER) last = m;
   if (m == PLAYER_QUEUE) queue_ = (Scroll){};
+  queue_keyed = -1;
   words_left = 0;
 }
 
@@ -264,7 +266,7 @@ static void draw_queue(Rect r, float alpha) {
     const StreamTrack *t = queued(q, i)->track;
     float edge = 1 - ease(mid, r.y + r.h - 70, r.y + r.h), a = alpha * edge;
     Rect row = {r.x - 16, mid - QUEUED / 2 + 1, r.w + 32, QUEUED - 2};
-    bool lit = over(row), carried_ = grip.on && i == grip.n;
+    bool lit = over(row) || i == queue_keyed, carried_ = grip.on && i == grip.n;
     float in = hand(H_JUMP, i);
     if (lit || in > 0 || carried_) az_fill(row, 12, fade(WHITE, (carried_ ? .16f : lit ? .08f : .11f * in) * a));
     float dx = swipe_draw(H_JUMP, i, row);
@@ -693,6 +695,25 @@ static bool has_words(void) {
 }
 static bool on_list(float x, float y) { return on.wide ? x > on.w * .56f && y < on.h - 200 : y > on.top + 100 && y < on.h - 290; }
 Scroll *player_scroll(float x, float y) { return !on_list(x, y) ? NULL : mode == PLAYER_QUEUE ? &queue_ : mode == PLAYER_LYRICS && has_words() ? &words : NULL; }
+bool player_key(int key) {
+  if (mode != PLAYER_QUEUE) return false;
+  const StreamQueue *q = stream_queue(core);
+  int n = queue_count(q);
+  bool its = n > 0 && (key == 'd' || key == 'u' || (queue_keyed >= 0 && queue_keyed < n && (key == '\n' || key == 127)));
+  if (its && (key == 'd' || key == 'u')) {
+    queue_keyed = (int)clampf(queue_keyed + (key == 'd' ? 1 : -1), 0, n - 1);
+    float y = queue_y(q, queue_keyed);
+    scroll_to(&queue_, clampf(clampf(queue_.at, y + QUEUED * 2 - queue_view, fmaxf(y + QUEUED * 2 - queue_view, y - HEADED)), 0, queue_end()));
+    on.px = on.py = -1;
+  }
+  stream_release(q);
+  if (its && key == '\n') queue_jump(queue_keyed), queue_keyed = -1;
+  if (its && key == 127) {
+    queue_take_out(queue_keyed);
+    if (queue_keyed >= n - 1) queue_keyed = n - 2;
+  }
+  return its;
+}
 bool player_drag(float x0, float y0, float dy, float v) {
   bool list = on_list(x0, y0);
   if (!pulled && mode == PLAYER_LYRICS && list && has_words() && (on.wide || dy < 0 || words.at > words.from || scroll_caught(&words))) {

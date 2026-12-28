@@ -800,6 +800,7 @@ static bool key(int k, bool command) {
   if (!command && choices_open() && choices_key(k)) return true;
   if (!command && az_menu_is_open() && !choices_open() && k != 27 && az_menu_key(k)) return true;
   if (command) return az_menu_is_open() || choices_open() || player_is_open() ? false : edit_key(page_keyed(), k);
+  if (k == 127 && player_is_open() && on.wide) return player_key(k);
   if (k == 127 && !az_typing()) return page_is_open() && !player_is_open() && edit_key(page_keyed(), k);
   if (k == 27) {
     if (choices_open()) choices_close();
@@ -825,6 +826,7 @@ static bool key(int k, bool command) {
     return true;
   }
   if (player_is_open()) {                                     // five seconds on or back
+    if (on.wide && player_key(k)) return true;
     if (!on.wide || (k != 'l' && k != 'r')) return false;
     float to = song_at() + (k == 'r' ? 5 : -5);
     stream_seek(core, (uint32_t)(fmaxf(to, 0) * 1000));

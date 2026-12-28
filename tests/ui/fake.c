@@ -208,6 +208,7 @@ void stream_queue_move(StreamCore *c, uint64_t k, uint64_t before) { fake_moved 
   queued_n++;
 }
 void stream_queue_jump(StreamCore *c, uint64_t k) {
+  fake_note("jump");
   (void)c;
   for (int i = 0; i < queued_n; i++)
     if (queued[i].key == k) start(queued[i].track, now_playing.context_id, now_playing.context_title, 0);

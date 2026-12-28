@@ -1578,6 +1578,14 @@ static void the_keys_reach_everything(void) {
   app.key('\n', false), go(1);
   SO(pages_open() == deep_ + 1);                              // past the songs are the records
 }
+static void the_queue_goes_by_the_keys(void) {
+  window_();
+  ui_player(2), go(1.5);
+  *fake_did = 0;
+  app.key('d', false), app.key('d', false), app.key('\n', false), go(.3);
+  SO(strstr(fake_did, "jump"));
+  ui_player(-1), go(1);
+}
 static void nothing_lights_up_under_a_menu(void) {
   window_();
   see(11), go(1);
@@ -1633,6 +1641,7 @@ static int check(void) {
   a_click_is_where_it_ends();
   a_song_is_dragged_to_its_place_and_to_the_queue();
   the_keys_reach_everything();
+  the_queue_goes_by_the_keys();
   nothing_lights_up_under_a_menu();
   a_screen_reader_does_what_it_says();
   return_makes_the_playlist();
