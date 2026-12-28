@@ -495,6 +495,8 @@ StreamTicket stream_play(StreamCore *core, StreamList list, StreamOrder order, S
 // Plays a tile: a song, or all of an album, playlist or artist; of a podcast, the newest episode not
 // heard to its end.
 StreamTicket stream_play_item(StreamCore *core, StreamId id, bool shuffle, StreamDone _Nullable done, void *_Nullable context);
+// The mouse rests on it, or a finger is on it: its first bytes and its key are fetched, so that it plays at once.
+void stream_expect(StreamCore *core, StreamId track);
 StreamTicket stream_play_next(StreamCore *core, StreamList songs, StreamDone _Nullable done, void *_Nullable context);
 StreamTicket stream_play_later(StreamCore *core, StreamList songs, StreamDone _Nullable done, void *_Nullable context);
 // A Spotify song carried on from another device.

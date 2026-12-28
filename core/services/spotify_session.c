@@ -216,6 +216,7 @@ static void free_spotify(StreamSpotify *spotify) {
   while (spotify->jobs) pthread_cond_wait(&spotify->jobs_done, &spotify->lock);
   pthread_mutex_unlock(&spotify->lock);
   stream_sound_close(spotify->next);
+  stream_sound_close(spotify->likely);
   aza_thread_join(spotify->reader);
   stream_line_close(spotify->line);
   stream_song_cache_free(spotify->cache);
@@ -248,12 +249,15 @@ static bool is_live(StreamSession *session) {
 static StreamSound *take_next(StreamSpotify *spotify, StreamId id) {
   pthread_mutex_lock(&spotify->lock);
   StreamSound *next = spotify->next;
-  bool this = next && spotify->next_id == id;
+  StreamSound *likely = spotify->likely;
+  bool is_next = next && spotify->next_id == id;
+  bool is_likely = !is_next && likely && spotify->likely_id == id;
+  if (is_likely) spotify->likely = NULL;
   spotify->next = NULL;
   pthread_mutex_unlock(&spotify->lock);
-  if (this) return next;
+  if (is_next) return next;
   stream_sound_close(next);
-  return NULL;
+  return is_likely ? likely : NULL;
 }
 
 static bool open_song(StreamSession *session, StreamId id, bool loudness, StreamOpened *opened, AzaCancel *cancel, AzaError *error) {
@@ -274,6 +278,7 @@ static bool open_song(StreamSession *session, StreamId id, bool loudness, Stream
 typedef struct {
   StreamSpotify *spotify;
   StreamId id;
+  bool likely;
 } Ahead;
 
 static void open_ahead(void *context) {
@@ -281,10 +286,11 @@ static void open_ahead(void *context) {
   StreamSpotify *spotify = ahead->spotify;
   StreamSound *sound = stream_sound_open(spotify, ahead->id, spotify->over, NULL);
   pthread_mutex_lock(&spotify->lock);
-  StreamSound *before = sound ? spotify->next : NULL;
+  void **place = ahead->likely ? &spotify->likely : &spotify->next;
+  StreamSound *before = sound ? *place : NULL;
   if (sound) {
-    spotify->next = sound;
-    spotify->next_id = ahead->id;
+    *place = sound;
+    *(ahead->likely ? &spotify->likely_id : &spotify->next_id) = ahead->id;
   }
   pthread_mutex_unlock(&spotify->lock);
   stream_sound_close(before);
@@ -296,16 +302,24 @@ static void open_ahead(void *context) {
   pthread_mutex_unlock(&spotify->lock);
 }
 
-static void prepare(StreamSession *session, StreamId id) {
+static void fetch_ahead(StreamSession *session, StreamId id, bool likely) {
   StreamSpotify *spotify = of(session);
   pthread_mutex_lock(&spotify->lock);
-  bool there = spotify->next && spotify->next_id == id;
+  bool there = (spotify->next && spotify->next_id == id) || (likely && spotify->likely && spotify->likely_id == id);
   if (!there) spotify->jobs++;
   pthread_mutex_unlock(&spotify->lock);
   if (there) return;
   Ahead *ahead = AZA_NEW(Ahead);
-  *ahead = (Ahead){.spotify = spotify, .id = id};
+  *ahead = (Ahead){.spotify = spotify, .id = id, .likely = likely};
   aza_run(stream_services_pool(), open_ahead, ahead);
+}
+
+static void prepare(StreamSession *session, StreamId id) {
+  fetch_ahead(session, id, false);
+}
+
+static void expect(StreamSession *session, StreamId id) {
+  fetch_ahead(session, id, true);
 }
 
 static bool here(StreamSession *session, StreamId id) {
@@ -420,6 +434,7 @@ static StreamSpotify *new_spotify(const Connector *from, const char *device, Aza
       .is_live = is_live,
       .open = open_song,
       .prepare = prepare,
+      .expect = expect,
       .here = here,
       .save = save,
       .ask = ask,

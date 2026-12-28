@@ -329,6 +329,31 @@ static void ahead_and_kept(void) {
   uint8_t *want = song_bytes(120, 2);
   CHECK(read_whole(opened.bytes, want + WORLD_HEADER, WORLD_AUDIO - WORLD_HEADER, &error));
   opened.bytes->close(opened.bytes);
+  // One that is only expected keeps out of the way of the next, and either is there when it's played.
+  world_forget(d.world);
+  s->prepare(s, world_id("track", 125));
+  s->expect(s, world_id("track", 126));
+  aza_sleep(NULL, 400);
+  world_forget(d.world);
+  CHECK(s->here(s, world_id("track", 125)));
+  CHECK(s->open(s, world_id("track", 126), false, &opened, NULL, &error));
+  CHECK_INT(world_asked(d.world, "extended-metadata"), 0);
+  opened.bytes->close(opened.bytes);
+  // With 60 ms for every answer, as from another continent: what was expected is there at once, what wasn't takes them all.
+  d.world->slow_ms = 60;
+  uint64_t since = aza_ticks_ms();
+  CHECK(s->open(s, world_id("track", 127), false, &opened, NULL, &error));
+  uint64_t cold = aza_ticks_ms() - since;
+  opened.bytes->close(opened.bytes);
+  s->expect(s, world_id("track", 128));
+  aza_sleep(NULL, 600);
+  since = aza_ticks_ms();
+  CHECK(s->open(s, world_id("track", 128), false, &opened, NULL, &error));
+  uint64_t warm = aza_ticks_ms() - since;
+  opened.bytes->close(opened.bytes);
+  d.world->slow_ms = 0;
+  printf("     a song opens in %llu ms, one that was expected in %llu\n", cold, warm);
+  CHECK(warm < cold);
   // As a file: a plain Ogg one, without Spotify's page.
   char to[128];
   snprintf(to, sizeof to, "%s/song.ogg", d.folder);

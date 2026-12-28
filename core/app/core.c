@@ -169,6 +169,33 @@ static bool prepare(StreamAsk *ask, AzaError *error) {
   return good;
 }
 
+static bool expect(StreamAsk *ask, AzaError *error) {
+  (void)error;
+  StreamCore *core = ask->core;
+  StreamId id = *STREAM_WITH(StreamId, ask);
+  StreamWhere where = stream_library_where(core->lib, &ask->arena, id);
+  char *kept = where.path ? NULL : stream_kept_path(core, where.kept);
+  StreamSession *session = where.path || kept ? NULL : stream_session_held(core);
+  if (session && session->expect && session->is_live(session)) session->expect(session, id);
+  if (session) session->drop(session);
+  free(kept);
+  return true;
+}
+
+void stream_expect(StreamCore *core, StreamId track) {
+  // Spotify counts how often it is asked for a song's key: so at most once a second, and never twice for one.
+  static _Atomic uint64_t last;
+  static _Atomic StreamId last_id;
+  uint64_t now = aza_ticks_ms();
+  if (!track || stream_source_of(track) != STREAM_SPOTIFY || atomic_load(&last_id) == track || now - atomic_load(&last) < 1024) return;
+  atomic_store(&last, now);
+  atomic_store(&last_id, track);
+  StreamAsk *ask = stream_ask_new(core, NULL, NULL, sizeof(StreamId));
+  ask->quiet = true;
+  *STREAM_WITH(StreamId, ask) = track;
+  stream_ask_go(ask, expect);
+}
+
 static void supply_prepare(void *context, const StreamTrack *track) {
   stream_ask_go(about(context, track), prepare);
 }

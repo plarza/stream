@@ -88,6 +88,7 @@ typedef struct StreamSession {
   bool (*is_live)(struct StreamSession *session);  // once it isn't, it never is again
   bool (*open)(struct StreamSession *session, StreamId id, bool loudness, StreamOpened *opened, AzaCancel *cancel, AzaError *error);
   void (*prepare)(struct StreamSession *session, StreamId id);  // fetches the start of a song that's next, by itself
+  void (*expect)(struct StreamSession *session, StreamId id);   // the same for one that may well be asked for any moment
   bool (*here)(struct StreamSession *session, StreamId id);     // that one, and all of it came
   // Writes a plain Ogg Vorbis file, and answers how loud it is. Turned down its key: AZA_REFUSED.
   bool (*save)(struct StreamSession *session, StreamId id, const char *to, void (*progress)(void *context, float part), void *context, float *db, float *peak,

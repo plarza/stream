@@ -404,3 +404,4 @@ const StreamLyrics *stream_lyrics(StreamCore *c, const StreamTrack *t) {
   if (k >= 0 && k < 40 && k % 6 == 2) l[k].words = w, l[k].word_count = 6;
   return SNAP(&v);
 }
+void stream_expect(StreamCore *c, StreamId t) { (void)c, (void)t; }

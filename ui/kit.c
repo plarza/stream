@@ -395,6 +395,18 @@ void scroll_wheel(Scroll *s, AzWheel how, float dy, float end) {
   s->at = clampf(s->at + dy, 0, fmaxf(end, 0));
 }
 
+// ---- a song that is about to be played
+
+void about_to(StreamId song, bool touched) {
+  static StreamId on_it, told;
+  static double since;
+  if (song != on_it) on_it = song, since = on.now;
+  if (song == told) return;
+  if (!touched && on.now - since < .12) return az_wake_in(.13f);
+  told = song;
+  stream_expect(core, song);
+}
+
 // ---- what can be touched
 
 bool over(Rect r) { return on.px >= r.x && on.px < r.x + r.w && on.py >= r.y && on.py < r.y + r.h; }

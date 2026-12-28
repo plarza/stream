@@ -129,6 +129,8 @@ typedef struct {
   pthread_cond_t jobs_done;
   void *next;  // the song that's next, opened ahead
   StreamId next_id;
+  void *likely;  // one that may be played at any moment
+  StreamId likely_id;
 
   // Of the HTTP services.
   char *username;

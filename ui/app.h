@@ -101,6 +101,7 @@ enum {
   H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC,
 };
 bool over(Rect r);                                            // the mouse is on it
+void about_to(StreamId song, bool touched);                   // it is under the mouse, or under a finger: so that it plays at once
 bool pressed(int what, int n);                                // the finger is
 void button(AzIcon icon, float x, float y, float size, Color c, int what, const char *name);
 extern int hot_text;                                          // room for labels that must live until the next frame

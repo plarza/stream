@@ -202,6 +202,7 @@ static void under(char out[256], const StreamItem *it) {
       break;
     }
   }
+  if (!strcmp(who, "Unknown Artist")) who = "";
   if (it->kind == STREAM_TRACK) snprintf(out, 256, "%s", who);
   else if (*who && it->kind != STREAM_ARTIST) snprintf(out, 256, "%s · %s", kind_name(it->kind), who);
   else snprintf(out, 256, "%s", kind_name(it->kind));
@@ -241,6 +242,7 @@ static void draw_rows(float alpha) {
     if (pressed(H_FOUND, i) || i == keyed) az_fill(r, 14, fade(WHITE, .11f * alpha));
     else if (over(r)) az_fill(r, 14, fade(WHITE, .06f * alpha));
     if (it.kind == STREAM_TRACK) x += swipe_draw(H_FOUND, i, r);
+    if (it.kind == STREAM_TRACK && ((on.wide && over(r)) || i == keyed || pressed(H_FOUND, i))) about_to(it.id, pressed(H_FOUND, i));
     if (it.kind == STREAM_ARTIST) cover_flat((Rect){left + 16, m - 27, 54, 54}, 27, it.art, alpha, AZ_PERSON);
     bool heard = p && p->track && p->track->id == it.id;
     TextStyle name = type(16.5f, 560, alpha);

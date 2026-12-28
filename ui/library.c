@@ -444,6 +444,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   bool heard = p && p->track && p->track->id == t->id, playing = heard && p->status == STREAM_PLAYING;
   stream_release(p);
   bool lit = over(r), down = pressed(H_ROW, i);
+  if ((lit && on.wide) || down) about_to(t->id, down);
   if (row_picked(f, i)) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, h / 2, fade(WHITE, .17f * alpha));
   else if (lit || down) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, 10, fade(WHITE, (down ? .11f : .065f) * alpha));
   Color ink = heard ? AMBER : WHITE;
