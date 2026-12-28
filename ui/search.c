@@ -1,8 +1,8 @@
 // Search: what is here at once, then all of Spotify and SoundCloud. With nothing typed it has the rest of the library.
 #include "app.h"
 
-typedef enum { RECENT, PLAYLISTS, ALBUMS, ARTISTS, PODCASTS, UPLOADS, DOWNLOADED, HISTORY, PLACES } Place;
-static const char *places[] = {"Recent", "Playlists", "Albums", "Artists", "Podcasts", "Uploads", "Downloaded", "History"};
+typedef enum { RECENT, PLAYLISTS, ALBUMS, ARTISTS, PODCASTS, UPLOADS, DOWNLOADED, HISTORY, MOST_PLAYED, PLACES } Place;
+static const char *places[] = {"Recent", "Playlists", "Albums", "Artists", "Podcasts", "Uploads", "Downloaded", "History", "Most played"};
 static const StreamShelfKind shelves[] = {[PLAYLISTS] = STREAM_PLAYLISTS, [ALBUMS] = STREAM_ALBUMS, [ARTISTS] = STREAM_ARTISTS, [PODCASTS] = STREAM_PODCASTS};
 static const char *filters[] = {"All", "Songs", "Albums", "Artists", "Playlists", "Podcasts"};
 
@@ -68,6 +68,36 @@ void search_typed(const char *text) {
 
 // ---- what is in the list
 
+// The albums that were played most, by how many of their songs were heard.
+enum { RANKED = 64, KNOWN = 1024 };
+static StreamItem ranked[RANKED];
+static char ranked_by[RANKED][192];
+static uint32_t ranked_n;
+typedef struct { const StreamTrack *of; uint32_t plays, first; } Played;
+static int by_plays(const void *a, const void *b) {
+  const Played *p = a, *q = b;
+  return p->plays != q->plays ? (p->plays < q->plays) - (p->plays > q->plays) : (p->first > q->first) - (p->first < q->first);   // of two, the one heard last
+}
+static void rank(void) {
+  static Played all[KNOWN];
+  uint32_t n = 0;
+  for (uint32_t i = 0; history && i < history->count; i++) {
+    const StreamTrack *t = history->plays[i].track;
+    if (!t->album_id) continue;
+    uint32_t k = 0;
+    while (k < n && all[k].of->album_id != t->album_id) k++;
+    if (k == n && n < KNOWN) all[n++] = (Played){.of = t, .first = i};
+    if (k < n) all[k].plays++;
+  }
+  qsort(all, n, sizeof *all, by_plays);
+  ranked_n = n < RANKED ? n : RANKED;
+  for (uint32_t i = 0; i < ranked_n; i++) {
+    const StreamTrack *t = all[i].of;
+    snprintf(ranked_by[i], sizeof *ranked_by, "%u play%s%s%s", all[i].plays, all[i].plays == 1 ? "" : "s", *who(t) ? "  ·  " : "", t->artist_count ? t->artists[0].name : who(t));
+    ranked[i] = (StreamItem){.id = t->album_id, .kind = STREAM_ALBUM, .source = t->source, .title = t->album, .subtitle = ranked_by[i], .art = t->art};
+  }
+}
+
 static void look(void) {
   if (search && *query) {
     uint64_t at = stream_search_generation(search);
@@ -99,13 +129,14 @@ static void look(void) {
       shelf_items = stream_shelf(shelf_open);
     }
   }
-  if (place == HISTORY) {
+  if (place == HISTORY || place == MOST_PLAYED) {
     if (!history_feed) history_feed = stream_history_open(core);
     uint64_t at = stream_history_generation(history_feed);
     if (at != history_at || !history) {
       history_at = at;
       stream_release(history);
       history = stream_history(history_feed);
+      rank();
     }
   }
 }
@@ -124,6 +155,7 @@ static StreamItems items(void) {
     }
     return picked ? *picked : (StreamItems){};
   }
+  if (place == MOST_PLAYED) return (StreamItems){.count = ranked_n, .items = ranked};
   return on_shelf() && shelf_items ? *shelf_items : (StreamItems){};
 }
 static bool in_recent(void) { return !*query && place == RECENT; }
@@ -248,7 +280,8 @@ static void draw_rows(float alpha) {
     TextStyle name = type(16.5f, 560, alpha);
     if (heard) name.color = fade(AMBER, alpha);
     char text[256];
-    under(text, &it);
+    if (!*query && place == MOST_PLAYED) snprintf(text, sizeof text, "%s", it.subtitle);
+    else under(text, &it);
     if (in_history()) {
       const StreamPlay *play = history->plays + i;
       time_t at = play->played_at;
@@ -303,7 +336,7 @@ static void draw_rows(float alpha) {
     if (out && alpha > .9f) az_hot(go, H_PROBLEM, 0, "Connect");
     return;
   }
-  const char *none = *query ? finished ? "Nothing found" : NULL : on_shelf() && shelf_items ? "Nothing here yet" : in_history() && history ? "Nothing played yet" : NULL;
+  const char *none = *query ? finished ? "Nothing found" : NULL : on_shelf() && shelf_items ? "Nothing here yet" : (in_history() || place == MOST_PLAYED) && history ? "Nothing played yet" : NULL;
   if (!n && none && !*query) az_text(left + w / 2, list_top() + 90, none, in_middle(type(17, 520, .5f * alpha)));
   if (!n && *query && finished) az_text(left + w / 2, list_top() + 90, "Nothing found", in_middle(type(17, 520, .5f * alpha)));
 }
@@ -438,6 +471,7 @@ void search_close(void) {
   *query = 0;
   in_ = (Spring){};
   history = NULL;
+  ranked_n = 0;
   search = NULL;
   shelf_open = NULL;
   history_feed = NULL;
