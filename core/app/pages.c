@@ -347,6 +347,7 @@ static bool fetch_ahead(StreamAsk *ask, AzaError *error) {
 }
 
 static void start_ahead(StreamCore *core) {
+  stream_lyrics_ahead(core);
   if (atomic_load(&core->metered) || atomic_exchange(&core->ahead, true)) return;
   stream_go(core, fetch_ahead);
 }

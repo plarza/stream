@@ -368,6 +368,21 @@ static void lyrics_come_from_beside_the_file_and_from_the_net(void) {
   CHECK(own->state == STREAM_LYRICS_FOUND && own->sync == STREAM_LINES);
   if (own->line_count) CHECK_STR(aza_str(own->lines[0].text), "First line of the loose song");
   aza_snap_drop(own);
+  // And it's found by what one remembers of it.
+  StreamSearch *search = stream_search_open(mac->core);
+  uint64_t asked_ = stream_search_for(search, "line of the lose so", STREAM_FIND_LYRICS), began = aza_ticks_ms();
+  const StreamResults *r = NULL;
+  while (!((r = stream_search(search)) && r->asked == asked_ && r->finished) && !late(began, 8)) {
+    aza_snap_drop(r);
+    aza_sleep(NULL, 2);
+  }
+  CHECK(r && r->items.count == 1 && r->lines);
+  if (r && r->items.count == 1 && r->lines) {
+    CHECK_STR(aza_str(r->items.items[0].title), "Loose Song");
+    CHECK_STR(aza_str(r->lines[0]->text), "First line of the loose song");
+  }
+  aza_snap_drop(r);
+  stream_search_close(search);
   // Nothing anywhere: remembered, as LRCLIB said so.
   size_t asked = world_requests(w, "/lyrics/");
   for (int i = 0; i < 2; i++) {

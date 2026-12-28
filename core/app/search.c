@@ -9,6 +9,9 @@
 #include <pthread/qos.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+#include "verses/verses.h"
 
 enum {
   HERE = 40,       // the most from the library
@@ -589,17 +592,89 @@ static void drop_search(StreamSearch *search) {
 }
 
 // Only while it's still what's asked.
-static void publish(const Wanted *w, const StreamRankedList *ranked, const KnownSongs *songs, const StreamProblem *problems, uint32_t problem_count, bool finished) {
+typedef struct { StreamItem item; StreamFoundLine line; float score; } Sung;
+typedef struct { Sung all[HERE]; size_t count; bool first; } SungList;  // first: it's a line that was typed, not a name
+
+typedef struct { const Verse *verses; size_t count; AzaArena *arena; SungList *out; uint32_t off; } Singers;
+static bool read_singers(AzaDb *db, void *context) {
+  Singers *its = context;
+  for (size_t i = 0; i < its->count && its->out->count < HERE; i++) {
+    const Verse *v = &its->verses[i];
+    // The same words can be several songs': one that's known, best one that is here.
+    StreamTrack best;
+    int best_of = -1;
+    for (uint32_t k = 0; k < v->song_count && k < 16; k++) {
+      StreamTrack track;
+      if (!stream_db_track_by_id(db, its->arena, stream_id(v->songs[k]), &track) || its->off >> track.source & 1) continue;
+      int worth = track.downloaded + (track.source == STREAM_LOCAL);
+      if (worth > best_of) best = track, best_of = worth;
+    }
+    if (best_of < 0) continue;
+    Sung *sung = &its->out->all[its->out->count++];
+    *sung = (Sung){.item = song_item(its->arena, &best), .line = {.text = v->line, .start_ms = v->start_ms, .mark_count = v->mark_count}, .score = v->score + .01f * (float)best_of};
+    memcpy(sung->line.marks, v->marks, sizeof v->marks);
+  }
+  return aza_db_good(db);
+}
+static int best_sung(const void *a, const void *b) {
+  const Sung *x = a, *y = b;
+  return (x->score < y->score) - (x->score > y->score);
+}
+static void find_sung(StreamCore *core, AzaArena *arena, const char *query, StreamFilter filter, SungList *sung) {
+  sung->count = 0;
+  if (filter != STREAM_FIND_ALL && filter != STREAM_FIND_SONGS && filter != STREAM_FIND_LYRICS) return;
+  Verse *verses = AZA_PUTS(arena, Verse, HERE);
+  size_t count = verses_find(stream_verses(core), arena, query, verses, HERE);
+  if (count) stream_library_read(core->lib, read_singers, &(Singers){verses, count, arena, sung, stream_off(core)});
+  qsort(sung->all, sung->count, sizeof *sung->all, best_sung);
+  // Among names only what fits well: there anything looks a little like some line.
+  size_t kept = 0;
+  while (filter != STREAM_FIND_LYRICS && kept < sung->count && kept < 4 && sung->all[kept].score >= .72f) kept++;
+  if (filter != STREAM_FIND_LYRICS) sung->count = kept;
+  size_t words = 0;
+  for (const char *p = query; *p; p++) words += *p != ' ' && (p == query || p[-1] == ' ');
+  sung->first = filter == STREAM_FIND_LYRICS || (words >= 4 && sung->count && sung->all[0].score >= .9f);
+}
+// Whether a name says what was typed, so that this is what was meant.
+static bool names_it(AzaArena *arena, const StreamItem *item, const char *query) {
+  AzaBuf title = {0}, wanted = {0};
+  stream_add_folded(&title, stream_lowered(arena, aza_str(item->title)));
+  stream_add_folded(&wanted, stream_lowered(arena, aza_trim(aza_str(query))));
+  bool has = wanted.length && aza_find(aza_all(&title), aza_all(&wanted)) >= 0;
+  aza_free(&title);
+  aza_free(&wanted);
+  return has;
+}
+
+static void publish(const Wanted *w, const SungList *sung, const StreamRankedList *ranked, const KnownSongs *songs, const StreamProblem *problems, uint32_t problem_count, bool finished) {
   AzaArena *arena;
   StreamResults *results = aza_snap_with_arena(sizeof *results, &arena);
-  StreamItem *items = AZA_PUTS(arena, StreamItem, ranked->count + 1);
-  for (size_t i = 0; i < ranked->count; i++) items[i] = stream_put_item(arena, songs ? best_copy(songs, &ranked->items[i]) : ranked->items[i].copies[0]);
+  StreamItem *items = AZA_PUTS(arena, StreamItem, ranked->count + sung->count + 1);
+  const StreamFoundLine **lines = AZA_PUTS(arena, const StreamFoundLine *, ranked->count + sung->count + 1);
+  size_t count = 0;
+  const StreamItem *top = ranked->count ? songs ? best_copy(songs, &ranked->items[0]) : ranked->items[0].copies[0] : NULL;
+  size_t at = sung->first && !(top && names_it(arena, top, w->query)) ? 0 : ranked->count < 5 ? ranked->count : 5;
+  for (size_t i = 0; i <= ranked->count; i++) {
+    for (size_t k = 0; i == at && k < sung->count; k++) {
+      StreamFoundLine *line = AZA_PUT(arena, StreamFoundLine);
+      *line = sung->all[k].line;
+      line->text = aza_put_text(arena, aza_str(line->text));
+      lines[count] = line;
+      items[count++] = stream_put_item(arena, &sung->all[k].item);
+    }
+    if (i == ranked->count) break;
+    const StreamItem *item = songs ? best_copy(songs, &ranked->items[i]) : ranked->items[i].copies[0];
+    bool there = false;
+    for (size_t k = 0; at == 0 && k < sung->count && !there; k++) there = sung->all[k].item.id == item->id;
+    if (!there) items[count++] = stream_put_item(arena, item);
+  }
   StreamProblem *kept = AZA_PUTS(arena, StreamProblem, problem_count + 1);
   for (uint32_t i = 0; i < problem_count; i++) kept[i] = (StreamProblem){.service = problems[i].service, .message = aza_put_text(arena, aza_str(problems[i].message))};
   *results = (StreamResults){
       .asked = w->asked,
       .finished = finished,
-      .items = {.count = (uint32_t)ranked->count, .items = items},
+      .items = {.count = (uint32_t)count, .items = items},
+      .lines = sung->count ? lines : NULL,
       .problems = problem_count ? kept : NULL,
       .problem_count = problem_count,
   };
@@ -642,7 +717,7 @@ static bool has_same(KnownSongs *songs, const StreamItemList *items, StreamId id
 }
 
 // Every service that's on, each song once, best match first.
-static void search_everywhere(StreamCore *core, const Wanted *w, Here *here) {
+static void search_everywhere(StreamCore *core, const Wanted *w, Here *here, const SungList *sung) {
   Asked spotify = {.core = core, .query = w->query, .filter = w->filter, .cancel = w->cancel, .good = false};
   Asked cloud = spotify;
   bool spotify_on = stream_is_on(core, STREAM_SPOTIFY);
@@ -684,7 +759,7 @@ static void search_everywhere(StreamCore *core, const Wanted *w, Here *here) {
   AzaArena arena = {0};
   StreamRankedList ranked = {0};
   stream_rank(&arena, w->query, (StreamItemList[]){here->found, spotify.items, cloud.items}, 3, same_song, &songs, &ranked);
-  if (!aza_cancelled(w->cancel)) publish(w, &ranked, &songs, problems, problem_count, true);
+  if (!aza_cancelled(w->cancel)) publish(w, sung, &ranked, &songs, problems, problem_count, true);
   free(ranked.items);
   free(wanted.items);
   free(songs.all.items);
@@ -705,11 +780,13 @@ static bool search(StreamAsk *ask, AzaError *error) {
   if (!aza_cancelled(w->cancel)) {
     Here here = {.core = ask->core, .arena = &ask->arena, .query = w->query, .filter = w->filter};
     StreamRankedList ranked = {0};
-    bool blank = is_blank(w->query);
-    if (!blank) stream_library_read(ask->core->lib, read_here, &here);
+    SungList *sung = AZA_PUT(&ask->arena, SungList);
+    bool blank = is_blank(w->query), only_lines = w->filter == STREAM_FIND_LYRICS;
+    if (!blank) find_sung(ask->core, &ask->arena, w->query, w->filter, sung);
+    if (!blank && !only_lines) stream_library_read(ask->core->lib, read_here, &here);
     stream_rank(&ask->arena, w->query, &here.found, 1, NULL, NULL, &ranked);
-    publish(w, &ranked, NULL, NULL, 0, blank);
-    if (!blank) search_everywhere(ask->core, w, &here);
+    publish(w, sung, &ranked, NULL, NULL, 0, blank || only_lines);
+    if (!blank && !only_lines) search_everywhere(ask->core, w, &here, sung);
     free(ranked.items);
     free(here.found.items);
     free(here.copies.items);

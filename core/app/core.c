@@ -409,7 +409,7 @@ static const char *in_cache(StreamCore *core, AzaArena *arena, const char *name)
 static bool open_library(StreamCore *core, AzaError *error) {
   AzaBuf database = {0};
   AzaBuf files = {0};
-  bool good = aza_make_folders(core->config.data, error) && aza_make_folders(core->config.cache, error) && aza_make_folders(core->lyrics, error);
+  bool good = aza_make_folders(core->config.data, error) && aza_make_folders(core->config.cache, error);
   if (good) {
     stream_library_place(core->config.data, &database, &files);
     core->lib = stream_library_open(database.at, files.at);

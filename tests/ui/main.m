@@ -195,6 +195,11 @@ static void shots(void) {
   settled(@"p10-search-empty");
   typed("ty");
   settled(@"p11-search");
+  typed("the line");
+  settled(@"p11-search-line");
+  typed("ty");
+  look();
+  run(.5);
   tap(200, 200);
   settled(@"p12-artist");
   app.wheel(AZ_FINGERS, 0, 760, 200, 400);

@@ -4,7 +4,9 @@
 typedef enum { RECENT, PLAYLISTS, ALBUMS, ARTISTS, PODCASTS, UPLOADS, DOWNLOADED, HISTORY, MOST_PLAYED, PLACES } Place;
 static const char *places[] = {"Recent", "Playlists", "Albums", "Artists", "Podcasts", "Uploads", "Downloaded", "History", "Most played"};
 static const StreamShelfKind shelves[] = {[PLAYLISTS] = STREAM_PLAYLISTS, [ALBUMS] = STREAM_ALBUMS, [ARTISTS] = STREAM_ARTISTS, [PODCASTS] = STREAM_PODCASTS};
-static const char *filters[] = {"All", "Songs", "Albums", "Artists", "Playlists", "Podcasts"};
+static const char *filters[] = {"All", "Songs", "Lyrics", "Albums", "Artists", "Playlists", "Podcasts"};
+static const StreamFilter finds[] = {STREAM_FIND_ALL, STREAM_FIND_SONGS, STREAM_FIND_LYRICS, STREAM_FIND_ALBUMS, STREAM_FIND_ARTISTS, STREAM_FIND_PLAYLISTS, STREAM_FIND_PODCASTS};
+enum { FILTERS = sizeof finds / sizeof *finds };
 
 static Spring in_;
 static char query[256];
@@ -217,7 +219,9 @@ bool search_on_chips(float y) { return search_on() && y > head_height() && y < l
 static void draw_chips(float alpha) {
   const char **names = *query ? filters : places;
   float y = head_height() + 4, x = column_left() + 16 - chips.at;
-  int now = *query ? (int)filter : (int)place, n = *query ? 6 : PLACES;
+  int now = (int)place, n = *query ? FILTERS : PLACES;
+  for (int i = 0; *query && i < FILTERS; i++)
+    if (finds[i] == filter) now = i;
   for (int i = 0; i < n; i++) {
     TextStyle t = type(14, 560, (i == now ? 1 : .55f) * alpha);
     float w = az_text_width(names[i], t) + 26;
@@ -269,6 +273,34 @@ static void day_name(char out[64], const char *day) {          // "Today", "Yest
   else strftime(out, 64, t.tm_year == now.tm_year ? "%A %-d %B" : "%A %-d %B %Y", &t);
 }
 
+// The line a song was found by, what was looked for in it bright; begun a little before that where it would be out of sight.
+static void draw_line(const StreamFoundLine *l, float x, float y, float room_, float alpha) {
+  TextStyle dim = type(14, 450, .50f * alpha), lit = type(14, 450, alpha);
+  const char *s = l->text;
+  int from = 0, n = (int)strlen(s);
+  float part[2] = {};
+  if (l->mark_count) az_text_part(s, l->marks[0][0], l->marks[l->mark_count - 1][1], dim, part);
+  if (part[1] > room_ - 24 && !az_text_from_right(s)) {
+    from = l->marks[0][0];
+    for (int words = 0; from > 0 && words < 2;) words += s[--from] == ' ';
+    if (from) from++;
+  }
+  char text[512];
+  snprintf(text, sizeof text, "%s%s", from ? "… " : "", s + from);
+  int by = (from ? (int)strlen("… ") : 0) - from;
+  az_text(x, y, text, within(dim, room_));
+  bool cut = az_text_width(text, dim) > room_;
+  for (uint32_t i = 0; i < l->mark_count; i++) {
+    int a = l->marks[i][0] + by, b = l->marks[i][1] + by;
+    if (a < 0 || b > n + by || b >= (int)sizeof text) continue;
+    az_text_part(text, a, b, dim, part);
+    if (cut && part[1] > room_ - 14) break;                   // under the …
+    az_clip((Rect){x + part[0], y - 16, part[1] - part[0], 24});
+    az_text(x, y, text, within(lit, room_));
+    az_unclip();
+  }
+}
+
 static void draw_rows(float alpha) {
   float left = column_left(), w = column_width(), y0 = list_top() - list.at, h = ROW;
   int n = count(), first = n ? row_at(fmaxf(0, list.at - h)) : 0, last = n ? (int)fminf(n, row_at(on.h - y0) + 1) : 0;
@@ -313,8 +345,16 @@ static void draw_rows(float alpha) {
       az_icon(AZ_RIGHT, right - 4, m, 11, fade(WHITE, .30f * alpha));
       right -= 24;
     }
-    az_text(x, m - 2, it.title, within(name, right - x));
-    az_text(x, m + 17, text, within(type(13.5f, 430, .52f * alpha), right - x));
+    const StreamResults *its = *query ? (const StreamResults *)found : NULL;
+    const StreamFoundLine *line = its && its->lines ? its->lines[i] : NULL;
+    if (line) {                                               // who sings it stands beside its name then
+      float room_ = right - x, wide = az_text(x, m - 2, it.title, within(name, room_ * .68f));
+      if (*text) az_text(x + wide + 8, m - 2, text, within(type(14, 430, .52f * alpha), room_ - wide - 8));
+      draw_line(line, x, m + 18, room_, alpha);
+    } else {
+      az_text(x, m - 2, it.title, within(name, right - x));
+      az_text(x, m + 17, text, within(type(13.5f, 430, .52f * alpha), right - x));
+    }
     if (heard) dancing(right - 8, m, fade(name.color, alpha), p->status == STREAM_PLAYING);
     if (alpha <= .9f) continue;
     az_hot((Rect){left, y, w, h}, H_FOUND, i, kept(it.title));
@@ -461,7 +501,7 @@ void search_shortcut(int n) {
   list = (Scroll){};
   keyed = -1;
   if (*query) {
-    filter = (StreamFilter)n;
+    filter = finds[n < FILTERS ? n : 0];
     ask();
     return;
   }

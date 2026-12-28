@@ -317,6 +317,12 @@ uint64_t stream_search_for(StreamSearch *s, const char *q, StreamFilter f) {
   s->items[n++] = playlist_items[3];
   s->items[n++] = playlist_items[9];
   s->r = (StreamResults){.asked = ++s->n, .finished = true, .items = {*q == 'z' ? 0 : n, s->items}};
+  if (strchr(q, ' ')) {                                       // words of a song, not its name
+    static const StreamFoundLine l[] = {{"This is the line that somebody remembers of it", 4000, {{12, 16}, {27, 46}}, 2}, {"and here it goes on for so very long that nobody would see where the line is", -1, {{67, 71}}, 1}, {"Line by line", 0, {{0, 4}, {8, 12}}, 2}};
+    static const StreamFoundLine *lines[24];
+    for (int i = 0; i < 3; i++) s->items[i] = stream_item_of(tracks + first_of[4 + i * 3] + i), lines[i] = l + i;
+    s->r.lines = lines;
+  }
   return s->n;
 }
 uint64_t stream_search_generation(const StreamSearch *s) { return s->n; }

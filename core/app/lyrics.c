@@ -1,17 +1,18 @@
 // A song's words: from Spotify, the file's own tags or the .lrc beside it, and LRCLIB, the best timed first. What was
-// found, or that nothing was, is kept in a file for each song.
+// found, or that nothing was, is kept (verses/), for good and in little room, and can be searched. Those of the songs that
+// are played or in a list are looked for ahead, quietly, one after the other.
 #include "core.h"
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/stat.h>
 
-#include "crypto/blake3.h"
+#include "verses/verses.h"
 
 enum {
   SONGS = 64,            // those lately asked about
   WEEK_S = 7 * 86400,    // lyrics that weren't there are looked for again after that
   AGAIN_MS = 4096,       // and those nobody could be asked for
+  PACE_MS = 1024,        // between two that are looked for ahead
 };
 static const char LRCLIB[] = "https://lrclib.net/api";
 
@@ -27,6 +28,9 @@ struct StreamSinging {
   const StreamLyrics *looking;
   const StreamLyrics *none;
   _Atomic uint64_t generation;
+  pthread_mutex_t opening;
+  Verses *verses;              // opened by the first who wants it
+  atomic_bool ahead;
 };
 
 uint64_t stream_lyrics_generation(const StreamSinging *singing) {
@@ -42,6 +46,7 @@ static const StreamLyrics *in_state(StreamLyricState state) {
 StreamSinging *stream_singing_new(void) {
   StreamSinging *singing = AZA_NEW(StreamSinging);
   pthread_mutex_init(&singing->lock, NULL);
+  pthread_mutex_init(&singing->opening, NULL);
   singing->looking = in_state(STREAM_LYRICS_LOOKING);
   singing->none = in_state(STREAM_LYRICS_NONE);
   return singing;
@@ -52,97 +57,35 @@ void stream_singing_free(StreamSinging *singing) {
   aza_snap_drop(singing->looking);
   aza_snap_drop(singing->none);
   free(singing->songs.items);
+  verses_close(singing->verses);
+  pthread_mutex_destroy(&singing->opening);
   pthread_mutex_destroy(&singing->lock);
   free(singing);
 }
 
-// ---- on the disk ----------------------------------------------------------------------------------
+// ---- kept -----------------------------------------------------------------------------------------
 
-static AzaStr cache_path(StreamCore *core, AzaArena *arena, StreamId id) {
-  uint8_t hash[32];
-  AzaBuf hex = {0};
-  aza_blake3(stream_str(id), hash);
-  aza_add_hex(&hex, aza_bytes(hash, 32));
-  AzaStr path = aza_put_format(arena, "%s/%s.json", core->lyrics, hex.at);
-  aza_free(&hex);
-  return path;
-}
-
-// {"sync": 0 to 2, "source": …, "lines": [[start or null, text, [[start, text], …]], …]}
-static bool read_lines(AzaArena *arena, const AzaJson *json, StreamLyrics *lyrics) {
-  const AzaJson *lines = aza_json_get(json, "lines");
-  int64_t sync = aza_json_int(aza_json_get(json, "sync"), 0);
-  AzaStr source = aza_json_str(aza_json_get(json, "source"));
-  if (!aza_json_is(lines, AZA_LISTED) || !source.at) return false;
-  StreamLyricLine *all = AZA_PUTS(arena, StreamLyricLine, lines->count + 1);
-  *lyrics = (StreamLyrics){.state = STREAM_LYRICS_FOUND, .sync = sync == 2 ? STREAM_WORDS : sync == 1 ? STREAM_LINES : STREAM_UNSYNCED, .lines = all, .source = source.at};
-  AZA_EACH(one, lines) {
-    StreamLyricLine *line = &all[lyrics->line_count++];
-    AzaStr text = aza_json_str(aza_json_at(one, 1));
-    const AzaJson *words = aza_json_at(one, 2);
-    line->start_ms = aza_json_int(aza_json_at(one, 0), -1);
-    line->text = text.at ? text.at : "";
-    if (!aza_json_is(words, AZA_LISTED) || !words->count) continue;
-    StreamLyricWord *kept = AZA_PUTS(arena, StreamLyricWord, words->count);
-    AZA_EACH(word, words) {
-      AzaStr sung = aza_json_str(aza_json_at(word, 1));
-      kept[line->word_count].start_ms = (uint32_t)aza_json_int(aza_json_at(word, 0), 0);
-      kept[line->word_count++].text = sung.at ? sung.at : "";
-    }
-    line->words = kept;
+Verses *stream_verses(StreamCore *core) {
+  StreamSinging *singing = core->singing;
+  pthread_mutex_lock(&singing->opening);
+  if (!singing->verses) {
+    AzaBuf path = {0};
+    aza_add_format(&path, "%s/lyrics", core->config.data);
+    singing->verses = verses_open(path.at);
+    aza_free(&path);
+    if (core->lyrics) aza_remove_tree(core->lyrics);  // a file for each, before
   }
-  return true;
+  Verses *verses = singing->verses;
+  pthread_mutex_unlock(&singing->opening);
+  return verses;
 }
 
 // Whether it's known; `lyrics` in STREAM_LYRICS_NONE when that's what is known.
-static bool read_cache(AzaArena *arena, const char *path, StreamLyrics *lyrics) {
-  AzaBuf text = {0};
-  struct stat its;
-  bool known = stat(path, &its) == 0 && aza_read_file(&text, path, NULL);
-  if (known && aza_same(aza_all(&text), AZA_STR("null"))) {
-    *lyrics = (StreamLyrics){.state = STREAM_LYRICS_NONE, .source = ""};
-    known = stream_now() - its.st_mtimespec.tv_sec < WEEK_S;
-  } else if (known) {
-    known = read_lines(arena, aza_json_read(arena, aza_all(&text), NULL), lyrics);
-  }
-  aza_free(&text);
-  return known;
-}
-
-static void write_cache(const char *path, const StreamLyrics *lyrics) {
-  AzaBuf text = {0};
-  AzaJsonOut out = {.buf = &text};
-  if (!lyrics) {
-    aza_json_put_null(&out);
-  } else {
-    aza_json_open(&out);
-    aza_json_key(&out, "sync");
-    aza_json_put_int(&out, lyrics->sync);
-    aza_json_key(&out, "source");
-    aza_json_put_text(&out, lyrics->source);
-    aza_json_key(&out, "lines");
-    aza_json_open_list(&out);
-    for (uint32_t i = 0; i < lyrics->line_count; i++) {
-      const StreamLyricLine *line = &lyrics->lines[i];
-      aza_json_open_list(&out);
-      if (line->start_ms < 0) aza_json_put_null(&out);
-      else aza_json_put_int(&out, line->start_ms);
-      aza_json_put_text(&out, line->text);
-      aza_json_open_list(&out);
-      for (uint32_t k = 0; k < line->word_count; k++) {
-        aza_json_open_list(&out);
-        aza_json_put_uint(&out, line->words[k].start_ms);
-        aza_json_put_text(&out, line->words[k].text);
-        aza_json_close_list(&out);
-      }
-      aza_json_close_list(&out);
-      aza_json_close_list(&out);
-    }
-    aza_json_close_list(&out);
-    aza_json_close(&out);
-  }
-  aza_write_file(path, aza_all(&text), NULL);
-  aza_free(&text);
+static bool read_kept(StreamCore *core, AzaArena *arena, StreamId id, StreamLyrics *lyrics) {
+  int64_t at = 0;
+  VersesState state = verses_get(stream_verses(core), stream_str(id), arena, lyrics, &at);
+  if (state == VERSES_NONE) *lyrics = (StreamLyrics){.state = STREAM_LYRICS_NONE, .source = ""};
+  return state == VERSES_FOUND || (state == VERSES_NONE && stream_now() - at < WEEK_S);
 }
 
 // ---- looking --------------------------------------------------------------------------------------
@@ -208,10 +151,11 @@ static const StreamLyrics *as_snapshot(const StreamLyrics *lyrics) {
 
 // NULL where there are none; `sure` when that's worth remembering.
 static const StreamLyrics *find(StreamCore *core, AzaArena *arena, const StreamTrack *track, AzaCancel *cancel, bool *sure) {
-  const char *path = cache_path(core, arena, track->id).at;
   StreamLyrics cached;
   *sure = true;
-  if (read_cache(arena, path, &cached)) return cached.state == STREAM_LYRICS_FOUND ? as_snapshot(&cached) : NULL;
+  // Words without their times, found ahead, are good until something better is asked for them: Spotify, which only is for a song that's played.
+  bool known = read_kept(core, arena, track->id, &cached), rough = known && cached.state == STREAM_LYRICS_FOUND && cached.sync == STREAM_UNSYNCED && strcmp(cached.source, "LRCLIB") == 0;
+  if (known && !(rough && track->source == STREAM_SPOTIFY)) return cached.state == STREAM_LYRICS_FOUND ? as_snapshot(&cached) : NULL;
   StreamLyrics own;
   bool has_own = false;
   if (track->source == STREAM_LOCAL) {
@@ -223,7 +167,7 @@ static const StreamLyrics *find(StreamCore *core, AzaArena *arena, const StreamT
   }
   // Nothing beats words timed in the file itself.
   if (has_own && own.sync == STREAM_WORDS) {
-    write_cache(path, &own);
+    verses_put(stream_verses(core), stream_str(track->id), &own, 0);
     return as_snapshot(&own);
   }
   Asking lrclib = {.core = core, .track = track, .cancel = cancel};
@@ -231,10 +175,10 @@ static const StreamLyrics *find(StreamCore *core, AzaArena *arena, const StreamT
   if (spotify.session) aza_together(core->pool, (AzaWork[]){ask_session, ask_lrclib}, (void *[]){&spotify, &lrclib}, 2);
   else ask_lrclib(&lrclib);
   if (spotify.session) spotify.session->drop(spotify.session);
-  const StreamLyrics *best = stream_best_lyrics((const StreamLyrics *[]){spotify.found ? &spotify.lyrics : NULL, has_own ? &own : NULL, lrclib.sure && lrclib.found ? &lrclib.lyrics : NULL}, 3);
+  const StreamLyrics *best = stream_best_lyrics((const StreamLyrics *[]){spotify.found ? &spotify.lyrics : NULL, has_own ? &own : NULL, lrclib.sure && lrclib.found ? &lrclib.lyrics : NULL, rough ? &cached : NULL}, 4);
   // "None" is only worth remembering when LRCLIB said so.
   *sure = lrclib.sure || best;
-  if (*sure) write_cache(path, best);
+  if (*sure && best != &cached) verses_put(stream_verses(core), stream_str(track->id), best, stream_now());
   const StreamLyrics *snap = best ? as_snapshot(best) : NULL;
   aza_arena_free(&lrclib.arena);
   aza_arena_free(&spotify.arena);
@@ -319,4 +263,62 @@ void stream_lyrics_go_on(StreamCore *core) {
     if (singing->songs.items[i].unsure) singing->songs.items[i].unsure = 1;
   }
   pthread_mutex_unlock(&singing->lock);
+}
+
+// ---- ahead ----------------------------------------------------------------------------------------
+
+static bool read_wanted(AzaDb *db, void *context) {
+  // What was played, the last first; then what is in your playlists, in those you follow, on albums you saved, and your own files.
+  static const char *const WANTED[] = {
+      "SELECT DISTINCT track ->> 'id' FROM plays WHERE track ->> 'id' IS NOT NULL ORDER BY at DESC",
+      "SELECT song ->> 'spotify' FROM entries WHERE song ->> 'spotify' IS NOT NULL ORDER BY id DESC",
+      "SELECT s.track FROM list_songs s JOIN lists l ON l.id = s.list WHERE l.saved = 1 ORDER BY l.position, s.position",
+      "SELECT t.id FROM tracks t LEFT JOIN albums a ON a.id = t.album_id WHERE t.source = 0 OR a.saved = 1 ORDER BY t.n DESC",
+  };
+  StreamIds *ids = context;
+  for (size_t i = 0; i < sizeof WANTED / sizeof *WANTED; i++) {
+    AzaQuery *query = aza_query(db, WANTED[i], "");
+    while (aza_next(query)) {
+      AzaStr id = aza_col_str(query, 0);
+      if (id.length && aza_find(id, AZA_STR(":track:")) > 0) AZA_PUSH(ids, stream_id_str(id));
+    }
+  }
+  return aza_db_good(db);
+}
+
+static bool look_ahead(StreamAsk *ask, AzaError *error) {
+  (void)error;
+  StreamCore *core = ask->core;
+  Verses *verses = stream_verses(core);
+  StreamIds wanted = {0};
+  stream_library_read(core->lib, read_wanted, &wanted);
+  const char *address = stream_instead(core, "lyrics");
+  int refused = 0;
+  for (size_t i = 0; i < wanted.count && refused < 4 && !aza_cancelled(ask->cancel); i++) {
+    AzaArena arena = {0};
+    StreamTrack track;
+    StreamId id = wanted.items[i];
+    if (!verses_has(verses, stream_str(id)) && stream_library_track(core->lib, &arena, id, &track) && track.duration_ms >= 30000 && *track.title && *track.artist) {
+      if (atomic_load(&core->metered)) refused = 4;
+      else {
+        StreamLyrics found;
+        bool there = false;
+        AzaError why = {0};
+        bool answered = stream_lrclib(core->http, address ? address : LRCLIB, &arena, track.artist, track.title, track.album, track.duration_ms, &found, &there, ask->cancel, &why);
+        // That there are none is as of long ago: it's asked again when the song is played.
+        if (answered) verses_put(verses, stream_str(id), there ? &found : NULL, 0);
+        refused = answered ? 0 : refused + 1;
+        if (!aza_sleep(ask->cancel, answered ? PACE_MS : PACE_MS * 16)) refused = 4;
+      }
+    }
+    aza_arena_free(&arena);
+  }
+  free(wanted.items);
+  atomic_store(&core->singing->ahead, false);
+  return true;
+}
+
+void stream_lyrics_ahead(StreamCore *core) {
+  if (atomic_load(&core->metered) || atomic_exchange(&core->singing->ahead, true)) return;
+  stream_go(core, look_ahead);
 }

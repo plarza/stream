@@ -460,7 +460,16 @@ typedef enum : uint8_t {
   STREAM_FIND_ARTISTS,
   STREAM_FIND_PLAYLISTS,
   STREAM_FIND_PODCASTS,
+  STREAM_FIND_LYRICS,  // by a line of them; on this device only
 } StreamFilter;
+
+// The line a song was found by.
+typedef struct {
+  const char *text;
+  int64_t start_ms;  // -1: not timed
+  uint8_t marks[8][2];  // what of it was looked for: from and to, in bytes
+  uint32_t mark_count;
+} StreamFoundLine;
 
 typedef struct {
   StreamSource service;
@@ -471,6 +480,7 @@ typedef struct {
   uint64_t asked;  // which `stream_search_for` this answers
   bool finished;   // every service has answered; until then `items` is what is stored here
   StreamItems items;
+  const StreamFoundLine *_Nullable const *_Nullable lines;  // one for each item, NULL where it was found by its name; or none at all
   const StreamProblem *_Nullable problems;  // services that couldn't answer
   uint32_t problem_count;
 } StreamResults;

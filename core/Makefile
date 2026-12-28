@@ -4,7 +4,7 @@
 # everybody else's build.
 SAN ?=
 WHO ?=
-PARTS ?= sound services app
+PARTS ?= sound services verses app
 AZA_PARTS ?= store sync account crypto
 comma := ,
 OUT := build/$(if $(WHO),$(WHO)-)$(if $(SAN),$(subst $(comma),-,$(SAN)),release)
