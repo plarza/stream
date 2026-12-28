@@ -41,6 +41,7 @@ uint32_t stream_decoder_rate(const StreamDecoder *decoder);
 uint32_t stream_decoder_channels(const StreamDecoder *decoder);
 uint32_t stream_decoder_ms(const StreamDecoder *decoder);  // 0: not known
 bool stream_decoder_seek(StreamDecoder *decoder, uint32_t ms, AzaError *error);
+bool stream_decoder_seek_frame(StreamDecoder *decoder, uint64_t frame, AzaError *error);  // to the frame
 // The next frames, interleaved; NULL at the end or, with `error`, when it broke. Good until the next call.
 const float *stream_decoder_next(StreamDecoder *decoder, size_t *frames, AzaError *error);
 void stream_decoder_close(StreamDecoder *decoder);
@@ -113,6 +114,9 @@ void stream_playing_next(StreamPlaying *playing);
 void stream_playing_previous(StreamPlaying *playing);
 void stream_playing_back(StreamPlaying *playing);
 void stream_playing_seek(StreamPlaying *playing, uint32_t ms);
+void stream_playing_take(StreamPlaying *playing, StreamGrip how);  // these three: see stream_take
+uint32_t stream_playing_move_to(StreamPlaying *playing, uint32_t ms);
+void stream_playing_let_go(StreamPlaying *playing, bool there, uint32_t ms);
 void stream_playing_jump(StreamPlaying *playing, uint64_t key);
 void stream_playing_set_shuffle(StreamPlaying *playing, bool on);
 void stream_playing_set_repeat(StreamPlaying *playing, bool on);

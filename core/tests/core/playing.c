@@ -39,6 +39,34 @@ static Device *recording(const char *format, StreamId ids[3]) {
   return d;
 }
 
+static bool has_shape(Device *d, void *context) {
+  const StreamShape **shape = context;
+  const StreamPlayer *p = stream_player(d->core);
+  if (p && p->track) *shape = stream_shape(d->core, p->track);
+  aza_snap_drop(p);
+  return *shape != NULL;
+}
+
+static void a_song_is_seen_whole(void) {
+  StreamId ids[3];
+  Device *d = recording("flac", ids);
+  play(d, stream_these(ids, 1), 0);
+  const StreamShape *shape = NULL;
+  until(d, 16, "the song to be listened to", has_shape, &shape);
+  // Two tones, the same from end to end: as loud everywhere, and little in them that is high.
+  int most = 0, loud = 0, high = 0;
+  for (int i = 0; shape && i < STREAM_SHAPE; i++) {
+    most = shape->loud[i] > most ? shape->loud[i] : most;
+    loud += shape->loud[i];
+    high += shape->high[i];
+  }
+  CHECK_INT(most, 255);
+  CHECK(loud / STREAM_SHAPE > 96);
+  CHECK(high / STREAM_SHAPE < 96);
+  aza_snap_drop(shape);
+  device_free(d);
+}
+
 static float seam_off(const Ear *ear, size_t at, double off) {
   float worst = 0;
   for (size_t i = at - 2048; i < at + 2048; i++) worst = fmaxf(worst, fabsf(ear->left[i] - wave_at((double)i + off, 48000)));
@@ -446,7 +474,7 @@ static void without_a_network_a_page_says_so_in_words(void) {
 }
 
 #define PLAYING_TESTS                                                                                                                                        \
-  TEST(an_album_cut_from_one_recording_is_heard_as_the_recording), TEST(songs_change_on_the_frame_and_the_place_is_what_is_heard),                         \
+  TEST(an_album_cut_from_one_recording_is_heard_as_the_recording), TEST(a_song_is_seen_whole), TEST(songs_change_on_the_frame_and_the_place_is_what_is_heard),                         \
       TEST(an_album_plays_in_order_and_the_queue_works), TEST(a_song_added_at_the_last_moment_is_still_next),                                              \
       TEST(a_seek_is_heard_from_that_frame_and_pausing_loses_nothing), TEST(a_device_with_another_rate_goes_on_from_the_same_place),                       \
       TEST(a_song_that_cant_play_says_why_and_the_next_one_does), TEST(a_connection_that_breaks_mid_song_isnt_heard),                                      \

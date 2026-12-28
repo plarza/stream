@@ -8,7 +8,7 @@
 
 #include "sound/inside.h"
 
-enum { CUT1 = 32003, CUT2 = 60001, CUT3 = 88200 };
+enum { FADE_ = 512, CUT1 = 32003, CUT2 = 60001, CUT3 = 88200 };
 
 // The left channel's frame `i`.
 static float wave(double i, double rate) {
@@ -1369,6 +1369,150 @@ static void whatever_is_asked_while_songs_are_mixed_it_plays_on(void) {
 
 #include "tests/aside.h"
 
+// ---- in the hand -----------------------------------------------------------------------------------
+
+static Fake *drums_playing(const StreamTrack **track) {
+  Fake *fake = fake_new();
+  stream_playing_set_device(fake->playing, 44100, 0);
+  *track = song("drums 120 900", DRUMS_MS);
+  play(fake, track, 1);
+  return fake;
+}
+
+// The longest silence, in frames. The drums die away between two beats, but never to nothing for long.
+static size_t longest_silence(const Ear *ear, size_t from) {
+  size_t most = 0, now = 0;
+  for (size_t i = from; i < ear->count; i++) {
+    now = ear->items[i] == 0 ? now + 1 : 0;
+    if (now > most) most = now;
+  }
+  return most;
+}
+
+static uint32_t hold_at(Fake *fake, Ear *ear, uint32_t ms, int frames) {
+  uint32_t heard = 0;
+  for (int i = 0; i < frames; i++) {
+    heard = stream_playing_move_to(fake->playing, ms);
+    pull(fake, ear, 512);
+    aza_sleep(NULL, 4);
+  }
+  return heard;
+}
+
+static void what_is_under_the_finger_is_heard(void) {
+  const StreamTrack *track;
+  Fake *fake = drums_playing(&track);
+  Ear ear = {0};
+  hear(fake, &ear, 8192);
+  UNTIL(said(fake, "b"));
+  size_t told = fake->said.length;
+  stream_playing_take(fake->playing, STREAM_BY_LINE);
+  hold_at(fake, &ear, 200, 24);
+  size_t before = ear.count;
+  uint32_t heard = hold_at(fake, &ear, 60000, 48);
+  CHECK(heard >= 60000 && heard < 61000);
+  // It is the song itself, on the frame, from the place the finger is at.
+  size_t start = 60 * 44100, at = 0;
+  for (size_t i = before; i + 4096 < ear.count && !at; i++) {
+    float off = 0;
+    for (size_t k = 0; k < 2048 && off < 1e-3f; k++) off = fmaxf(off, fabsf(ear.items[i + k] - drum(start + FADE_ + k, 120, 900)));
+    if (off < 1e-3f) at = i;
+  }
+  CHECK(at > 0 && at - before < 4096);
+  CHECK(longest_silence(&ear, 0) < 64);
+  // Nobody was told, and the player stands where it stood.
+  CHECK_INT(fake->said.length, told);
+  CHECK(state(fake).position_ms < 1000);
+  stream_playing_let_go(fake->playing, true, 60000);
+  size_t let = ear.count;
+  hear(fake, &ear, 44100);
+  CHECK(longest_silence(&ear, let) < 64);
+  uint32_t now = stream_playing_position(fake->playing);
+  CHECK(now > 60500 && now < 62500);
+  let_go(&track, 1);
+  free(ear.items);
+  fake_free(fake);
+}
+
+static void taken_away_it_goes_on_where_it_was(void) {
+  const StreamTrack *track;
+  Fake *fake = drums_playing(&track);
+  Ear ear = {0};
+  hear(fake, &ear, 44100);
+  stream_playing_take(fake->playing, STREAM_BY_LINE);
+  hold_at(fake, &ear, 80000, 32);
+  stream_playing_let_go(fake->playing, false, 0);
+  size_t let = ear.count;
+  hear(fake, &ear, 22050);
+  CHECK(longest_silence(&ear, let) < 64);
+  uint32_t now = stream_playing_position(fake->playing);
+  CHECK(now >= 1000 && now < 2500);
+  let_go(&track, 1);
+  free(ear.items);
+  fake_free(fake);
+}
+
+static void a_record_sounds_as_it_is_turned(void) {
+  const StreamTrack *track;
+  Fake *fake = drums_playing(&track);
+  Ear ear = {0};
+  hear(fake, &ear, 44100);
+  stream_playing_take(fake->playing, STREAM_BY_RECORD);
+  hold_at(fake, &ear, 30000, 32);
+  // Held still there is nothing to hear.
+  size_t from = ear.count;
+  hold_at(fake, &ear, 30000, 32);
+  float most = 0;
+  for (size_t i = from + 8192; i < ear.count; i++) most = fmaxf(most, fabsf(ear.items[i]));
+  CHECK(most < 1e-3f);
+  // Turned back it runs back, at the hand's own pace.
+  from = ear.count;
+  uint32_t first = stream_playing_move_to(fake->playing, 30000), last = 0;
+  uint64_t began = aza_ticks_ms(), passed = 0;
+  while ((passed = aza_ticks_ms() - began) < 512) {
+    last = stream_playing_move_to(fake->playing, 30000 - (uint32_t)passed);
+    pull(fake, &ear, 256);
+    aza_sleep(NULL, 5);
+  }
+  CHECK(last + 256 < first && last + 640 > first);
+  most = 0;
+  for (size_t i = from; i < ear.count; i++) most = fmaxf(most, fabsf(ear.items[i]));
+  CHECK(most > 0.1f);
+  stream_playing_let_go(fake->playing, true, 0);
+  hear(fake, &ear, 22050);
+  uint32_t now = stream_playing_position(fake->playing);
+  CHECK(now > 29000 && now < 30500);
+  let_go(&track, 1);
+  free(ear.items);
+  fake_free(fake);
+}
+
+static void whatever_the_hand_does_it_plays_on(void) {
+  const StreamTrack *track;
+  Fake *fake = drums_playing(&track);
+  Ear ear = {0};
+  uint32_t seed = 7;
+  for (int i = 0; i < 1024; i++) {
+    seed = seed * 1664525 + 1013904223;
+    uint32_t what = seed >> 28, where = (seed >> 8) % DRUMS_MS;
+    if (what < 2) stream_playing_take(fake->playing, seed & 1024 ? STREAM_BY_LINE : STREAM_BY_RECORD);
+    else if (what < 4) stream_playing_let_go(fake->playing, seed & 1024, where);
+    else if (what == 4) stream_playing_seek(fake->playing, where);
+    else if (what == 5) stream_playing_toggle(fake->playing);
+    else stream_playing_move_to(fake->playing, where);
+    pull(fake, &ear, 512);
+    if (i % 16 == 0) aza_sleep(NULL, 1);
+  }
+  stream_playing_let_go(fake->playing, true, 1000);
+  stream_playing_resume(fake->playing);
+  stream_playing_seek(fake->playing, 1000);
+  hear(fake, &ear, 44100);
+  UNTIL(stream_playing_position(fake->playing) >= 1800);
+  let_go(&track, 1);
+  free(ear.items);
+  fake_free(fake);
+}
+
 int main(int count, char **arguments) {
   static const Aside ALL[] = {
       ASIDE(an_album_cut_from_one_recording_is_heard_as_the_recording),
@@ -1399,6 +1543,10 @@ int main(int count, char **arguments) {
       ASIDE(repeat_on_and_off_again_repeats_nothing),
       ASIDE(a_queue_of_a_hundred_thousand_songs_never_keeps_anyone_waiting),
       ASIDE(whatever_is_asked_at_once_it_plays_on),
+      ASIDE(what_is_under_the_finger_is_heard),
+      ASIDE(taken_away_it_goes_on_where_it_was),
+      ASIDE(a_record_sounds_as_it_is_turned),
+      ASIDE(whatever_the_hand_does_it_plays_on),
       ASIDE(whatever_is_asked_while_songs_are_mixed_it_plays_on),
   };
   return run_aside(ALL, sizeof ALL / sizeof ALL[0], count, arguments);

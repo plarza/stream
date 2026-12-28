@@ -196,12 +196,15 @@ void stream_expect(StreamCore *core, StreamId track) {
   stream_ask_go(ask, expect);
 }
 
+bool stream_open_song(StreamCore *core, const StreamTrack *track, StreamOpened *opened, AzaCancel *cancel, AzaError *error) {
+  return open_song(core, track, false, opened, cancel, error);
+}
+
 static void supply_prepare(void *context, const StreamTrack *track) {
   stream_ask_go(about(context, track), prepare);
 }
 
-static bool supply_here(void *context, const StreamTrack *track) {
-  StreamCore *core = context;
+bool stream_song_is_here(StreamCore *core, const StreamTrack *track) {
   AzaArena arena = {0};
   StreamWhere where = stream_library_where(core->lib, &arena, track->id);
   char *kept = where.path ? NULL : stream_kept_path(core, where.kept);
@@ -216,6 +219,10 @@ static bool supply_here(void *context, const StreamTrack *track) {
   free(kept);
   aza_arena_free(&arena);
   return here;
+}
+
+static bool supply_here(void *context, const StreamTrack *track) {
+  return stream_song_is_here(context, track);
 }
 
 static uint32_t supply_starts_at(void *context, const StreamTrack *track) {
@@ -520,6 +527,7 @@ StreamCore *stream_open_with(const StreamConfig *config, const StreamListener *l
   core->queueing = stream_queueing_new(core);
   core->copying = stream_copying_new();
   core->singing = stream_singing_new();
+  core->shapes = stream_shapes_new();
   core->searching = stream_searching_new();
   core->held = stream_held_new();
   core->scan = stream_scan_new(core);
@@ -598,6 +606,7 @@ static void *close_all(void *context) {
   stream_queueing_free(core->queueing);
   stream_copying_free(core->copying);
   stream_singing_free(core->singing);
+  stream_shapes_free(core->shapes);
   stream_searching_free(core->searching);
   stream_held_free(core->held);
   stream_scan_free(core->scan);
@@ -643,6 +652,7 @@ uint64_t stream_generation(const StreamCore *core, StreamTopic topic) {
     case STREAM_FOLDERS: return aza_generation(stream_folders_place(core));
     case STREAM_PICKED: return aza_generation(&core->picked);
     case STREAM_LYRICS: return stream_lyrics_generation(core->singing);
+    case STREAM_SHAPES: return stream_shapes_generation(core->shapes);
     default: return stream_lists_generation(core->feeds);
   }
 }
@@ -719,6 +729,18 @@ void stream_next(StreamCore *core) { control(core, (Controlled){.control = NEXT}
 void stream_previous(StreamCore *core) { control(core, (Controlled){.control = PREVIOUS}); }
 void stream_back(StreamCore *core) { control(core, (Controlled){.control = BACK}); }
 void stream_seek(StreamCore *core, uint32_t ms) { control(core, (Controlled){.control = SEEK, .a = ms}); }
+void stream_take(StreamCore *core, StreamGrip how) {
+  StreamPlaying *playing = atomic_load(&core->playing);
+  if (playing) stream_playing_take(playing, how);
+}
+uint32_t stream_move(StreamCore *core, uint32_t ms) {
+  StreamPlaying *playing = atomic_load(&core->playing);
+  return playing ? stream_playing_move_to(playing, ms) : ms;
+}
+void stream_let_go(StreamCore *core, bool there, uint32_t ms) {
+  StreamPlaying *playing = atomic_load(&core->playing);
+  if (playing) stream_playing_let_go(playing, there, ms);
+}
 void stream_set_shuffle(StreamCore *core, bool on) { control(core, (Controlled){.control = SHUFFLE, .a = on}); }
 void stream_set_repeat(StreamCore *core, bool on) { control(core, (Controlled){.control = REPEAT, .a = on}); }
 void stream_queue_remove(StreamCore *core, const uint64_t *keys, uint32_t count) { control(core, (Controlled){.control = REMOVE, .a = count, .keys = keys}); }

@@ -143,9 +143,6 @@ Box *box_aiff(Reader *reader, AzaError *error);
 // Passes on why the source broke, or says that the file isn't as it should be.
 bool box_failed(Reader *reader, AzaError *error, const char *why);
 
-// The player's own way back to a place, on the frame, after a source broke.
-bool stream_decoder_seek_frame(StreamDecoder *decoder, uint64_t frame, AzaError *error);
-
 typedef struct Codec Codec;
 struct Codec {
   // Interleaved samples, good until the next call, and how many frames; those a packet doesn't give (the

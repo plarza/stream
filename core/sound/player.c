@@ -10,6 +10,7 @@
 #include <os/lock.h>
 #include <stdlib.h>
 
+#include "hand.h"
 #include "inside.h"
 #include "mix.h"
 #include "output.h"
@@ -77,6 +78,7 @@ typedef struct {
 
 struct StreamPlaying {
   Output output;
+  Hand *hand;
   StreamSupply supply;
   void (*tell)(void *context, const StreamEvent *event);
   void *context;
@@ -489,6 +491,28 @@ void stream_playing_seek(StreamPlaying *playing, uint32_t ms) {
     changed(playing);
   }
   leave(playing);
+}
+
+// ---- in the hand
+
+void stream_playing_take(StreamPlaying *playing, StreamGrip how) {
+  enter(playing);
+  const Entry *entry = playing->status == STREAM_PLAYING ? queue_current(&playing->queue) : NULL;
+  const StreamTrack *track = entry ? aza_snap_hold(entry->track) : NULL;
+  uint32_t ms = position_heard(playing);
+  leave(playing);
+  if (track) hand_take(playing->hand, track, how, ms);
+  aza_snap_drop(track);
+}
+
+uint32_t stream_playing_move_to(StreamPlaying *playing, uint32_t ms) {
+  return hand_holds(playing->hand) ? hand_move(playing->hand, ms) : ms;
+}
+
+void stream_playing_let_go(StreamPlaying *playing, bool there, uint32_t ms) {
+  bool held = hand_holds(playing->hand);
+  if (there) stream_playing_seek(playing, held ? hand_at(playing->hand) : ms);
+  if (held) hand_let_go(playing->hand, there);
 }
 
 void stream_playing_jump(StreamPlaying *playing, uint64_t key) {
@@ -1502,6 +1526,7 @@ static void run_clock(void *context) {
 StreamPlaying *stream_playing_new(const StreamSupply *supply, void (*tell)(void *context, const StreamEvent *event), void *context) {
   StreamPlaying *playing = AZA_NEW(StreamPlaying);
   output_open(&playing->output);
+  playing->hand = hand_new(supply);
   queue_open(&playing->queue);
   playing->lock = OS_UNFAIR_LOCK_INIT;
   playing->supply = *supply;
@@ -1535,6 +1560,7 @@ void stream_playing_free(StreamPlaying *playing) {
   aza_publish(&playing->player, NULL);
   aza_publish(&playing->shown, NULL);
   queue_close(&playing->queue);
+  hand_free(playing->hand);
   output_close(&playing->output);
   aza_signal_free(playing->work);
   aza_signal_free(playing->bell);
@@ -1546,7 +1572,8 @@ void stream_playing_free(StreamPlaying *playing) {
 // ---- the audio device's end ------------------------------------------------------------------------
 
 uint32_t stream_playing_render(StreamPlaying *playing, float *left, float *right, uint32_t frames) {
-  return output_render(&playing->output, left, right, frames);
+  uint32_t real = 0;
+  return hand_render(playing->hand, &playing->output, left, right, frames, &real) ? real : output_render(&playing->output, left, right, frames);
 }
 
 void stream_playing_set_mixing(StreamPlaying *playing, bool on) {

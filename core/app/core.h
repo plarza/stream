@@ -296,6 +296,15 @@ bool stream_bring_in(StreamCore *core, AzaError *error);
 void stream_adopt_old_files(StreamCore *core);
 void stream_date_old_playlists(StreamCore *core);
 
+// ---- songs seen whole (shape.c) ---------------------------------------------------------------------------------------
+
+typedef struct StreamShapes StreamShapes;
+StreamShapes *stream_shapes_new(void);
+void stream_shapes_free(StreamShapes *shapes);
+uint64_t stream_shapes_generation(const StreamShapes *shapes);
+bool stream_open_song(StreamCore *core, const StreamTrack *track, StreamOpened *opened, AzaCancel *cancel, AzaError *error);
+bool stream_song_is_here(StreamCore *core, const StreamTrack *track);  // all of it, on this device
+
 // ---- all of it --------------------------------------------------------------------------------------------------------
 
 struct StreamCore {
@@ -315,6 +324,7 @@ struct StreamCore {
   StreamQueueing *queueing;
   StreamCopying *copying;
   StreamSinging *singing;
+  StreamShapes *shapes;
   StreamSearching *searching;
   StreamScan *scan;
   AzaPlace picked;

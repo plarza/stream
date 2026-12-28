@@ -1,5 +1,5 @@
 // `bench <scene> <data folder> [music folder]`: a line of JSON. The same scenes were run by the
-// Rust core. `open`, `lists`, `search`, `play`.
+// Rust core. `open`, `lists`, `search`, `play`, `shape`.
 
 #include <dispatch/dispatch.h>
 #include <libproc.h>
@@ -135,6 +135,27 @@ static bool scanned(void) {
   return done;
 }
 
+// How long until a song nobody listened to yet is seen whole.
+static void bench_shape(const char *music) {
+  stream_start(core);
+  stream_set_music_folders(core, &music, 1);
+  StreamSongs *list = stream_songs_open(core, (StreamList){.kind = STREAM_UPLOADS}, (StreamOrder){0});
+  UNTIL(count_of(stream_songs(list)) > 0 && scanned());
+  const StreamRows *rows = stream_songs(list);
+  printf("{\"shapes\":[");
+  for (uint32_t i = 0; i < rows->count && i < 16; i++) {
+    const StreamTrack *track = rows->rows[i].track;
+    double began = now_ms(), cpu = cpu_seconds();
+    const StreamShape *shape = NULL;
+    UNTIL((shape = stream_shape(core, track)));
+    printf("%s{\"quality\":\"%s\",\"seconds\":%u,\"ms\":%.1f,\"cpu_ms\":%.1f}", i ? "," : "", track->quality, track->duration_ms / 1000, now_ms() - began, (cpu_seconds() - cpu) * 1e3);
+    stream_release(shape);
+  }
+  printf("]}\n");
+  stream_release(rows);
+  stream_songs_close(list);
+}
+
 static void bench_play(const char *music) {
   enum { FRAMES = 4096, RATE = 48000 };
   stream_start(core);
@@ -182,6 +203,7 @@ int main(int count, char **args) {
   if (strcmp(args[1], "open") == 0) bench_open(began, open_ms);
   if (strcmp(args[1], "lists") == 0) bench_lists();
   if (strcmp(args[1], "search") == 0) bench_search();
+  if (strcmp(args[1], "shape") == 0 && count > 3) bench_shape(args[3]);
   if (strcmp(args[1], "play") == 0 && count > 3) bench_play(args[3]);
   fflush(stdout);
   _exit(0);

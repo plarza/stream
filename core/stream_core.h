@@ -188,6 +188,7 @@ typedef enum : uint8_t {
   STREAM_FOLDERS,
   STREAM_PICKED,
   STREAM_LYRICS,
+  STREAM_SHAPES,
   STREAM_LISTS,  // any list, shelf, page, history or search now open
   STREAM_TOPICS,
 } StreamTopic;
@@ -226,6 +227,12 @@ void stream_next(StreamCore *core);
 void stream_previous(StreamCore *core);  // the song's start, or the one before if it's there already
 void stream_back(StreamCore *core);      // the one before, wherever this one is
 void stream_seek(StreamCore *core, uint32_t ms);
+// The song playing, in the hand: moved through along its line, or turned as a record. What is under the hand is heard as it moves, if all of
+// the song is on this device; nobody else is told of it. `stream_move`, in every frame until it is let go of, answers where in the song what is heard is.
+typedef enum : uint8_t { STREAM_BY_LINE, STREAM_BY_RECORD } StreamGrip;
+void stream_take(StreamCore *core, StreamGrip how);
+uint32_t stream_move(StreamCore *core, uint32_t ms);
+void stream_let_go(StreamCore *core, bool there, uint32_t ms);  // it goes on from there, without a gap; or from where it was
 void stream_set_shuffle(StreamCore *core, bool on);
 void stream_set_repeat(StreamCore *core, bool on);
 
@@ -697,6 +704,19 @@ typedef struct {
 // A snapshot. Looks for them the first time a song is asked about, then `STREAM_LYRICS` changes. The song
 // playing and the one after it are looked for by themselves.
 const StreamLyrics *_Nullable stream_lyrics(StreamCore *core, const StreamTrack *track);
+
+// ---- a song seen whole ----------------------------------------------------------------------------
+
+enum { STREAM_SHAPE = 1024 };
+// How it goes from its start to its end, in so many steps: how loud, and what share of that is deep and what is high.
+typedef struct {
+  uint8_t loud[STREAM_SHAPE];
+  uint8_t deep[STREAM_SHAPE];
+  uint8_t high[STREAM_SHAPE];
+} StreamShape;
+// A snapshot; NULL until it is known, then `STREAM_SHAPES` changes. All of the song is listened to for it, once, in some hundredths of a
+// second: that needs all of it on this device.
+const StreamShape *_Nullable stream_shape(StreamCore *core, const StreamTrack *track);
 
 // ---- the audio device -----------------------------------------------------------------------------
 
