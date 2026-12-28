@@ -402,7 +402,8 @@ void stream_move_song(StreamCore *c, StreamId p, StreamId k, StreamId b) { fake_
 void stream_rename_playlist(StreamCore *c, StreamId p, const char *n) {}
 void stream_delete_playlist(StreamCore *c, StreamId p) {}
 void stream_remove_songs(StreamCore *c, StreamId p, const StreamId *k, uint32_t n) { fake_removed += n; }
-void stream_remove_download(StreamCore *c, StreamList l) {}
+void stream_remove_download(StreamCore *c, StreamList l) { fake_note("undownload"); }
+void stream_stop_download(StreamCore *c, StreamList l) { fake_note("stop"); }
 void stream_stop_downloads(StreamCore *c) {}
 void stream_spotify_cancel(StreamCore *c) {}
 void stream_spotify_sign_out(StreamCore *c) {}

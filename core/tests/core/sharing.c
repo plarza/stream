@@ -292,6 +292,9 @@ static void downloads_move_with_their_folder_and_leave_none_behind(void) {
   Got path = GOT(p.phone, stream_file_path(p.phone->core, song, got_it, &got));
   CHECK_STR(aza_str(path.text), download_path(p.phone, "Neon Coast - Night Drive/01 Neon Lights.flac"));
   CHECK(!aza_exists(from));
+  stream_stop_download(p.phone->core, stream_songs_of(night.id));   // nothing is to come: what is here stays
+  aza_sleep(NULL, 50);
+  CHECK(aza_exists(download_path(p.phone, "Neon Coast - Night Drive")) || aza_exists(in_dir(p.phone, "elsewhere/Stream/Neon Coast - Night Drive")));
   stream_remove_download(p.phone->core, stream_songs_of(night.id));
   SONGS(p.phone, DOWNLOADED, "");
   aza_sleep(NULL, 50);
@@ -323,7 +326,7 @@ static void a_download_waits_out_the_network_and_goes_on_after_a_restart(void) {
   aza_snap_drop(s);
   CHECK(stream_download_of(d->core, ids[2]) == 0 && stream_download_of(d->core, stream_id("spotify:track:z")) < 0);
   // One of them after all not.
-  stream_remove_download(d->core, stream_these(&ids[1], 1));
+  stream_stop_download(d->core, stream_these(&ids[1], 1));
   // The app is gone meanwhile.
   atomic_store(&d->line->shut, false);
   atomic_store(&d->line->refusals, 1);

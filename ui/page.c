@@ -159,9 +159,10 @@ static float notes(const Page *p, float x, float y, float alpha, bool draw) {
   return at - y;
 }
 
+static const char *title_of(const Page *p) { return p->feed->page && *p->feed->page->item.title ? p->feed->page->item.title : p->it.title; }   // it may have another name by now
 static float head_end(const Page *p) {
-  float t = title_size(p->it.title);
-  return cover_top(p) + cover_size(p) + 26 + paragraph(0, 0, text_width(), p->it.title, display(t, 1), t * 1.12f, false) + to_actions(p) + 46 + notes(p, 0, 0, 1, false);
+  float t = title_size(title_of(p));
+  return cover_top(p) + cover_size(p) + 26 + paragraph(0, 0, text_width(), title_of(p), display(t, 1), t * 1.12f, false) + to_actions(p) + 46 + notes(p, 0, 0, 1, false);
 }
 
 // ---- above its songs: a field, or what kind of things to show, or what is on its way
@@ -584,7 +585,7 @@ void page_draw(int i) {
   feed(p->it.id);                                             // looks whether anything changed
   const StreamPage *page = p->feed->page;
   StreamItem it = p->it;
-  if (page && *page->item.title) it.title = page->item.title;
+  it.title = title_of(p);
   it.art = picture_of(p);
   float in = p->in.at, dark = ease(in, .04f, .80f), v = ease(in, .42f, 1), up = -p->scroll.at, slide = 44 * (1 - v);
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
@@ -723,7 +724,6 @@ bool page_step(float dt, bool held) {
   }
   Page *p = top();
   if (p) moving |= scroll_step(&p->scroll, end(p), dt);
-  if (p) p->scroll.held = false;
   return moving;
 }
 
@@ -745,7 +745,7 @@ void page_drag(float dy, float v) {
   Page *p = top();
   if (!p) return;
   if (!pulled && (dy < 0 || p->scroll.at > 0)) {
-    p->scroll.held = true;
+    scroll_catch(&p->scroll);
     scroll_drag(&p->scroll, dy, v, end(p), on.h);
     if (p->scroll.at >= 0) return;
     p->scroll = (Scroll){};
@@ -763,6 +763,12 @@ void page_drop(float v) {
     if (!p->in.to) find_end();
   }
   pulled = false;
+}
+Scroll *page_scroll(void) { return top() ? &top()->scroll : NULL; }
+void page_gone(StreamId id) {
+  for (int i = 0; i < deep; i++)
+    if (pages[i].it.id == id) pages[i].in.to = 0;
+  find_end();
 }
 bool page_is_pulled(void) { return pulled; }
 void page_wheel(AzWheel how, float dy) {

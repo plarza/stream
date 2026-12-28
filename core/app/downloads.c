@@ -415,6 +415,31 @@ void stream_remove_download(StreamCore *core, StreamList songs) {
   stream_ask_in_order(ask, remove_these);
 }
 
+static bool stop_these(StreamAsk *ask, AzaError *error) {
+  (void)error;
+  StreamQueueing *q = ask->core->queueing;
+  StreamTrackList songs = {0};
+  StreamIds ids = {0};
+  stream_all_songs(ask->core, &STREAM_WITH(Songs, ask)->list, &(StreamOrder){0}, &songs, NULL);
+  pthread_mutex_lock(&q->lock);
+  for (size_t i = 0; i < songs.count; i++) {
+    StreamId id = songs.items[i]->id;
+    if (id == q->current || waits(q->line, q->first, id)) AZA_PUSH(&ids, id);
+  }
+  pthread_mutex_unlock(&q->lock);
+  remove_downloads(ask->core, &ids);
+  stream_drop_tracks(&songs);
+  free(ids.items);
+  return true;
+}
+
+void stream_stop_download(StreamCore *core, StreamList songs) {
+  StreamAsk *ask = stream_ask_new(core, NULL, NULL, sizeof(Songs));
+  ask->quiet = true;
+  STREAM_WITH(Songs, ask)->list = stream_put_list(&ask->arena, songs);
+  stream_ask_in_order(ask, stop_these);
+}
+
 static bool stop_all(StreamAsk *ask, AzaError *error) {
   (void)error;
   StreamQueueing *q = ask->core->queueing;

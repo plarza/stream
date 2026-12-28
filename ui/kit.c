@@ -392,8 +392,19 @@ void mirror_from(int first, float floor, float reach, float strength) {
 
 static const float SLOWS = 2.0f;     // a flick loses this much of its speed, by e, a second
 
+static Scroll *caught;
+bool scroll_catch(Scroll *s) {
+  bool moved = s && fabsf(s->speed) > 64;
+  if (s && s != caught) s->speed = 0;
+  caught = s;
+  return moved;
+}
+void scroll_let_go(bool thrown) {
+  if (caught && !thrown) caught->speed = 0;
+  caught = NULL;
+}
 bool scroll_step(Scroll *s, float end, float dt) {
-  if (s->held) return false;
+  if (s == caught) return false;
   float to = clampf(s->at, 0, end), past = s->at - to;
   if (fabsf(past) > .2f) {                                    // beyond the end: a spring, that takes on what speed there is
     Spring back = {past, 0, clampf(s->speed, -3000, 3000)};

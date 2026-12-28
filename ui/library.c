@@ -58,6 +58,7 @@ static void sort_as_left(Feed *f) {
   f->reversed = preference_on(key, false);
 }
 void sort_feed(Feed *f, StreamSort s) {
+  f->editing = false;                                         // songs are only moved in their own order
   f->reversed = f->sort == s ? !f->reversed : false;
   f->sort = s;
   picked_clear(f);
@@ -71,10 +72,8 @@ void sort_feed(Feed *f, StreamSort s) {
 }
 void feed_find(Feed *f, const char *words) {
   if (!strcmp(f->find, words)) return;
-  snprintf(f->find, sizeof f->find, "%s", words);
-  size_t n = strlen(f->find);
-  if (n == sizeof f->find - 1)
-    while (n && (f->find[n - 1] & 0xc0) == 0x80) f->find[--n] = 0;
+  copy_text(f->find, sizeof f->find, words);
+  f->editing = false;
   picked_clear(f);
   stream_songs_reorder(f->songs_feed, feed_order(f));
 }
@@ -362,22 +361,32 @@ bool edit_key(Feed *f, int key) {
 struct Swipe swipe = {.n = -1};
 static Spring pulled = {};
 static const float FAR = 76;
+uint64_t shelf_key(int n);
 // Which song a row is. When it is another all at once, because the list changed, the finger has nothing on it any more.
-static uint64_t swipe_key(int what, int n) {
-  if (what == H_JUMP) return queue_key(n);
-  Feed *f = what == H_ROW ? page_feed() : NULL;
+uint64_t thing_key(int what, int n) {
+  if (what == H_JUMP || what == H_TAKE_OUT) return queue_key(n);
+  if (what == H_ITEM || what == H_ITEM_PLAY) return shelf_key(n);
+  if (what == H_LINE) {
+    const StreamPlayer *p = stream_player(core);
+    StreamId id = p && p->track ? p->track->id : 0;
+    stream_release(p);
+    return id;
+  }
+  if (what == H_RELEASE) {
+    const StreamItem *it = page_release_item(n);
+    return it ? it->id : 0;
+  }
+  Feed *f = what == H_ROW || what == H_ROW_MORE || what == H_ROW_NEXT || what == H_SONG_OUT ? page_feed() : NULL;
   if (f && f->rows) return n < (int)f->rows->count ? f->rows->rows[n].key : 0;
   const StreamItem *it = what == H_FOUND ? search_item(n) : NULL;
   const StreamTrack *t = f ? feed_track(f, n) : NULL;
   return it ? it->id : t ? t->id : 0;
 }
 static bool swipe_lost(void) {
-  if (!swipe.lost && swipe_key(swipe.what, swipe.n) != swipe.key) swipe.lost = true, swipe.at = 0;
+  if (!swipe.lost && thing_key(swipe.what, swipe.n) != swipe.key) swipe.lost = true, swipe.at = 0;
   return swipe.lost;
 }
-static uint64_t touched;                                      // the song it was when the finger came down
-void swipe_touch(AzHot h) { touched = h.what == H_ROW || h.what == H_FOUND || h.what == H_JUMP ? swipe_key(h.what, h.n) : 0; }
-void swipe_drag(AzHot h, float dx, bool out) {
+void swipe_drag(AzHot h, float dx, bool out, uint64_t touched) {
   if (swipe.n != h.n || swipe.what != h.what) swipe = (struct Swipe){.what = h.what, .n = h.n, .out = out, .key = touched};
   if (swipe_lost()) return;
   bool was = fabsf(swipe.at) > FAR;
@@ -456,7 +465,8 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   bool heard_ = p && p->track && p->track->id == t->id, playing = heard_ && p->status == STREAM_PLAYING;
   stream_release(p);
   az_hot(r, H_ROW, i, t->title);
-  if (over(r) || pressed(H_ROW, i)) az_fill((Rect){r.x + 4, r.y + 2, r.w - 8, r.h - 4}, 12, fade(WHITE, .06f * alpha));
+  bool picked = row_picked(f, i);
+  if (picked || over(r) || pressed(H_ROW, i)) az_fill((Rect){r.x + 4, r.y + 2, r.w - 8, r.h - 4}, 12, fade(WHITE, (picked ? .14f : .06f) * alpha));
   float x = r.x + 20, w = r.w - 40, y = r.y;
   char when[32], left[40], long_[32], line[96];
   day_text(when, e->released);
@@ -581,7 +591,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
 
 // ---- the shelf: pinned, then played lately, then every playlist and album, once each
 
-enum { MOST = 1024, NEWEST = 4 };
+enum { MOST = SHELF, NEWEST = 4 };
 static StreamShelf *playlists, *albums, *uploads;
 static const StreamItems *lists[3];
 static const StreamHome *home;
@@ -594,27 +604,30 @@ typedef struct {
   uint64_t at;
   const StreamRows *rows;
   const char *arts[NEWEST + 1];
+  uint32_t asked;                                             // when it was last looked at
 } Pile;
-static Pile piles[64];
+static Pile piles[256];
+static uint32_t asks;
 
 const StreamItem *shelf(int *n) {
   *n = count;
   return all;
 }
+uint64_t shelf_key(int n) { return n < count ? all[n].id : 0; }
 bool library_known(void) { return lists[0] && lists[1]; }
-int shelf_place(StreamId id) {
-  for (int i = 0; i < count; i++)
-    if (all[i].id == id) return i;
-  return -1;
-}
 
-static bool known(StreamId id, int n) {
-  for (int i = 0; i < n; i++)
-    if (all[i].id == id) return true;
-  return false;
+static int places[MOST * 2];                                  // the place and one, by what it is
+static int *place_for(StreamId id) {
+  uint32_t k = (uint32_t)(id * 0x9E3779B97F4A7C15 >> 32) & (MOST * 2 - 1);
+  while (places[k] && all[places[k] - 1].id != id) k = (k + 1) & (MOST * 2 - 1);
+  return places + k;
 }
+int shelf_place(StreamId id) { return *place_for(id) - 1; }
 static void add(const StreamItem *it) {
-  if (count < MOST && !known(it->id, count)) all[count++] = *it;
+  int *at = place_for(it->id);
+  if (count == MOST || *at) return;
+  all[count++] = *it;
+  *at = count;
 }
 
 static void look_at(StreamShelf *s, int i, bool *changed) {
@@ -651,6 +664,7 @@ void library_frame(bool hidden) {
   int was = count;
   memcpy(before, all, was * sizeof *all);
   count = 0;
+  memset(places, 0, sizeof places);
   if (home) {
     for (uint32_t i = 0; i < home->pins.count; i++) add(home->pins.items + i);
     for (uint32_t i = 0; i < home->recents.count; i++)
@@ -664,14 +678,16 @@ void library_frame(bool hidden) {
   }
   // The same things, only in another order, wait. Their words are the new snapshots' either way.
   bool same = was == count && was > 0;
-  for (int i = 0; i < was && same; i++) same = known(before[i].id, count);
+  for (int i = 0; i < was && same; i++) same = *place_for(before[i].id);
   waiting = same && !hidden;
   if (waiting) {
     static StreamItem now[MOST];
     memcpy(now, all, count * sizeof *all);
-    for (int i = 0; i < was; i++)
-      for (int k = 0; k < count; k++)
-        if (now[k].id == before[i].id) all[i] = now[k];
+    static int from[MOST];
+    for (int i = 0; i < was; i++) from[i] = *place_for(before[i].id) - 1;
+    for (int i = 0; i < was; i++) all[i] = now[from[i]];
+    memset(places, 0, sizeof places);
+    for (int i = 0; i < count; i++) *place_for(all[i].id) = i + 1;
   }
 }
 
@@ -695,15 +711,22 @@ static void pile_look(Pile *p) {
 const char *const *newest_in(StreamId id) {
   static const char *none[1];
   Pile *p = piles;
-  while (p < piles + 64 && p->id && p->id != id) p++;
-  if (p == piles + 64) return none;
-  if (!p->id) *p = (Pile){.id = id, .songs = stream_songs_open(core, stream_songs_of(id), (StreamOrder){})};
+  if (!id) return none;
+  for (Pile *q = piles; q < piles + 256 && p->id != id; q++)
+    if (q->id == id || q->asked < p->asked) p = q;            // it, or else the place that was looked at longest ago
+  if (p->id != id) {
+    stream_release(p->rows);
+    if (p->id) stream_songs_close(p->songs);
+    *p = (Pile){.id = id, .songs = stream_songs_open(core, stream_songs_of(id), (StreamOrder){})};
+  }
+  p->asked = ++asks;
   pile_look(p);
   return p->arts;
 }
 
 void library_close(void) {
-  for (Pile *p = piles; p < piles + 64 && p->id; p++) {
+  for (Pile *p = piles; p < piles + 256; p++) {
+    if (!p->id) continue;
     stream_release(p->rows);
     stream_songs_close(p->songs);
   }
@@ -719,4 +742,5 @@ void library_close(void) {
   home = NULL;
   home_at = 0;
   count = 0;
+  carried = (typeof(carried)){};
 }

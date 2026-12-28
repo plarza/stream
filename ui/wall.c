@@ -8,8 +8,8 @@ static float want;                                            // in a window: ho
 static float drawn_speed;
 static int held = -1, pressed_at = -1, chosen = -1;           // chosen: by the arrow keys
 static float began, pinch_y;
-static bool pinching, set;
-static float raised[1024];                                    // how far each has come forward, 0 to 1
+static bool pinching, set, by_key;
+static float raised[SHELF];                                   // how far each has come forward, 0 to 1
 
 static float margin(void) { return on.wide ? 32 : 16; }
 static float fewest(void) { return on.wide ? 2 : 1; }
@@ -57,7 +57,7 @@ Spot wall_spot(int i) {
 }
 
 static Pose stands(int i, Spot s, float back, float t) {
-  float up = i < 1024 ? raised[i] : 0, away = away_at(s.y);
+  float up = i < SHELF ? raised[i] : 0, away = away_at(s.y);
   float jump = sinf(t * PI) * s.size * .22f * (float)((i * 7) % 3);   // on their way to another size some pass before others
   float in = i == pressed_at ? press.at : 0;
   Pose p = {.at = {s.x - on.w / 2, on.h / 2 - s.y, back + jump - away * (on.wide ? 40 : 90) - in * s.size * .10f + up * s.size * .16f}, .pitch = s.pitch, .yaw = s.yaw};
@@ -102,12 +102,12 @@ void wall_draw(float leaving, StreamId hole) {
     if (all[i].kind != STREAM_ARTIST || all[i].id == hole) continue;
     Spot s = wall_spot(i);
     if (s.y < -s.size || s.y > on.h + s.size) continue;
-    float k = 1 + (i < 1024 ? raised[i] : 0) * .03f - (i == pressed_at ? press.at * .05f : 0);
+    float k = 1 + (i < SHELF ? raised[i] : 0) * .03f - (i == pressed_at ? press.at * .05f : 0);
     cover_round(all[i].art, s.x, s.y, s.size * k, here * (1 - .62f * away_at(s.y)));
   }
 
   if (on.wide && still)                                       // its name under it, and what plays it on it
-    for (int i = 0; i < n && i < 1024; i++) {
+    for (int i = 0; i < n && i < SHELF; i++) {
       float up = raised[i];
       if (up < .02f) continue;
       Spot s = wall_spot(i);
@@ -208,9 +208,10 @@ void wall_refresh(void) {
 }
 
 void wall_drag(float dy, float speed) {
-  scroll.held = true;
+  scroll_catch(&scroll);
   scroll_drag(&scroll, dy, speed, end(), on.h);
 }
+Scroll *wall_scroll(void) { return &scroll; }
 void wall_drop(void) {
   if (!pages_open() && scroll.at < -84) wall_refresh();       // pulled down far enough: what is new on Spotify
 }
@@ -236,6 +237,7 @@ bool wall_key(int k) {
   }
   int by = k == 'l' ? -1 : k == 'r' ? 1 : k == 'u' ? -c : k == 'd' ? c : 0;
   if (!by) return false;
+  by_key = true;
   if (chosen < 0) chosen = nearest(on.page / 2, head_height() + 80);
   else if (chosen + by >= 0 && chosen + by < n) chosen += by;
   Spot s = place(chosen);
@@ -275,7 +277,6 @@ bool wall_step(float dt) {
     columns.speed = c.speed;
   }
   moving |= scroll_step(&scroll, end(), dt);
-  scroll.held = false;
   // The covers lag behind the wall a little, and catch up.
   static float seen;
   float speed = dt > 0 ? (scroll.at - seen) / dt : 0;
@@ -291,13 +292,13 @@ bool wall_step(float dt) {
   press.to = down >= 0;
   moving |= az_spring(&press, dt, .22f, .15f);
   if (on.wide) {
-    if (on.px >= 0 && !pages_open() && !player_is_open() && !search_on() && !az_menu_is_open() && !choices_open()) {
-      const AzHot *h = az_hot_at(on.px, on.py);
-      if (h && (h->what == H_ITEM || h->what == H_ITEM_PLAY) && over(h->r) && fabsf(drawn_speed) < 900) up = chosen = h->n;
-      else if (h && h->what != H_ITEM) up = -1;
-      else up = -1;
-    } else if (on.px >= 0) up = -1;
-    for (int i = 0; i < n && i < 1024; i++) {
+    const AzHot *h = on.px >= 0 && !pages_open() && !player_is_open() && !search_on() && !az_menu_is_open() && !choices_open() ? az_hot_at(on.px, on.py) : NULL;
+    if (h && (h->what == H_ITEM || h->what == H_ITEM_PLAY) && over(h->r) && fabsf(drawn_speed) < 900) up = chosen = h->n, by_key = false;
+    else {
+      if (!by_key) chosen = -1;                               // what the mouse has left isn't chosen any more
+      up = on.px >= 0 ? -1 : chosen;
+    }
+    for (int i = 0; i < n && i < SHELF; i++) {
       float to = i == up;
       if (fabsf(raised[i] - to) < .003f) {
         raised[i] = to;
@@ -311,7 +312,7 @@ bool wall_step(float dt) {
 }
 
 void wall_close(void) {
-  set = false;
+  set = pinching = refreshing = by_key = false;
   chosen = held = pressed_at = -1;
   scroll = (Scroll){};
   columns = (Spring){};

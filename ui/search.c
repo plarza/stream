@@ -42,8 +42,8 @@ void search_begin(const char *q) {
     list = (Scroll){};
     keyed = -1;
   }
-  if (q) {
-    snprintf(query, sizeof query, "%s", q);
+  if (q && (*q || !was)) {                                    // asked for again, it keeps what is in it
+    copy_text(query, sizeof query, q);
     if (*query) ask();
   }
   az_type("search", query, false);
@@ -57,10 +57,7 @@ void search_end(void) {
 
 void search_typed(const char *text) {
   if (!strcmp(text, query)) return;
-  snprintf(query, sizeof query, "%s", text);
-  size_t n = strlen(query);
-  if (n == sizeof query - 1)
-    while (n && (query[n - 1] & 0xc0) == 0x80) query[--n] = 0;
+  copy_text(query, sizeof query, text);
   list = (Scroll){};
   keyed = -1;
   if (*query) ask();
@@ -69,7 +66,7 @@ void search_typed(const char *text) {
 // ---- what is in the list
 
 // The albums that were played most, by how many of their songs were heard.
-enum { RANKED = 64, KNOWN = 1024 };
+enum { RANKED = 64 };
 static StreamItem ranked[RANKED];
 static char ranked_by[RANKED][192];
 static uint32_t ranked_n;
@@ -79,15 +76,27 @@ static int by_plays(const void *a, const void *b) {
   return p->plays != q->plays ? (p->plays < q->plays) - (p->plays > q->plays) : (p->first > q->first) - (p->first < q->first);   // of two, the one heard last
 }
 static void rank(void) {
-  static Played all[KNOWN];
-  uint32_t n = 0;
+  uint32_t n = 0, room = 1024;
+  Played *all = calloc(room, sizeof *all);
+  uint32_t *at = calloc(room * 2, sizeof *at);                // the place and one, by its album
   for (uint32_t i = 0; history && i < history->count; i++) {
     const StreamTrack *t = history->plays[i].track;
     if (!t->album_id) continue;
-    uint32_t k = 0;
-    while (k < n && all[k].of->album_id != t->album_id) k++;
-    if (k == n && n < KNOWN) all[n++] = (Played){.of = t, .first = i};
-    if (k < n) all[k].plays++;
+    if (n == room) {
+      room *= 2;
+      all = realloc(all, room * sizeof *all);
+      free(at);
+      at = calloc(room * 2, sizeof *at);
+      for (uint32_t j = 0; j < n; j++) {
+        uint32_t k = (uint32_t)(all[j].of->album_id * 0x9E3779B97F4A7C15 >> 32) & (room * 2 - 1);
+        while (at[k]) k = (k + 1) & (room * 2 - 1);
+        at[k] = j + 1;
+      }
+    }
+    uint32_t k = (uint32_t)(t->album_id * 0x9E3779B97F4A7C15 >> 32) & (room * 2 - 1);
+    while (at[k] && all[at[k] - 1].of->album_id != t->album_id) k = (k + 1) & (room * 2 - 1);
+    if (!at[k]) all[n] = (Played){.of = t, .first = i}, at[k] = ++n;
+    all[at[k] - 1].plays++;
   }
   qsort(all, n, sizeof *all, by_plays);
   ranked_n = n < RANKED ? n : RANKED;
@@ -96,6 +105,8 @@ static void rank(void) {
     snprintf(ranked_by[i], sizeof *ranked_by, "%u play%s%s%s", all[i].plays, all[i].plays == 1 ? "" : "s", *who(t) ? "  ·  " : "", t->artist_count ? t->artists[0].name : who(t));
     ranked[i] = (StreamItem){.id = t->album_id, .kind = STREAM_ALBUM, .source = t->source, .title = t->album, .subtitle = ranked_by[i], .art = t->art};
   }
+  free(all);
+  free(at);
 }
 
 static void look(void) {
@@ -129,6 +140,7 @@ static void look(void) {
       shelf_items = stream_shelf(shelf_open);
     }
   }
+  static bool stale;
   if (place == HISTORY || place == MOST_PLAYED) {
     if (!history_feed) history_feed = stream_history_open(core);
     uint64_t at = stream_history_generation(history_feed);
@@ -136,8 +148,10 @@ static void look(void) {
       history_at = at;
       stream_release(history);
       history = stream_history(history_feed);
-      rank();
+      stale = true;
+      ranked_n = 0;                                           // their names went with the one before
     }
+    if (stale && place == MOST_PLAYED) rank(), stale = false;
   }
 }
 
@@ -390,12 +404,11 @@ bool search_step(float dt) {
   bool moving = false;
   if (!pulled) moving |= az_spring(&in_, dt, .34f, 0);
   moving |= scroll_step(&list, end(), dt);
-  list.held = false;
   return moving;
 }
 void search_drag(float dy, float speed) {
   if (!pulled && (dy < 0 || list.at > 0)) {
-    list.held = true;
+    scroll_catch(&list);
     scroll_drag(&list, dy, speed, end(), on.h);
     if (list.at >= 0) return;
     list = (Scroll){};
@@ -404,6 +417,7 @@ void search_drag(float dy, float speed) {
   in_.at = clampf(in_.at - dy / (on.h * .5f), 0, 1);
   in_.speed = 0;
 }
+Scroll *search_scroll(void) { return &list; }
 void search_drop(float speed) {
   if (pulled && (in_.at < .80f || speed > 500)) search_end();
   pulled = false;

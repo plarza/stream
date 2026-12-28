@@ -12,6 +12,12 @@ static StreamId playing_now(void) {
   return id;
 }
 static double sought;
+static bool scrub_lost;
+void dock_reset(void) {
+  scrubs = scrub_lost = false;
+  scrub_of = 0;
+  seek_from = -1;
+}
 
 float dock_height(void) { return ((on.wide ? 76 : 70) + (on.wide ? 0 : fmaxf(on.foot - 6, 10))) * clampf(here.at, 0, 1); }
 bool scrubbing(void) { return scrubs; }
@@ -40,7 +46,6 @@ void scrub(AzPhase phase, float x, AzHot h) {
   stream_seek(core, (uint32_t)(seek_from * 1000));
 }
 
-static bool scrub_lost;
 void scrub_by(AzPhase phase, float seconds) {
   if (phase == AZ_TOUCH) return (void)(scrub_lost = false);
   const StreamPlayer *p = stream_player(core);

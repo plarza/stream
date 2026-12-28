@@ -10,7 +10,7 @@ typedef struct {
   bool red, ticked;
   char by[160], art[256];                                     // of a thing to open: what is known of it already
 } Choice;
-enum { MOST = 256 };
+enum { MOST = 4096 };
 static Choice choices[MOST];
 static int count;
 static char title[256], subtitle[256], art[512];
@@ -262,7 +262,10 @@ void choices_pick(int n) {
     add(DO_DELETE, AZ_TRASH, "Delete")->red = true;
     add(DO_NOTHING, AZ_CHECK, "Keep");
     break;
-  case DO_DELETE: stream_delete_playlist(core, subject.id); break;
+  case DO_DELETE:
+    stream_delete_playlist(core, subject.id);
+    page_gone(subject.id);
+    break;
   case DO_SORT: choose_sort(feed(subject.id)); break;
   case DO_SLEEP: choose_sleep(); break;
   case DO_SLEEP_IN:
@@ -279,8 +282,10 @@ void choices_pick(int n) {
       f->sort = STREAM_BY_TITLE;                              // so that this puts it back in its own order
       sort_feed(f, STREAM_OWN_ORDER);
     }
+    feed_find(f, "");                                         // a place among some of its songs says nothing about its place among all
+    az_type_end();
     f->editing = true;
-    if (!pages_open() || page_id(pages_open() - 1) != subject.id) open_thing(&subject);
+    if (!page_is_open() || page_keyed()->id != subject.id) open_thing(&subject);
     break;
   }
   case DO_SORTED: sort_feed(sorted, (StreamSort)c.id); break;
@@ -335,12 +340,11 @@ void choices_draw(void) {
 bool choices_step(float dt) {
   bool moving = pulled ? false : az_spring(&in_, dt, .32f, in_.to > 0 && !on.wide ? .08f : 0);
   moving |= scroll_step(&list, end(), dt);
-  list.held = false;
   return moving;
 }
 void choices_drag(float dy, float speed) {
   if (!pulled && (dy < 0 || list.at > 0) && end() > 0) {
-    list.held = true;
+    scroll_catch(&list);
     scroll_drag(&list, dy, speed, end(), tall());
     if (list.at >= 0) return;
     list = (Scroll){};
@@ -349,6 +353,7 @@ void choices_drag(float dy, float speed) {
   in_.at = clampf(in_.at - dy / tall(), 0, 1);
   in_.speed = 0;
 }
+Scroll *choices_scroll(void) { return &list; }
 void choices_drop(float speed) {
   if (pulled && (in_.at < .75f || speed > 400)) in_.to = 0;
   pulled = false;

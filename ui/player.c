@@ -44,6 +44,8 @@ void player_reset(void) {
   stream_release(measured);
   measured = NULL;
   grip.on = false;
+  grabbed = (typeof(grabbed)){};
+  pulled = false;
 }
 void player_mode(PlayerMode m) {
   mode = m;
@@ -592,7 +594,6 @@ bool player_step(float dt, bool held) {
   if (in_.at > .4f) moving |= speed > 0;
   if (words_seen) moving |= on.now - words_left < 4 && scroll_step(&words, words_end, dt);
   if (queue_seen) moving |= scroll_step(&queue_, queue_end(), dt);
-  words.held = queue_.held = false;
   return moving || grip.on;
 }
 
@@ -619,16 +620,26 @@ bool disc_touch(AzPhase phase, float x, float y) {
   return was;
 }
 
+static bool has_words(void) {
+  const StreamPlayer *p = stream_player(core);
+  const StreamLyrics *l = p && p->track ? stream_lyrics(core, p->track) : NULL;
+  bool has = l && l->state == STREAM_LYRICS_FOUND;
+  stream_release(l);
+  stream_release(p);
+  return has;
+}
+static bool on_list(float x, float y) { return on.wide ? x > on.w * .56f && y < on.h - 200 : y > on.top + 100 && y < on.h - 290; }
+Scroll *player_scroll(float x, float y) { return !on_list(x, y) ? NULL : mode == PLAYER_QUEUE ? &queue_ : mode == PLAYER_LYRICS && has_words() ? &words : NULL; }
 bool player_drag(float x0, float y0, float dy, float v) {
-  bool list = on.wide ? x0 > on.w * .56f && y0 < on.h - 200 : y0 > on.top + 100 && y0 < on.h - 290;
-  if (!pulled && mode == PLAYER_LYRICS && list) {
-    words.held = true;
+  bool list = on_list(x0, y0);
+  if (!pulled && mode == PLAYER_LYRICS && list && has_words()) {
+    scroll_catch(&words);
     words_left = on.now;
     scroll_drag(&words, dy, v, words_end, on.h);
     return false;
   }
   if (!pulled && mode == PLAYER_QUEUE && list && (queue_.at > 0 || dy < 0)) {
-    queue_.held = true;
+    scroll_catch(&queue_);
     scroll_drag(&queue_, dy, v, queue_end(), on.h);
     return false;
   }

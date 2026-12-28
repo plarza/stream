@@ -534,6 +534,7 @@ void stream_set_copy_on(StreamCore *core, StreamId playlist, StreamSource servic
 
 StreamTicket stream_download(StreamCore *core, StreamList songs, StreamDone _Nullable done, void *_Nullable context);
 void stream_remove_download(StreamCore *core, StreamList songs);
+void stream_stop_download(StreamCore *core, StreamList songs);  // those of them that are still to come; what is here stays
 void stream_stop_downloads(StreamCore *core);
 
 typedef struct {

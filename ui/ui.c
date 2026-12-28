@@ -6,17 +6,18 @@ StreamCore *core;
 UiHost host;
 
 static struct {
-  bool down, moved, held, scrub, across;
+  bool down, moved, held, tried, scrub, across, stopped;      // stopped: it came down on a list that was moving, and only stopped it
   float x0, y0, x, y, speed_x, speed_y;
   double began, last;
   AzHot on;
+  uint64_t key;                                               // what that was: another may stand there by the time it is let go of
 } finger;
 static char said[256];
 static double said_at = -100;
 static const float PRESS = .42f;                              // seconds until a still finger holds
 static const float SLACK = 8;                                 // a finger that moves less than this touches
 
-bool pressed(int what, int n) { return finger.down && !finger.moved && !finger.held && finger.on.what == what && finger.on.n == n; }
+bool pressed(int what, int n) { return finger.down && !finger.stopped && !finger.moved && !finger.held && finger.on.what == what && finger.on.n == n; }
 
 void say(const char *text) {
   if (!text || !*text) return;
@@ -220,11 +221,12 @@ static bool step(float dt, double now) {
   moving |= seen_cover_step(dt);
   moving |= swipe_step(dt);
   moving |= az_menu_step(dt);
-  if (finger.down && !finger.moved && !finger.held) {
+  if (!finger.down) scroll_let_go(true);
+  if (finger.down && !finger.moved && !finger.tried && !finger.stopped) {
     moving = true;
     if (now - finger.began > PRESS) {
-      finger.held = true;
-      hold(finger.on);
+      finger.tried = true;
+      finger.held = thing_key(finger.on.what, finger.on.n) != finger.key || hold(finger.on);   // where there is nothing to hold it is a touch yet
     }
   }
   const StreamPlayer *p = stream_player(core);
@@ -237,12 +239,12 @@ static bool step(float dt, double now) {
 
 static Feed *open_feed(void) { return page_feed(); }
 
-void hold(AzHot h) {
+bool hold(AzHot h) {
   int n;
   const StreamItem *all = shelf(&n);
   const StreamItem *it = NULL;
   Feed *f = open_feed();
-  if (az_menu_is_open() || choices_open()) return;
+  if (az_menu_is_open() || choices_open()) return false;
   const StreamPlayer *p = stream_player(core);
   switch (h.what) {
   case H_ROW:
@@ -260,16 +262,17 @@ void hold(AzHot h) {
   case H_PLAYER_MORE:
     if (p && p->track) choices_for_track(p->track, NULL, 0);
     break;
-  default: stream_release(p); return;
+  default: stream_release(p); return false;
   }
   if (it) choices_for_item(it);
   host.wish(UI_FELT, NULL);
   stream_release(p);
+  return true;
 }
 
 static void toggle_download(Feed *f) {
   if (!f || !f->page) return;
-  if (f->page->coming) stream_remove_download(core, feed_list(f));
+  if (f->page->coming) stream_stop_download(core, feed_list(f));   // what is here already stays
   else if (f->page->downloaded >= f->page->can_download) {
     stream_remove_download(core, feed_list(f));
     say("Download removed");
@@ -322,7 +325,9 @@ static void act(AzHot h, float y) {
     stream_play_next(core, picked_songs(f, h.n), answered, NULL);
     say("Plays next");
     break;
-  case H_SEE_COVER: see_cover(page_art(), page_cover_spot()); break;
+  case H_SEE_COVER:
+    if (f) see_cover(page_art(), page_cover_spot());
+    break;
   case H_COVER_AWAY: see_cover_end(); break;
   case H_PILL: page_pill(h.n); break;
   case H_FIND: page_find(); break;
@@ -425,12 +430,13 @@ static void act(AzHot h, float y) {
 
 // A drag goes to whatever is on top.
 static void drag(float dx, float dy) {
+  if (!dy && !finger.across && !seeing_cover()) return;       // neither up nor down yet: which of the two it is decides what the finger has
   if (choices_open()) {
     if (!on.wide) choices_drag(dy, finger.speed_y);
   } else if (seeing_cover()) seen_cover_turn(dx, dy);
   else if (finger.across) {
     int what = finger.on.what;
-    if (what == H_ROW || what == H_FOUND || what == H_JUMP) swipe_drag(finger.on, dx, what == H_JUMP || (what == H_ROW && page_feed() && page_feed()->page && page_feed()->page->yours));
+    if (what == H_ROW || what == H_FOUND || what == H_JUMP) swipe_drag(finger.on, dx, what == H_JUMP || (what == H_ROW && page_feed() && page_feed()->page && page_feed()->page->yours), finger.key);
     else if (search_on_chips(finger.y0) && !pages_open() && !player_is_open()) search_chips_pull(dx);
     else player_pull(AZ_MOVE, dx, finger.speed_x);
   } else if (player_is_open()) player_drag(finger.x0, finger.y0, dy, finger.speed_y);
@@ -444,6 +450,7 @@ static void drag(float dx, float dy) {
 static void drop(bool gone) {                                 // `gone`: it was taken from us, and nothing was let go of
   float v = finger.speed_y;
   if (gone || on.now - finger.last > .08) v = 0;                    // it had come to rest
+  scroll_let_go(v != 0);
   choices_drop(v);
   player_drop(v);
   page_drop(v);
@@ -478,6 +485,13 @@ static bool goes_across(void) {
   return search_on_chips(finger.y0) && !pages_open() && !player_is_open();
 }
 
+// The list a finger there is on. In a window the wheel moves them, and only what a finger moves there too is held.
+static Scroll *list_under(float x, float y) {
+  if (choices_open()) return choices_scroll();
+  if (player_is_open()) return player_scroll(x, y);
+  if (on.wide || y > on.h - dock_height() || finger.on.what == H_SEARCH || finger.on.what == H_ME || finger.on.what == H_CLEAR) return NULL;
+  return pages_open() ? page_scroll() : search_on() ? search_scroll() : wall_scroll();
+}
 static void touch(AzPhase phase, float x, float y, double t) {
   if (!core) return;
   if (az_menu_is_open() && !choices_open()) {
@@ -493,7 +507,9 @@ static void touch(AzPhase phase, float x, float y, double t) {
     if (finger.on.what == H_DISC) disc_touch(phase, x, y);
     if (finger.on.what == H_GRIP) queue_grip(phase, finger.on.n, y);
     if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y, finger.on.r.h);
-    swipe_touch(finger.on);
+    finger.key = thing_key(finger.on.what, finger.on.n);
+    Scroll *list = list_under(x, y);
+    finger.stopped = list && scroll_catch(list);
     return;
   }
   if (!finger.down) return;
@@ -541,7 +557,8 @@ static void touch(AzPhase phase, float x, float y, double t) {
     drop(phase == AZ_GONE);
     return;
   }
-  if (finger.held || phase == AZ_GONE) return;
+  scroll_let_go(false);
+  if (finger.held || finger.stopped || phase == AZ_GONE || thing_key(finger.on.what, finger.on.n) != finger.key) return;
   const AzHot *h = az_hot_at(x, y);
   if (h && h->what == finger.on.what && h->n == finger.on.n) act(*h, y);
 }
@@ -550,7 +567,7 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
   if (!core) return;
   if (finger.down) touch(AZ_GONE, finger.x, finger.y, finger.last);   // two fingers: the one before let go
   finger.down = false;
-  if (!pages_open() && !player_is_open() && !search_on() && !az_menu_is_open()) wall_pinch(phase, scale, x, y);
+  if (phase >= AZ_UP || (!pages_open() && !player_is_open() && !search_on() && !az_menu_is_open())) wall_pinch(phase, scale, x, y);
 }
 
 static void wheel(AzWheel how, float dx, float dy, float x, float y) {
@@ -651,6 +668,8 @@ void ui_close(void) {
   wall_close();
   feeds_close();
   player_reset();
+  dock_reset();
+  scroll_let_go(false);
   finger = (typeof(finger)){};
   swipe = (struct Swipe){.n = -1};
   *said = 0;

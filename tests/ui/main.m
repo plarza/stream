@@ -478,6 +478,7 @@ static void benches(void) {
   run(1);
   bench("wall scrolls", 180, ^(int i) { app.wheel(AZ_FINGERS, 0, i < 90 ? 16 : -16, 200, 400); });
   bench("wall zooms", 90, ^(int i) { app.pinch(i ? i == 89 ? AZ_UP : AZ_MOVE : AZ_TOUCH, 1 - i * .006f, 200, 400); });
+  run(1), look();
   bench("album opens", 90, ^(int i) { if (!i) tap(200, 300); });
   bench("album scrolls", 90, ^(int i) { app.wheel(AZ_FINGERS, 0, 8, 200, 400); (void)i; });
   bench("album closes", 60, ^(int i) { if (!i) app.key(27, false); });
@@ -906,7 +907,156 @@ static void long_words_in_any_writing_cost_little(void) {
   for (int i = 0; i < n; i++) lit += at[i].to - at[i].from;
   SO(lit < az_text_width(mixed, t) * .6f);
 }
+static void a_list_stands_still_under_a_finger(void) {
+  anew(false, 402, 874);
+  see(11);
+  frame();
+  Scroll *s = page_scroll();
+  for (int k = 0; k < 2; k++) {
+    app.touch(AZ_TOUCH, 200, 600, now);                      // thrown
+    for (int i = 1; i <= 8; i++) run(.01), app.touch(AZ_MOVE, 200, 600 - i * 24, now);
+    app.touch(AZ_UP, 200, 408, now);
+    run(.05);
+    float at = s->at;
+    SO(s->speed > 500);
+    fake_did[0] = 0;
+    app.touch(AZ_TOUCH, 200, 500, now);
+    run(.2);
+    SO(fabsf(s->at - at) < 1);
+    if (k) {                                                 // dragged, held still, and let go
+      for (int i = 1; i <= 8; i++) run(.01), app.touch(AZ_MOVE, 200, 500 - i * 24, now);
+      at = s->at;
+      run(.5);
+      SO(fabsf(s->at - at) < 1);
+    }
+    app.touch(AZ_UP, 200, k ? 308 : 500, now);
+    run(.3);
+    SO(fabsf(s->at - at) < 1);
+    SO(!strstr(fake_did, "play"));                           // it only stopped it
+  }
+}
+static void up_scrolls_and_down_puts_away(void) {
+  for (int k = 0; k < 6; k++) {
+    anew(false, 402, 874);
+    if (k < 2) see(11);
+    else if (k < 4) ui_search("ty");
+    else ui_player(2);
+    run(1);
+    frame();
+    Scroll *s = k < 2 ? page_scroll() : k < 4 ? search_scroll() : player_scroll(200, 400);
+    float up = k % 2 ? 1 : -1;
+    drag(200, 400, 0, up * 240, true);
+    SO(up > 0 || s->at > 100);
+    run(1);
+    SO((k < 2 ? pages_open() : k < 4 ? search_on() : player_is_open()) == (up < 0));
+  }
+}
+static void a_tap_is_of_what_was_touched(void) {
+  anew(true, 1280, 900);
+  see(1);
+  page_feed()->editing = true;
+  frame();
+  AzHot out = nth(H_SONG_OUT, 3);
+  float x = out.r.x + out.r.w / 2, y = out.r.y + out.r.h / 2;
+  fake_removed = 0;
+  app.touch(AZ_TOUCH, x, y, now);
+  fake_lose(1);
+  frame();
+  app.touch(AZ_UP, x, y, now);
+  SO(!fake_removed);
+  tap(x, y);
+  SO(fake_removed == 1);
+  fake_did[0] = 0;
+  AzHot next = named("Next")[0];                              // held long, a button is still a button
+  app.touch(AZ_TOUCH, next.r.x + next.r.w / 2, next.r.y + next.r.h / 2, now);
+  StreamId was = stream_player(NULL)->track->id;
+  run(.6);
+  app.touch(AZ_UP, next.r.x + next.r.w / 2, next.r.y + next.r.h / 2, now);
+  SO(stream_player(NULL)->track->id != was);
+  fake_held -= 2;
+}
+static void songs_are_moved_in_their_own_order_only(void) {
+  anew(true, 1280, 900);
+  see(1);
+  page_feed()->editing = true;
+  sort_feed(page_feed(), STREAM_BY_TITLE);
+  SO(!page_feed()->editing);
+  page_feed()->editing = true;
+  feed_find(page_feed(), "ni");
+  SO(!page_feed()->editing);
+  char longer[256];
+  for (int i = 0; i < 80; i++) memcpy(longer + i * 3, "夜", 3);
+  longer[240] = 0;
+  feed_find(page_feed(), longer);
+  SO(strlen(page_feed()->find) % 3 == 0);
+}
+static void nothing_is_left_of_a_library_that_is_closed(void) {
+  for (int k = 0; k < 2; k++) {
+    anew(true, 1280, 900);
+    see(1);
+    page_feed()->editing = true;
+    AzHot h = k ? named("Position")[0] : nth(H_SONG_GRIP, 4);
+    float x = h.r.x + h.r.w / 2, y = h.r.y + h.r.h / 2;
+    app.touch(AZ_TOUCH, x, y, now);
+    app.touch(AZ_MOVE, x + 30, y + 90, now);
+    frame();
+    anew(true, 1280, 900);
+    SO(!scrubbing());
+    see(1);
+    stream_toggle(NULL);
+    run(4);
+    SO(!app.step(1 / 120.f, now));
+  }
+}
+static void a_pinch_ends_whatever_opens(void) {
+  anew(true, 1280, 900);
+  stream_toggle(NULL);
+  app.pinch(AZ_TOUCH, 1, 600, 400);
+  app.pinch(AZ_MOVE, 1.2f, 600, 400);
+  app.key('?', false);
+  app.pinch(AZ_UP, 1.2f, 600, 400);
+  az_type_end();
+  run(5);
+  SO(!app.step(1 / 120.f, now));
+}
+static void only_what_is_pointed_at_is_opened(void) {
+  anew(true, 1280, 900);
+  AzRect r = named("IGOR")->r;
+  app.pointer(r.x + r.w / 2, r.y + r.h / 2);
+  run(.3);
+  app.pointer(-1, -1);
+  run(.3);
+  app.key('\n', false);
+  SO(!pages_open());
+  app.key('d', false);
+  run(.3);
+  app.key('\n', false);
+  SO(pages_open() == 1);
+}
+static void a_search_asked_for_again_keeps_its_words(void) {
+  anew(true, 1280, 900);
+  app.key('?', false);
+  typed("ty");
+  ui_search("");
+  SO(!strcmp(az_typed(), "ty"));
+}
+static void a_playlist_that_is_deleted_has_no_page(void) {
+  anew(true, 1280, 900);
+  see(1);
+  page_gone(fake_playlist(1).id);
+  run(1);
+  SO(!pages_open());
+}
 static int check(void) {
+  a_list_stands_still_under_a_finger();
+  up_scrolls_and_down_puts_away();
+  a_tap_is_of_what_was_touched();
+  songs_are_moved_in_their_own_order_only();
+  nothing_is_left_of_a_library_that_is_closed();
+  a_pinch_ends_whatever_opens();
+  only_what_is_pointed_at_is_opened();
+  a_search_asked_for_again_keeps_its_words();
+  a_playlist_that_is_deleted_has_no_page();
   keys_are_for_the_page_that_stays();
   a_swipe_is_of_the_song_that_was_touched();
   a_flick_over_the_filters_leaves_the_song_alone();
