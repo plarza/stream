@@ -91,6 +91,9 @@ enum { SHELF = 8192 };                                        // so many covers 
 typedef struct { float at, speed; } Scroll;
 bool scroll_catch(Scroll *s);                                 // a finger is on it: it stands still but for that. Gives back whether it was moving
 void scroll_let_go(bool thrown);
+void scroll_slows(float speed);                               // the finger still has it, and goes no further
+bool scroll_caught(const Scroll *s);
+void wall_pointed(void);                                      // the mouse was moved
 bool scroll_step(Scroll *s, float end, float dt);
 void scroll_drag(Scroll *s, float dy, float speed, float end, float view);
 void scroll_wheel(Scroll *s, AzWheel how, float dy, float end);

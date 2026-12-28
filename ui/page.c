@@ -728,6 +728,7 @@ bool page_step(float dt, bool held) {
   return moving;
 }
 
+static bool pulled;
 void pages_close(void) {
   stream_shelf_close(upload_shelf);
   stream_release(upload_items);
@@ -735,13 +736,13 @@ void pages_close(void) {
   upload_shelf = NULL;
   upload_items = NULL;
   coming_songs = NULL;
+  pulled = false;
   upload_part = 0;
   upload_at = coming_at = 0;
   seen.in = (Spring){};
   while (deep) drop(pages + --deep);
 }
 
-static bool pulled;
 void page_drag(float dy, float v) {
   Page *p = top();
   if (!p) return;

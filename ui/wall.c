@@ -211,6 +211,7 @@ void wall_drag(float dy, float speed) {
   scroll_catch(&scroll);
   scroll_drag(&scroll, dy, speed, end(), on.h);
 }
+void wall_pointed(void) { by_key = false; }
 Scroll *wall_scroll(void) { return &scroll; }
 void wall_drop(void) {
   if (!pages_open() && scroll.at < -84) wall_refresh();       // pulled down far enough: what is new on Spotify

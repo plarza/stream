@@ -123,6 +123,7 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
   int64_t ms = (int64_t)((song_at() + .12f) * 1000);
   words_end = fmaxf(0, line_y[lines_n] + 40 - r.h * .55f);
   words_view = r.h;
+  if (scroll_caught(&words) && on.now - words_left < 4) words_left = on.now;   // four seconds from when it is let go of
   bool follows = l->sync != STREAM_UNSYNCED && on.now - words_left > 4;
   if (follows) {
     float to = clampf(line_y[now < 0 ? 0 : now] - r.h * .26f, -r.h * .26f, words_end);

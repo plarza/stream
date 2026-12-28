@@ -961,6 +961,46 @@ static void the_name_at_the_top_takes_you_there(void) {
   run(3);
   SO(!strstr(fake_did, "play") && page_scroll()->at < 1);
 }
+static void a_finger_that_stops_stops_the_list(void) {
+  anew(false, 402, 874);
+  see(11);
+  frame();
+  app.touch(AZ_TOUCH, 200, 700, now);
+  for (int i = 1; i <= 8; i++) run(.01), app.touch(AZ_MOVE, 200, 700 - i * 40, now);
+  for (int i = 1; i <= 24; i++) run(.01), app.touch(AZ_MOVE, 200 + i, 380, now);
+  float at = page_scroll()->at;
+  app.touch(AZ_UP, 224, 380, now);
+  run(1);
+  SO(fabsf(page_scroll()->at - at) < 4);
+  page_scroll()->at = 4000;
+  page_scroll()->speed = 3000;
+  frame();
+  tap(200, on.top + 22);                                     // its name isn't on the list that rolls
+  run(3);
+  SO(page_scroll()->at < 1);
+  app.touch(AZ_TOUCH, 200, 200, now);                        // the library closes under a finger that pulls
+  for (int i = 1; i <= 4; i++) run(.01), app.touch(AZ_MOVE, 200, 200 + i * 40, now);
+  anew(false, 402, 874);
+  see(11);
+  frame();
+  drag(200, 600, 0, -240, true);
+  SO(page_scroll()->at > 100);
+}
+static void a_carried_song_goes_with_the_list(void) {
+  anew(true, 1280, 900);
+  see(11);
+  page_feed()->editing = true;
+  AzHot h = nth(H_SONG_GRIP, 4);
+  float x = h.r.x + h.r.w / 2, y = h.r.y + h.r.h / 2;
+  uint64_t after = page_feed()->rows->rows[4 + 5 + 1].key;
+  app.touch(AZ_TOUCH, x, y, now);
+  app.touch(AZ_MOVE, x, y + 1, now);
+  page_scroll()->at += h.r.h * 5;
+  frame();
+  fake_before = 0;
+  app.touch(AZ_UP, x, y + 1, now);
+  SO(fake_before == after);
+}
 static void a_tap_is_of_what_was_touched(void) {
   anew(true, 1280, 900);
   see(1);
@@ -1040,6 +1080,11 @@ static void only_what_is_pointed_at_is_opened(void) {
   SO(!pages_open());
   app.key('d', false);
   run(.3);
+  app.pointer(2, 450);                                       // into the margin
+  run(.1);
+  app.key('\n', false);
+  SO(!pages_open());
+  app.key('d', false);
   app.key('\n', false);
   SO(pages_open() == 1);
 }
@@ -1061,6 +1106,8 @@ static int check(void) {
   a_list_stands_still_under_a_finger();
   up_scrolls_and_down_puts_away();
   the_name_at_the_top_takes_you_there();
+  a_finger_that_stops_stops_the_list();
+  a_carried_song_goes_with_the_list();
   a_tap_is_of_what_was_touched();
   songs_are_moved_in_their_own_order_only();
   nothing_is_left_of_a_library_that_is_closed();

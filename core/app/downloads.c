@@ -322,6 +322,7 @@ typedef struct {
   size_t count;
   AzaArena arena;
   StreamTexts names;
+  bool coming;                 // only those that aren't here yet
 } Notes;
 
 static bool note_wanted(AzaDb *db, void *context) {
@@ -364,6 +365,7 @@ static bool forget_kept(AzaDb *db, void *context) {
   for (size_t i = 0; i < its->count; i++) {
     AzaValue id = v_id(its->ids[i]);
     AzaStr name = aza_one_str(db, &its->arena, "SELECT kept FROM tracks WHERE id = ?1", "s", id.bytes);
+    if (its->coming && name.length) continue;  // it came just now
     if (name.length) AZA_PUSH(&its->names, name);
     SQL_RUN(db, "UPDATE tracks SET kept = NULL WHERE id = ?1 AND kept IS NOT NULL", id);
   }
@@ -371,7 +373,7 @@ static bool forget_kept(AzaDb *db, void *context) {
 }
 
 // Takes songs off the queue, and off this device; they still stream.
-static void remove_downloads(StreamCore *core, const StreamIds *gone) {
+static void remove_downloads(StreamCore *core, const StreamIds *gone, bool coming) {
   StreamQueueing *q = core->queueing;
   StreamIds copy = {0};
   for (size_t i = 0; i < gone->count; i++) AZA_PUSH(&copy, gone->items[i]);
@@ -388,7 +390,7 @@ static void remove_downloads(StreamCore *core, const StreamIds *gone) {
   if (q->current && waits(those, 0, q->current)) q->cancelled = true;
   pthread_mutex_unlock(&q->lock);
   aza_snap_drop(those);
-  Notes notes = {.ids = gone->items, .count = gone->count};
+  Notes notes = {.ids = gone->items, .count = gone->count, .coming = coming};
   stream_library_write(core->lib, forget_kept, &notes);
   for (size_t i = 0; i < notes.names.count; i++) stream_drop_kept(core, notes.names.items[i].at);
   free(notes.names.items);
@@ -402,7 +404,7 @@ static bool remove_these(StreamAsk *ask, AzaError *error) {
   StreamIds ids = {0};
   stream_all_songs(ask->core, &STREAM_WITH(Songs, ask)->list, &(StreamOrder){0}, &songs, NULL);
   for (size_t i = 0; i < songs.count; i++) AZA_PUSH(&ids, songs.items[i]->id);
-  remove_downloads(ask->core, &ids);
+  remove_downloads(ask->core, &ids, false);
   stream_drop_tracks(&songs);
   free(ids.items);
   return true;
@@ -427,7 +429,7 @@ static bool stop_these(StreamAsk *ask, AzaError *error) {
     if (id == q->current || waits(q->line, q->first, id)) AZA_PUSH(&ids, id);
   }
   pthread_mutex_unlock(&q->lock);
-  remove_downloads(ask->core, &ids);
+  remove_downloads(ask->core, &ids, true);
   stream_drop_tracks(&songs);
   free(ids.items);
   return true;
@@ -447,7 +449,7 @@ static bool stop_all(StreamAsk *ask, AzaError *error) {
   StreamIds all = waiting(q);
   if (q->current) AZA_PUSH(&all, q->current);
   pthread_mutex_unlock(&q->lock);
-  remove_downloads(ask->core, &all);
+  remove_downloads(ask->core, &all, true);
   free(all.items);
   return true;
 }

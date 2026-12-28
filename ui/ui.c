@@ -431,7 +431,7 @@ static void act(AzHot h, float y) {
 
 // A drag goes to whatever is on top.
 static void drag(float dx, float dy) {
-  if (!dy && !finger.across && !seeing_cover()) return;       // neither up nor down yet: which of the two it is decides what the finger has
+  if (!dy && !finger.across && !seeing_cover()) return scroll_slows(-finger.speed_y);   // neither up nor down yet: which of the two it is decides what the finger has
   if (choices_open()) {
     if (!on.wide) choices_drag(dy, finger.speed_y);
   } else if (seeing_cover()) seen_cover_turn(dx, dy);
@@ -488,6 +488,7 @@ static bool goes_across(void) {
 
 // The list a finger there is on. In a window the wheel moves them, and only what a finger moves there too is held.
 static Scroll *list_under(float x, float y) {
+  if (finger.on.what == H_CLOSE || finger.on.what == H_SHORTCUT || finger.on.what == H_TOP || finger.on.what == H_AWAY) return NULL;   // these don't move with it
   if (choices_open()) return choices_scroll();
   if (player_is_open()) return player_scroll(x, y);
   if (on.wide || y > on.h - dock_height() || finger.on.what == H_SEARCH || finger.on.what == H_ME || finger.on.what == H_CLEAR) return NULL;
@@ -585,6 +586,7 @@ static void wheel(AzWheel how, float dx, float dy, float x, float y) {
 static void pointer(float x, float y) {
   on.px = x;
   on.py = y;
+  if (x >= 0) wall_pointed();
   if (x >= 0 && on.w > 0) on.sway = (Vec2){(x / on.w - .5f) * .5f, (.5f - y / on.h) * .3f};   // the light leans after the pointer
 }
 static void sway(float x, float y) {
@@ -669,6 +671,7 @@ void ui_close(void) {
   wall_close();
   feeds_close();
   player_reset();
+  choices_drop(0);
   dock_reset();
   scroll_let_go(false);
   finger = (typeof(finger)){};

@@ -88,7 +88,7 @@ static void feed_close(Feed *f) {
   *f = (Feed){};
 }
 
-static struct { StreamId list; uint64_t key; int n, to; float y, from, h; bool on; } carried;   // a song on its way to another place in its playlist
+static struct { StreamId list; uint64_t key; int n, to; float y, from, h, scrolled; bool on; } carried;   // a song on its way to another place in its playlist
 static void pick(Feed *f, int i, bool on_);
 static int place_of(const StreamRows *rows, uint64_t key, int near) {
   if (rows && near >= 0 && near < (int)rows->count && rows->rows[near].key == key) return near;   // most often nothing moved
@@ -378,7 +378,7 @@ uint64_t thing_key(int what, int n) {
   }
   Feed *f = what == H_ROW || what == H_ROW_MORE || what == H_ROW_NEXT || what == H_SONG_OUT ? page_feed() : NULL;
   if (f && f->rows) return n < (int)f->rows->count ? f->rows->rows[n].key : 0;
-  const StreamItem *it = what == H_FOUND ? search_item(n) : NULL;
+  const StreamItem *it = what == H_FOUND || what == H_FORGET ? search_item(n) : NULL;
   const StreamTrack *t = f ? feed_track(f, n) : NULL;
   return it ? it->id : t ? t->id : 0;
 }
@@ -429,7 +429,7 @@ static const char *guests(const char *all, const char *owner) {
 
 // A song that is carried to another place in its playlist. The others make way.
 void song_grip(Feed *f, AzPhase phase, int n, float y, float high) {
-  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = high, .on = true};
+  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = high, .scrolled = page_scroll() ? page_scroll()->at : 0, .on = true};
   carried.y = y;
   if (phase < AZ_UP || !carried.on) return;
   carried.on = false;
@@ -498,9 +498,10 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   bool editing = f->editing && f->rows;
   if (carried.on && carried.list == f->id) {
     carried.h = h;
-    int by = (int)roundf((carried.y - carried.from) / h), to = (int)clampf(carried.n + by, 0, feed_count(f) - 1);
+    float gone = carried.y - carried.from + (page_scroll() ? page_scroll()->at - carried.scrolled : 0);   // the list may be scrolled under it
+    int by = (int)roundf(gone / h), to = (int)clampf(carried.n + by, 0, feed_count(f) - 1);
     carried.to = to;
-    if (i == carried.n) mid += carried.y - carried.from;
+    if (i == carried.n) mid += gone;
     else if (i > carried.n && i <= to) mid -= h;
     else if (i < carried.n && i >= to) mid += h;
     r.y = mid - h / 2;
@@ -743,4 +744,5 @@ void library_close(void) {
   home_at = 0;
   count = 0;
   carried = (typeof(carried)){};
+  memset(places, 0, sizeof places);
 }

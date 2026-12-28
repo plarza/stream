@@ -399,6 +399,10 @@ bool scroll_catch(Scroll *s) {
   caught = s;
   return moved;
 }
+void scroll_slows(float speed) {
+  if (caught && caught->speed) caught->speed = speed;
+}
+bool scroll_caught(const Scroll *s) { return caught == s; }
 void scroll_let_go(bool thrown) {
   if (caught && !thrown) caught->speed = 0;
   caught = NULL;

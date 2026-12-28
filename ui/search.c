@@ -484,7 +484,7 @@ void search_close(void) {
   stream_history_close(history_feed);
   found = shelf_items = picked = NULL;
   found_at = asked = shelf_at = history_at = 0;
-  finished = false;
+  finished = pulled = false;
   *query = 0;
   in_ = (Spring){};
   history = NULL;
