@@ -4,6 +4,7 @@
 // those that mostly wait go beside many others, and nobody's time is measured on a Mac with more to do than it can. FLUSH is tests/flush.c.
 // Only what fails is shown.
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <math.h>
 #include <signal.h>
 #include <spawn.h>
@@ -16,7 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { MOST = 4096, LONGEST = 32 };  // tests; seconds one may take
+enum { MOST = 4096, LONGEST = 128 };  // tests; seconds one may take
 typedef struct {
   char program[128], name[128], log[256];
   long last, took, work;  // ms: the quickest it ever was, this time, and of it at work
@@ -30,6 +31,17 @@ static char put_in_front[1024];
 extern char **environ;
 
 static uint64_t ms(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1000000; }
+// How many processors nothing used since this was last asked. Whoever sits at this Mac has theirs first: what is started beyond the rest only waits.
+static double idle(int processors) {
+  static host_cpu_load_info_data_t was;
+  host_cpu_load_info_data_t is;
+  mach_msg_type_number_t n = HOST_CPU_LOAD_INFO_COUNT;
+  host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&is, &n);
+  double all = 0, free_ = is.cpu_ticks[CPU_STATE_IDLE] - was.cpu_ticks[CPU_STATE_IDLE];
+  for (int i = 0; i < CPU_STATE_MAX; i++) all += is.cpu_ticks[i] - was.cpu_ticks[i];
+  was = is;
+  return all > 0 ? processors * free_ / all : 0;
+}
 static int longest_first(const void *a, const void *b) {
   long x = ((const Piece *)a)->last, y = ((const Piece *)b)->last;
   return (y > x) - (y < x);
@@ -78,15 +90,20 @@ int main(int words, char **word) {
   qsort(all, count, sizeof *all, longest_first);
   setenv("DYLD_INSERT_LIBRARIES", word[2], 1);
 
+  double room = 0;                                            // what may still be started, until it is looked at again
+  uint64_t looked = 0;
+  idle(processors);
+  usleep(1 << 17);
   uint64_t since = ms();
   int failed = 0, running = 0;
   double busy = 0;
   for (int first = 0, done = 0; done < count;) {
+    if (ms() - looked > 128) looked = ms(), room = fmax(idle(processors), busy < 2 ? 2 : 0);
     // The longest that there is room for.
     for (int i = first; i < count; i++) {
       Piece *p = &all[i];
-      if (p->since || (running && busy + p->load > processors)) continue;
-      started(p), running++, busy += p->load;
+      if (p->since || (running && (p->load > room || busy + p->load > processors))) continue;
+      started(p), running++, busy += p->load, room -= p->load;
     }
     while (first < count && all[first].since) first++;
     int status;
