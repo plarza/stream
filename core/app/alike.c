@@ -5,7 +5,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-enum { MANY = 25, APART = 3, BESIDE = 32 };  // so many at a time; an artist's songs stand so far apart; and so many are beside a song
+enum { MANY = 32, APART = 4, BESIDE = 32 };  // so many at a time; an artist's songs stand so far apart; and so many are beside a song
 
 typedef struct { StreamId id, artist; bool here; float score; } One;
 typedef struct { uint32_t list, song; } Member;

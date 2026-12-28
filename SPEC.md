@@ -43,7 +43,7 @@ Shared/, iOS/, macOS/   Swift: what only the system has
   both songs are on this device whole. A queue changed at the last moment takes the mix back.
 - **What follows fits.** A song played by itself, or the end of a list, goes on with what fits it best. Spotify is asked where it can be;
   else, and for your own files, `core/app/alike.c` answers from your own lists: songs that stand near it in playlists and albums, by
-  how near, its artist's others, less what was heard lately, and no artist twice within three songs. A few milliseconds, without a network.
+  how near, its artist's others, less what was heard lately, and no artist twice within four songs. A few milliseconds, without a network.
 - **Every line you have heard is kept** (`core/verses/`), so that a song is found by a line of its words, also misheard or half typed.
   A word is a code of one to four bytes, a repeated line only a number, a time a few bits: about 0.8 kB a song, searched as it lies there without
   unpacking (a thousandth of a second or so for a few thousand songs). The words of your library are looked up slowly in the background: never on a network that costs.

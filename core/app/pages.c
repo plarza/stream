@@ -355,6 +355,10 @@ static bool fetch_ahead(StreamAsk *ask, AzaError *error) {
     if (on) stream_library_miss(core->lib, asked.at);  // also one that has gone
     aza_free(&asked);
   }
+  // What's new stands on the wall: it opens at once too.
+  const StreamHome *home = on ? stream_home_held(core) : NULL;
+  for (uint32_t i = 0; home && i < home->fresh.count; i++) AZA_PUSH(&pages, home->fresh.items[i].id);
+  aza_snap_drop(home);
   if (on) stream_library_read(core->lib, read_ahead, &pages);
   for (size_t i = 0; on && i < pages.count; i++) on = is_here(core, pages.items[i]) || fetch_one_ahead(core, pages.items[i], false, ask->cancel);
   free(artists.items);
