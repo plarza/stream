@@ -10,3 +10,4 @@ iOS/Stream.entitlements
 /server/target/
 /server/.deps/
 __pycache__/
+recording-*.json
