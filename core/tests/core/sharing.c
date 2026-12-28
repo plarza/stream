@@ -410,6 +410,7 @@ static bool plays_again(Device *d, void *ear) {
 
 static void a_song_that_breaks_off_plays_on_once_the_account_answers_again(void) {
   Pair p = mac_and_phone();
+  device_ends(p.phone);
   Ear ear = ear_on(p.phone, 44100);
   // The account lost the file, and nobody has it here: said, not waited for.
   fake_lose_files(p.node);
@@ -467,6 +468,7 @@ static void a_song_no_updated_device_has_sent_comes_from_the_node_of_before(void
   device_join(phone, node, 2);
   SONGS(phone, UPLOADS, ALL_EIGHT);
   use_old_node(phone);
+  device_ends(phone);
   Ear ear = ear_on(phone, 44100);
   play(phone, these(phone, "Dew"), 0);
   ear_hear_out(&ear);

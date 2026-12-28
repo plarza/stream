@@ -134,6 +134,7 @@ static void an_album_plays_in_order_and_the_queue_works(void) {
 static void a_song_added_at_the_last_moment_is_still_next(void) {
   StreamId ids[3];
   Device *d = recording("flac", ids);
+  device_ends(d);
   Ear ear = ear_on(d, 44100);
   play(d, stream_these(ids, 3), 0);
   // All three are decoded long before the first ends: the ring holds ten seconds.
@@ -226,6 +227,7 @@ static void a_song_that_cant_play_says_why_and_the_next_one_does(void) {
   stream_set_music_folders(d->core, (const char *[]){in_dir(d, "music")}, 1);
   SONGS(d, UPLOADS, "1|2|3");
   unlink(in_dir(d, "music/2.flac"));
+  device_ends(d);
   Ear ear = ear_on(d, 44100);
   play(d, UPLOADS, 0);
   ear_hear_out(&ear);
@@ -242,6 +244,7 @@ static void a_connection_that_breaks_mid_song_isnt_heard(void) {
   Device *d = device_online(w);
   FINE(d, stream_hand_off(d->core, stream_id("spotify:track:a"), 1, 0, got_it, &got));
   stream_pause(d->core);
+  device_ends(d);
   Ear ear = ear_on(d, 44100);
   atomic_store(&d->line->breaks_after, 5000);
   uint32_t logins = atomic_load(&d->line->logins);
@@ -267,6 +270,7 @@ static void your_files_play_without_spotify_and_its_downloads_without_a_connecti
   atomic_store(&d->line->shut, true);
   atomic_store(&d->line->live, false);
   uint32_t opened = atomic_load(&d->line->opened);
+  device_ends(d);
   Ear ear = ear_on(d, 44100);
   play(d, stream_these((StreamId[]){a, song_named(d, "Tunnel").id}, 2), 0);
   ear_hear_out(&ear);

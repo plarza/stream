@@ -68,7 +68,8 @@ static void a_playlist_is_made_and_edited(void) {
     SONGS(d, stream_songs_of(list), BACK[i].songs);
   }
   SHELF(d, STREAM_PLAYLISTS, "New|Late");
-  CHECK_STR(aza_str(GOT(d, stream_undo(d->core, got_it, &got)).message), "Nothing to undo");
+  Got nothing = GOT(d, stream_undo(d->core, got_it, &got));
+  CHECK_STR(aza_str(nothing.message), "Nothing to undo");
   device_free(d);
 }
 

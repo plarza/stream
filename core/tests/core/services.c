@@ -277,6 +277,7 @@ static void the_next_song_from_a_service_is_fetched_ahead(void) {
   World *w = three_services();
   Device *mac = device_online(w);
   aza_snap_drop(found(mac, "tunnel"));
+  device_ends(mac);
   Ear ear = ear_on(mac, 44100);
   play(mac, stream_these((StreamId[]){stream_id("soundcloud:track:13"), stream_id("soundcloud:track:12")}, 2), 0);
   ear_hear(&ear, 4096);
