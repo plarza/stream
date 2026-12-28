@@ -81,6 +81,7 @@ final class AppModel {
         opens = nil
         self.core = core
         audio = AudioOutput(core: core, muted: Self.isTesting || Self.argument("-muteOutput") == "YES")
+        audio.volume = volume
         playerChanged()
         if Self.isTesting, let m = Self.argument("-musicFolder") { setMusicFolders([m]) }
         Stage.shared.opened(core)
@@ -122,7 +123,13 @@ final class AppModel {
         guard core != nil else { return }
         if topics & (1 << UInt32(STREAM_PLAYER.rawValue)) != 0 { playerChanged() }
         if topics & (1 << UInt32(STREAM_FOLDERS.rawValue)) != 0 { watchFolders() }
+        if topics & (1 << UInt32(STREAM_FILES.rawValue)) != 0 {
+            let full = look(stream_files(core)) { $0.full } ?? false
+            if full, !wasFull { Stage.shared.say("Your account is full: new songs stay on this device") }
+            wasFull = full
+        }
     }
+    @ObservationIgnored private var wasFull = false
 
     private func playerChanged() {
         let now = Playing(core), before = player
@@ -169,6 +176,14 @@ final class AppModel {
             if !Self.isTesting { UserDefaults.standard.set(volume, forKey: "volume") }
         }
     }
+
+    func louder(_ by: Double) {
+        volume = min(max(volume + by, 0), 1)
+        Stage.shared.tell { ui_volume(Float(volume)) }
+    }
+
+    var position: Double { core.map { Double(stream_position_ms($0)) / 1000 } ?? 0 }
+    func seek(_ seconds: Double) { if let core { stream_seek(core, UInt32(max(0, seconds) * 1000)) } }
 
     // MARK: Folders and accounts
 
@@ -252,7 +267,9 @@ final class AppModel {
             Stage.shared.tell { ui_settings(value("page") ?? "") }
         case "newplaylist":
             try await newPlaylist(value)
-        case "nowplaying", "beside":
+        case "beside":
+            Stage.shared.tell { ui_beside(value("mode") == "lyrics" ? 1 : 2) }
+        case "nowplaying":
             Stage.shared.tell { ui_player(value("mode") == "lyrics" ? 1 : value("mode") == "queue" ? 2 : 0) }
         default:
             break

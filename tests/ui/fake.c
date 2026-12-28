@@ -225,7 +225,8 @@ const StreamItems *stream_shelf(const StreamShelf *s) {
   static StreamItems v[STREAM_SHELVES];
   v[STREAM_PLAYLISTS] = (StreamItems){fake_playlists < 0 ? 0 : fake_playlists, playlist_items};
   v[STREAM_ALBUMS] = (StreamItems){fake_playlists < 0 ? 0 : ALBUMS, album_items};
-  v[STREAM_ARTISTS] = (StreamItems){ALBUMS, artist_items};
+  v[STREAM_ARTISTS] = v[STREAM_UPLOADED_ARTISTS] = (StreamItems){ALBUMS, artist_items};
+  v[STREAM_UPLOADED_ALBUMS] = (StreamItems){9, album_items};
   return SNAP(v + s->kind);
 }
 void stream_shelf_close(StreamShelf *s) { free(s); }
@@ -235,7 +236,8 @@ StreamHistoryFeed *stream_history_open(StreamCore *c) { return (void)c, calloc(1
 uint64_t stream_history_generation(const StreamHistoryFeed *h) { return (void)h, 1; }
 const StreamHistory *stream_history(const StreamHistoryFeed *f) {
   static StreamPlay p[200];
-  static StreamHistory h = {200, p, 0, NULL};
+  static StreamDay days[3] = {{"2026-12-28", 0, 30}, {"2026-12-27", 30, 100}, {"2026-11-03", 130, 70}};
+  static StreamHistory h = {200, p, 3, days};
   (void)f;
   for (int i = 0; i < 200; i++) p[i] = (StreamPlay){i + 1, tracks + (i * 71) % track_n, time(NULL) - i * 3000, "Mac", true};
   return SNAP(&h);
@@ -244,6 +246,7 @@ void stream_history_close(StreamHistoryFeed *h) { free(h); }
 
 // ---- pages
 
+static const StreamCopy copies[] = {{.service = STREAM_SPOTIFY, .on = true, .found = 12, .total = 14}, {.service = STREAM_SOUNDCLOUD}};
 struct StreamPageFeed { StreamId id; StreamPage page; StreamRelease *releases; char *detail; };
 StreamPageFeed *stream_page_open(StreamCore *c, StreamId id) {
   (void)c;
@@ -255,14 +258,17 @@ StreamPageFeed *stream_page_open(StreamCore *c, StreamId id) {
     f->page = (StreamPage){.item = album_items[i], .detail = f->detail, .songs = rows_of[i].count, .can_download = rows_of[i].count, .by = credits[i], .saved = true};
   } else if (i < ALBUMS + PLAYLISTS) {
     asprintf(&f->detail, "%u songs · 47 hr 34 min", rows_of[i].count);
-    f->page = (StreamPage){.item = playlist_items[i - ALBUMS], .detail = f->detail, .songs = rows_of[i].count, .can_download = 9, .downloaded = 9, .by = {0, ""}, .yours = true};
+    f->page = (StreamPage){.item = playlist_items[i - ALBUMS], .detail = f->detail, .songs = rows_of[i].count, .can_download = 9, .downloaded = 9, .by = {0, ""}, .yours = true, .copies = copies, .copy_count = 2, .quality = "OGG 320"};
   } else {
     int a = 0;
     while (a < ALBUMS - 1 && artist_items[a].id != id) a++;
     f->releases = calloc(9, sizeof *f->releases);
     for (int k = 0; k < 9; k++) f->releases[k] = (StreamRelease){album_items[(a + k * 5) % ALBUMS], STREAM_RELEASE_ALBUM, "2019"};
     asprintf(&f->detail, "31,204,118 listeners a month");
-    f->page = (StreamPage){.item = artist_items[a], .detail = f->detail, .songs = 10, .releases = f->releases, .release_count = 9, .by = {0, ""}};
+    for (int k = 0; k < 9; k++) f->releases[k].kind = k % 4;
+    static const StreamCity cities[] = {{"London", "GB", 812345}, {"Sydney", "AU", 640221}, {"Los Angeles", "US", 598002}};
+    static const StreamArtist who = {.biography = "Grew up beside a railway line and has been making records about leaving ever since. The first was recorded in a borrowed kitchen over nine nights, the second in a studio that has since become a supermarket, and the third took six years and three different producers before it sounded like the first again. Between records there have been tours, a book of photographs, and a short film that nobody involved will talk about.", .monthly_listeners = 31204118, .followers = 9120334, .world_rank = 88, .cities = cities, .city_count = 3};
+    f->page = (StreamPage){.item = artist_items[a], .detail = f->detail, .songs = 10, .releases = f->releases, .release_count = 9, .by = {0, ""}, .artist = &who};
   }
   return f;
 }
@@ -328,6 +334,36 @@ StreamTicket stream_look_up(StreamCore *c, StreamId id, StreamDone d, void *x) {
 }
 #define ANSWERS(name, ...) StreamTicket name(__VA_ARGS__, StreamDone d, void *x) { return (void)c, (void)d, (void)x, 1; }
 #pragma clang diagnostic ignored "-Wunused-parameter"
+void stream_set_app_preference(StreamCore *c, const char *k, const char *j) {
+  static StreamAppPreference all[32];
+  uint32_t i = 0;
+  while (i < prefs.app_count && strcmp(all[i].key, k)) i++;
+  if (i == 32) return;
+  if (i == prefs.app_count) all[i].key = strdup(k), prefs.app_count++;
+  all[i].json = stream_text(stream_id(j));
+  prefs.app = all;
+  gen++;
+}
+void stream_set_volume(StreamCore *c, float v) {}
+void stream_watch(StreamCore *c, bool on) {}
+void stream_heard(const StreamCore *c, float out[STREAM_HEARD]) {
+  for (int i = 0; i < STREAM_HEARD; i++) out[i] = .3f * __builtin_sinf(i * .01f) + .2f * __builtin_sinf(i * .11f + (float)fake_now) + (rand() % 100 - 50) * .002f;
+}
+void stream_queue_clear(StreamCore *c) { queued_n = queued_n > 3 ? queued_n - 3 : 0; }
+void stream_back(StreamCore *c) { skip(-1); }
+void stream_forget_picked(StreamCore *c, StreamId id) {}
+void stream_set_copy_on(StreamCore *c, StreamId p, StreamSource s, bool on) {}
+StreamKind stream_kind_of(StreamId id) {
+  int i = index_of(id);
+  return i < ALBUMS ? STREAM_ALBUM : i < ALBUMS + PLAYLISTS ? STREAM_PLAYLIST : STREAM_ARTIST;
+}
+const StreamDownloads *stream_downloads(const StreamCore *c) {
+  static StreamId q[12];
+  static StreamDownloads d;
+  for (int i = 0; i < 12; i++) q[i] = tracks[i * 5].id;
+  d = (StreamDownloads){.current = tracks[3].id, .progress = .4f, .queued = q, .queued_count = 12, .done = 3, .total = 16, .seconds_left = 140};
+  return SNAP(&d);
+}
 ANSWERS(stream_play_next, StreamCore *c, StreamList l)
 ANSWERS(stream_play_later, StreamCore *c, StreamList l)
 ANSWERS(stream_add_songs, StreamCore *c, StreamId p, StreamList l)
@@ -355,8 +391,13 @@ float stream_download_of(const StreamCore *c, StreamId t) { return t % 23 == 0 ?
 
 const StreamLyrics *stream_lyrics(StreamCore *c, const StreamTrack *t) {
   static StreamLyricLine l[40];
+  static StreamLyricWord w[] = {{0, "This "}, {0, "is "}, {0, "the "}, {0, "line "}, {0, "being "}, {0, "sung"}};
   static const char *words[] = {"First a short line", "and then one that is long enough to have to go on to a second line", "This is the line being sung", "with another after it", "", "and the last one of the verse"};
-  static StreamLyrics v = {STREAM_LYRICS_FOUND, STREAM_LINES, l, 40, "Test"};
+  static StreamLyrics v = {STREAM_LYRICS_FOUND, STREAM_WORDS, l, 40, "Test"};
   for (int i = 0; i < 40; i++) l[i] = (StreamLyricLine){.start_ms = 4000 + i * 4200, .text = words[i % 6]};
+  uint32_t at = stream_position_ms(c);
+  int k = ((int)at - 4000) / 4200;
+  for (int i = 0; i < 6; i++) w[i].start_ms = 4000 + k * 4200 + i * 500;
+  if (k >= 0 && k < 40 && k % 6 == 2) l[k].words = w, l[k].word_count = 6;
   return SNAP(&v);
 }

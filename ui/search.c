@@ -1,8 +1,9 @@
 // Search: what is here at once, then all of Spotify and SoundCloud. With nothing typed it has the rest of the library.
 #include "app.h"
 
-typedef enum { RECENT, ARTISTS, PODCASTS, HISTORY, UPLOADS, DOWNLOADED, PLACES } Place;
-static const char *places[] = {"Recent", "Artists", "Podcasts", "History", "Uploads", "Downloaded"};
+typedef enum { RECENT, PLAYLISTS, ALBUMS, ARTISTS, PODCASTS, UPLOADS, DOWNLOADED, HISTORY, PLACES } Place;
+static const char *places[] = {"Recent", "Playlists", "Albums", "Artists", "Podcasts", "Uploads", "Downloaded", "History"};
+static const StreamShelfKind shelves[] = {[PLAYLISTS] = STREAM_PLAYLISTS, [ALBUMS] = STREAM_ALBUMS, [ARTISTS] = STREAM_ARTISTS, [PODCASTS] = STREAM_PODCASTS};
 static const char *filters[] = {"All", "Songs", "Albums", "Artists", "Playlists", "Podcasts"};
 
 static Spring in_;
@@ -22,6 +23,7 @@ static Place shelf_of;
 static StreamHistoryFeed *history_feed;
 static const StreamHistory *history;
 static uint64_t history_at;
+static bool on_shelf(void) { return place >= PLAYLISTS && place <= PODCASTS; }
 
 static const float ROW = 72;
 
@@ -81,14 +83,14 @@ static void look(void) {
       stream_release(r);
     }
   }
-  if (place == ARTISTS || place == PODCASTS) {
+  if (on_shelf()) {
     if (!shelf_open || shelf_of != place) {
       stream_shelf_close(shelf_open);
       stream_release(shelf_items);
       shelf_items = NULL;
       shelf_at = 0;
       shelf_of = place;
-      shelf_open = stream_shelf_open(core, place == ARTISTS ? STREAM_ARTISTS : STREAM_PODCASTS, NULL);
+      shelf_open = stream_shelf_open(core, shelves[place], NULL);
     }
     uint64_t at = stream_shelf_generation(shelf_open);
     if (at != shelf_at || !shelf_items) {
@@ -122,8 +124,9 @@ static StreamItems items(void) {
     }
     return picked ? *picked : (StreamItems){};
   }
-  return (place == ARTISTS || place == PODCASTS) && shelf_items ? *shelf_items : (StreamItems){};
+  return on_shelf() && shelf_items ? *shelf_items : (StreamItems){};
 }
+static bool in_recent(void) { return !*query && place == RECENT; }
 static bool in_history(void) { return !*query && place == HISTORY; }
 static int count(void) { return in_history() ? history ? (int)history->count : 0 : (int)items().count; }
 
@@ -136,16 +139,40 @@ const StreamItem *search_item(int n) {
 
 // ---- drawing
 
-static float column_left(void) { return on.wide ? on.w / 2 - 380 : 0; }
-static float column_width(void) { return on.wide ? 760 : on.w; }
+static float column_left(void) { return on.wide ? fmaxf(on.page / 2 - 380, 20) : 0; }
+static float column_width(void) { return on.wide ? fminf(760, on.page - 40) : on.w; }
 static float list_top(void) { return head_height() + 52; }
-static float end(void) { return fmaxf(0, list_top() + count() * ROW + 20 + (dock_height() ? dock_height() : on.foot) - on.h); }
+// History has a heading for each day.
+static const float DAY = 44;
+static int day_of(int i) {
+  int a = 0, z = history ? (int)history->day_count - 1 : -1;
+  while (a < z) {
+    int m = (a + z + 1) / 2;
+    if ((int)history->days[m].first <= i) a = m;
+    else z = m - 1;
+  }
+  return a;
+}
+static float row_y(int i) { return i * ROW + (in_history() && history && history->day_count ? (day_of(i) + 1) * DAY : in_recent() ? 36 : 0); }
+static int row_at(float y) {
+  int n = count(), a = 0, z = n - 1;
+  while (a < z) {
+    int m = (a + z + 1) / 2;
+    if (row_y(m) <= y) a = m;
+    else z = m - 1;
+  }
+  return a;
+}
+static float end(void) { return fmaxf(0, list_top() + (count() ? row_y(count() - 1) + ROW : 0) + 70 + (dock_height() ? dock_height() : on.foot) - on.h); }
 
+static float chips_end;
+void search_chips_pull(float dx) { chips.at = clampf(chips.at - dx, 0, chips_end); }
+bool search_on_chips(float y) { return search_on() && y > head_height() && y < list_top(); }
 static void draw_chips(float alpha) {
   const char **names = *query ? filters : places;
   float y = head_height() + 4, x = column_left() + 16 - chips.at;
-  int now = *query ? (int)filter : (int)place;
-  for (int i = 0; i < 6; i++) {
+  int now = *query ? (int)filter : (int)place, n = *query ? 6 : PLACES;
+  for (int i = 0; i < n; i++) {
     TextStyle t = type(14, 560, (i == now ? 1 : .55f) * alpha);
     float w = az_text_width(names[i], t) + 26;
     Rect r = {x, y, w, 32};
@@ -155,6 +182,8 @@ static void draw_chips(float alpha) {
     if (alpha > .9f) az_hot(r, H_SHORTCUT, i, names[i]);
     x += w + 4;
   }
+  chips_end = fmaxf(0, x + chips.at + 12 - column_left() - column_width());
+  chips.at = clampf(chips.at, 0, chips_end);
 }
 
 static const char *kind_name(StreamKind k) {
@@ -178,24 +207,40 @@ static void under(char out[256], const StreamItem *it) {
   else snprintf(out, 256, "%s", kind_name(it->kind));
 }
 
+static void day_name(char out[64], const char *day) {          // "Today", "Yesterday", "Monday 3 November", with the year once it is another
+  struct tm t = {}, now, before;
+  time_t n = time(NULL), y = n - 86400;
+  localtime_r(&n, &now);
+  localtime_r(&y, &before);
+  if (sscanf(day, "%d-%d-%d", &t.tm_year, &t.tm_mon, &t.tm_mday) != 3) return (void)snprintf(out, 64, "%s", day);
+  t.tm_year -= 1900;
+  t.tm_mon -= 1;
+  t.tm_hour = 12;
+  mktime(&t);
+  if (t.tm_year == now.tm_year && t.tm_yday == now.tm_yday) snprintf(out, 64, "Today");
+  else if (t.tm_year == before.tm_year && t.tm_yday == before.tm_yday) snprintf(out, 64, "Yesterday");
+  else strftime(out, 64, t.tm_year == now.tm_year ? "%A %e %B" : "%A %e %B %Y", &t);
+}
+
 static void draw_rows(float alpha) {
   float left = column_left(), w = column_width(), y0 = list_top() - list.at, h = ROW;
-  int n = count(), first = (int)fmaxf(0, list.at / h - 1), last = (int)fminf(n, (on.h - y0) / h + 1);
+  int n = count(), first = n ? row_at(fmaxf(0, list.at - h)) : 0, last = n ? (int)fminf(n, row_at(on.h - y0) + 1) : 0;
   const StreamPlayer *p = stream_player(core);
   int scene = az_scene_begin(on.w, on.h, room(1300));
   for (int i = first; i < last; i++) {
     StreamItem it = *search_item(i);
     if (it.kind == STREAM_ARTIST) continue;
-    float y = y0 + i * h + h / 2, size = 54;
-    stand(&it, (Pose){.at = {left + 16 + size / 2 - on.w / 2, on.h / 2 - y, 0}, .yaw = .30f}, size, 4, 1);
+    float y = y0 + row_y(i) + h / 2, size = 54;
+    stand(&it, (Pose){.at = {left + 16 + size / 2 - on.w / 2 + (swipe.what == H_FOUND && swipe.n == i ? swipe.at : 0), on.h / 2 - y, 0}, .yaw = .30f}, size, 4, 1);
   }
   az_scene_end();
   for (int i = first; i < last; i++) {
     StreamItem it = *search_item(i);
-    float y = y0 + i * h, m = y + h / 2, x = left + 88, right = left + w - 20;
+    float y = y0 + row_y(i), m = y + h / 2, x = left + 88, right = left + w - 20;
     Rect r = {left + (on.wide ? 0 : 6), y + 2, w - (on.wide ? 0 : 12), h - 4};
     if (pressed(H_FOUND, i) || i == keyed) az_fill(r, 14, fade(WHITE, .11f * alpha));
     else if (over(r)) az_fill(r, 14, fade(WHITE, .06f * alpha));
+    if (it.kind == STREAM_TRACK) x += swipe_draw(H_FOUND, i, r);
     if (it.kind == STREAM_ARTIST) cover_flat((Rect){left + 16, m - 27, 54, 54}, 27, it.art, alpha, AZ_PERSON);
     bool heard = p && p->track && p->track->id == it.id;
     TextStyle name = type(16.5f, 560, alpha);
@@ -208,19 +253,57 @@ static void draw_rows(float alpha) {
       struct tm day;
       char when[32];
       localtime_r(&at, &day);
-      strftime(when, sizeof when, on.now && at > time(NULL) - 72000 ? "%H:%M" : "%d %b", &day);
+      strftime(when, sizeof when, "%H:%M", &day);
+      snprintf(text + strlen(text), sizeof text - strlen(text), "%s%s", *text ? "  ·  " : "", play->device);
       right -= az_text(right, m + 5, when, at_right(numbers(type(13, 430, .42f * alpha)))) + 12;
+    } else if (in_recent()) {
+      Rect away = {right - 26, m - 18, 40, 36};
+      az_icon(AZ_CLEAR, right - 6, m, 11, fade(WHITE, (over(away) ? .9f : .40f) * alpha));
+      right -= 34;
     } else if (it.kind != STREAM_TRACK) {
       az_icon(AZ_RIGHT, right - 4, m, 11, fade(WHITE, .30f * alpha));
       right -= 24;
     }
     az_text(x, m - 2, it.title, within(name, right - x));
     az_text(x, m + 17, text, within(type(13.5f, 430, .52f * alpha), right - x));
-    if (alpha > .9f) az_hot((Rect){left, y, w, h}, H_FOUND, i, kept(it.title));
+    if (heard) dancing(right - 8, m, fade(name.color, alpha), p->status == STREAM_PLAYING);
+    if (alpha <= .9f) continue;
+    az_hot((Rect){left, y, w, h}, H_FOUND, i, kept(it.title));
+    if (in_recent()) az_hot((Rect){left + w - 46, m - 18, 40, 36}, H_FORGET, i, "Forget");
   }
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, alpha);
   stream_release(p);
-  if (!n && *query && finished) az_text(on.w / 2, list_top() + 90, "Nothing found", in_middle(type(17, 520, .5f * alpha)));
+  if (in_history() && history)
+    for (uint32_t d = 0; d < history->day_count; d++) {
+      float y = y0 + row_y((int)history->days[d].first) - DAY;
+      if (y < -DAY || y > on.h) continue;
+      char name[64];
+      day_name(name, history->days[d].day);
+      az_text(left + 16, y + 30, name, display(16, alpha));
+    }
+  if (in_recent() && n) {
+    Rect all = {left + w - 74, y0, 60, 32};
+    az_text(left + 16, y0 + 22, "Recent searches", type(14, 600, .55f * alpha));
+    az_text(left + w - 20, y0 + 22, "Clear", at_right(type(14, 600, (over(all) ? 1 : .7f) * alpha)));
+    if (alpha > .9f) az_hot(all, H_FORGET_ALL, 0, "Clear");
+  }
+  const StreamResults *r = *query ? (const StreamResults *)found : NULL;
+  if (r && r->problem_count) {                                // a service that couldn't answer says why, rather than seeming to have nothing
+    float y = y0 + n * h + (n ? 0 : 60);
+    const StreamProblem *why = r->problems;
+    const StreamAccount *a = stream_account(core);
+    bool out = why->service == STREAM_SPOTIFY && a && !a->spotify_web;
+    stream_release(a);
+    az_icon(AZ_WARN, left + 28, y + 26, 15, fade(WHITE, .6f * alpha));
+    az_text(left + 50, y + 31, why->message, within(type(14.5f, 450, .66f * alpha), w - 160));
+    Rect go = {left + w - 96, y + 10, 84, 32};
+    if (out) az_text(left + w - 20, y + 31, "Connect", at_right(type(14.5f, 640, alpha)));
+    if (out && alpha > .9f) az_hot(go, H_PROBLEM, 0, "Connect");
+    return;
+  }
+  const char *none = *query ? finished ? "Nothing found" : NULL : on_shelf() && shelf_items ? "Nothing here yet" : in_history() && history ? "Nothing played yet" : NULL;
+  if (!n && none && !*query) az_text(left + w / 2, list_top() + 90, none, in_middle(type(17, 520, .5f * alpha)));
+  if (!n && *query && finished) az_text(left + w / 2, list_top() + 90, "Nothing found", in_middle(type(17, 520, .5f * alpha)));
 }
 
 void search_draw(float leaving) {
@@ -241,7 +324,7 @@ void head_draw(float alpha) {
   if (alpha <= 0) return;
   float h = on.wide ? 34 : 44, y = on.wide ? 12 : on.top + 4, open = clampf(in_.at, 0, 1);
   float w = on.wide ? mix(300, 520, open) : on.w - 32 - h - 10;
-  Rect r = {on.wide ? on.w / 2 - w / 2 : 16, y, w, h};
+  Rect r = {on.wide ? on.page / 2 - w / 2 : 16, y, w, h};
   bool typing = az_typing_is("search");
   az_glass(r, h / 2, (Glass){.kind = GLASS_DARK});
   az_fill(r, h / 2, fade(BLACK, .30f * alpha));
@@ -250,13 +333,13 @@ void head_draw(float alpha) {
   TextStyle t = type(on.wide ? 14.5f : 16.5f, 480, (*query ? 1 : .46f) * alpha);
   float tx = x + (on.wide ? 18 : 21), wide = az_text(tx, m + (on.wide ? 5 : 5.8f), *query ? query : "Search", within(t, r.w - 80));
   if (typing && fmod(on.now, 1.06) < .6) az_fill((Rect){tx + (*query ? wide + 1.5f : -2), m - h * .24f, 2, h * .48f}, 1, fade(WHITE, alpha));
-  if (typing) on.moving = true;
+  if (typing) az_wake_in(.25f);
   if (alpha > .5f) az_hot(r, H_SEARCH, 0, "Search");
   if (search_on()) {
     az_icon(AZ_CLEAR, r.x + r.w - h / 2, m, 12, fade(WHITE, .62f * alpha));
     if (alpha > .5f) az_hot((Rect){r.x + r.w - h, r.y, h, h}, H_CLEAR, 0, "Close search");
   }
-  Rect me = {on.w - 16 - h, y, h, h};
+  Rect me = {on.page - 16 - h, y, h, h};
   Cover c = cover("me", h);
   if (c.layer >= 0) az_image(me, h / 2, c.layer, alpha * c.in);
   else {
@@ -302,13 +385,17 @@ void search_open(int n) {
     return;
   }
   az_type_end();
-  page_open(it, (Spot){.x = column_left() + 43, .y = list_top() - list.at + n * ROW + ROW / 2, .size = 54, .yaw = .30f});
+  page_open(it, (Spot){.x = column_left() + 43, .y = list_top() - list.at + row_y(n) + ROW / 2, .size = 54, .yaw = .30f});
+}
+void search_forget(int n) {
+  const StreamItem *it = n < 0 ? NULL : search_item(n);
+  stream_forget_picked(core, it ? it->id : 0);
 }
 bool search_key(int key) {
   int n = count();
   if (key == 'd' || key == 'u') {
     keyed = (int)clampf(keyed + (key == 'd' ? 1 : -1), -1, n - 1);
-    float y = keyed * ROW, view = on.h - list_top() - dock_height() - ROW;
+    float y = keyed < 0 ? 0 : row_y(keyed), view = on.h - list_top() - dock_height() - ROW;
     if (keyed >= 0) list.at = clampf(list.at, fmaxf(0, y - view), fmaxf(0, y));
     list.speed = 0;
     return true;

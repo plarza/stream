@@ -1,3 +1,4 @@
+import AVKit
 import AzaUI
 import QuartzCore
 import SwiftUI
@@ -23,7 +24,12 @@ final class Stage {
     func opened(_ core: OpaquePointer) {
         if !started {
             started = true
-            Self.gpu = az_gpu(device, Bundle.main.resourcePath!, 16, 128)
+            #if os(iOS)
+            let room = AzRoom(great: 2, large: 32, small: 128)
+            #else
+            let room = AzRoom(great: 4, large: 64, small: 128)
+            #endif
+            Self.gpu = az_gpu(device, Bundle.main.resourcePath!, room)
             let font = NSData(contentsOf: Bundle.main.url(forResource: "SF", withExtension: "ttf")!)!
             _ = Unmanaged.passRetained(font)   // read for as long as the app runs
             az_init(font.bytes, font.length)
@@ -45,8 +51,12 @@ final class Stage {
         }, picture: { @Sendable art, layer in Stage.picture(String(cString: art!), layer) }), wide)
         if view == nil, let v = AzView(app: app, gpu: Self.gpu, device: device) {
             view = v
+            #if os(macOS)
+            v.zoom = zoom
+            #endif
             host.fill(with: v)
         }
+        ui_volume(Float(AppModel.shared.volume))
         follow()
         az_wake()
         #if DEBUG
@@ -98,22 +108,66 @@ final class Stage {
 
     // MARK: Covers
 
-    /// Spotify keeps a cover at 2000, 640, 300 and 64 pixels under one name; only the largest isn't always there.
+    /// Where a cover is, the sharpest first. Spotify keeps an album's at 2000, 640 and 300 pixels under one name, a playlist's
+    /// own at 640 and 300; SoundCloud makes any size.
     private nonisolated static func places(_ art: String, large: Bool) -> [String] {
         if art == "me" { return address.map { [$0] } ?? [] }
         guard art.hasPrefix("http") else { return [covers + "/" + art] }
-        guard large, art.contains("ab67616d0000b273") else { return [art] }
-        return [art.replacingOccurrences(of: "ab67616d0000b273", with: "ab67616d000082c1"), art]
+        let album = "ab67616d0000"
+        if let at = art.range(of: album), art.distance(from: at.upperBound, to: art.endIndex) == 28, !art.contains("mosaic") {
+            let name = art[art.index(at.upperBound, offsetBy: 4)...], one = { (size: String) in "https://i.scdn.co/image/\(album)\(size)\(name)" }
+            return large ? [one("82c1"), one("b273"), art] : [one("b273"), art]
+        }
+        if art.contains("ab67706c0000da84") { return ["https://i.scdn.co/image/ab67706c0000bebb" + art.suffix(24), art] }
+        if art.contains("sndcdn.com"), let size = art.range(of: #"-(large|t\d+x\d+)\.(jpg|png)$"#, options: .regularExpression) {
+            let end = art[size].suffix(4)
+            return [art.replacingCharacters(in: size, with: (large ? "-t1080x1080" : "-t500x500") + end), art]
+        }
+        return [art]
+    }
+
+    /// Four albums' covers in one are only as sharp as one small picture; made of the four themselves they are as sharp as any.
+    private nonisolated static func four(_ art: String) -> [String]? {
+        guard let names = art.range(of: #"mosaic\.scdn\.co/\d+/([0-9a-f]{160})$"#, options: .regularExpression) else { return nil }
+        let all = Array(art[names].suffix(160))
+        return (0..<4).map { "https://i.scdn.co/image/" + String(all[$0 * 40..<($0 + 1) * 40]) }
     }
 
     private nonisolated static func picture(_ art: String, _ layer: Int32) {
-        let large = layer < AZ_SMALL
+        let great = layer >= Int32(AZ_FULL), small = !great && layer >= Int32(AZ_SMALL)
+        let side = great ? AZ_GREAT : small ? AZ_THUMB : AZ_COVER
         let show = { @Sendable (image: CGImage?) in
             guard let image else { return done(art, layer, nil) }
             az_gpu_picture(gpu, layer, image) { @Sendable color in done(art, layer, color) }
         }
         if art == "me", let mine { return DispatchQueue.global(qos: .userInitiated).async { show(mine) } }
-        az_picture_get(places(art, large: large), Int32(large ? AZ_COVER : AZ_THUMB)) { @Sendable in show($0) }
+        let whole = { @Sendable in az_picture_get(places(art, large: !small), Int32(side)) { @Sendable in show($0) } }
+        guard !small, let four = four(art) else { return whole() }
+        let parts = Parts(), all = DispatchGroup()
+        for (i, one) in four.enumerated() {
+            all.enter()
+            az_picture_get(places(one, large: true), Int32(side / 2)) { @Sendable image in
+                parts.put(i, image)
+                all.leave()
+            }
+        }
+        all.notify(queue: .global(qos: .userInitiated)) {
+            if let one = parts.together(Int(side)) { show(one) } else { whole() }
+        }
+    }
+
+    private nonisolated final class Parts: @unchecked Sendable {
+        private var images = [CGImage?](repeating: nil, count: 4)
+        private let lock = NSLock()
+        func put(_ i: Int, _ image: CGImage?) { lock.withLock { images[i] = image } }
+        func together(_ side: Int) -> CGImage? {
+            let all = lock.withLock { images.compactMap { $0 } }
+            guard all.count == 4, let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            c.interpolationQuality = .high
+            let half = side / 2
+            for (i, image) in all.enumerated() { c.draw(image, in: CGRect(x: i % 2 * half, y: (1 - i / 2) * half, width: half, height: half)) }
+            return c.makeImage()
+        }
     }
 
     private nonisolated static func done(_ art: String, _ layer: Int32, _ color: AzColor?) {
@@ -135,6 +189,13 @@ final class Stage {
         case UI_SOUNDCLOUD: model.soundCloudAsks = true
         case UI_OPEN_URL: if let url = URL(string: text) { Task { _ = await Self.open(url) } }
         case UI_FELT: Haptic.tick.play()
+        case UI_VOLUME: model.volume = Double(text) ?? model.volume
+        case UI_ROUTE: route(text.split(separator: " ").compactMap { Double($0) })
+        case UI_COPY: Clipboard.string = text
+        case UI_PASTE, UI_LINK:
+            // Only looked at when it is asked for, or when it may well be the link that is wanted.
+            let now = Clipboard.string ?? ""
+            tell { now.withCString { ui_pasted($0) } }
         #if os(macOS)
         case UI_SHOW_FILE:
             let url = URL(filePath: text)
@@ -147,7 +208,56 @@ final class Stage {
         }
     }
 
+    // MARK: Where sound goes
+
+    private var picker: Picker?
+    /// The system's list of speakers opens from its own button. That lies unseen where ours was drawn, and takes no touches itself.
+    private final class Picker: AVRoutePickerView {
+        #if os(iOS)
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+        #else
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        #endif
+    }
+
+    private func route(_ r: [Double]) {
+        guard r.count == 4, let view else { return }
+        let p = picker ?? Picker()
+        if picker == nil {
+            picker = p
+            view.addSubview(p)
+        }
+        #if os(iOS)
+        p.frame = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+        (p.tintColor, p.activeTintColor) = (.clear, .clear)
+        p.layoutIfNeeded()
+        func press(_ v: UIView) -> Bool {
+            if let button = v as? UIControl, !button.allTargets.isEmpty { button.sendActions(for: .touchUpInside); return true }
+            return v.subviews.contains(where: press)
+        }
+        if !press(p) { _ = p.accessibilityActivate() }
+        #else
+        let k = view.zoom
+        p.frame = CGRect(x: r[0] * k, y: r[1] * k, width: r[2] * k, height: r[3] * k)
+        p.isRoutePickerButtonBordered = false
+        for state in [AVRoutePickerView.ButtonState.normal, .normalHighlighted, .active, .activeHighlighted] { p.setRoutePickerButtonColor(.clear, for: state) }
+        _ = p.accessibilityPerformPress()
+        #endif
+    }
+
     #if os(macOS)
+    // MARK: Zoom, as in a browser
+
+    private static let steps = [0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5]
+    private var zoom = AppModel.isTesting ? 1 : UserDefaults.standard.object(forKey: "zoom") as? Double ?? 1
+    /// 1 larger, -1 smaller, 0 as it was made.
+    func zoom(_ by: Int) {
+        let i = Self.steps.firstIndex { $0 >= zoom - 0.001 } ?? 2
+        zoom = by == 0 ? 1 : Self.steps[min(max(i + by, 0), Self.steps.count - 1)]
+        if !AppModel.isTesting { UserDefaults.standard.set(zoom, forKey: "zoom") }
+        view?.zoom = zoom
+    }
+
     private func pick(several: Bool, _ then: @escaping ([String]) -> Void) {
         let panel = NSOpenPanel()
         (panel.canChooseDirectories, panel.canChooseFiles, panel.allowsMultipleSelection, panel.canCreateDirectories) = (true, false, several, !several)
@@ -156,6 +266,24 @@ final class Stage {
     private static func open(_ url: URL) async -> Bool { NSWorkspace.shared.open(url) }
     #else
     private static func open(_ url: URL) async -> Bool { await UIApplication.shared.open(url) }
+    #endif
+}
+
+/// The system's clipboard, as text.
+enum Clipboard {
+    #if os(macOS)
+    static var string: String? {
+        get { NSPasteboard.general.string(forType: .string) }
+        set {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(newValue ?? "", forType: .string)
+        }
+    }
+    #else
+    static var string: String? {
+        get { UIPasteboard.general.hasStrings ? UIPasteboard.general.string : nil }
+        set { UIPasteboard.general.string = newValue }
+    }
     #endif
 }
 

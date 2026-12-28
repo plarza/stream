@@ -37,7 +37,7 @@ Shared/, iOS/, macOS/   Swift: what only the system has
 - **Spotify is one source among others:** something that gives bytes and a gain
   (`spotify::Session`). Your own files need nothing of it, and playing goes on without it.
 - **Lists are whole snapshots.** Counted references to memory that never changes: a screen that looks at one costs an atomic load, at any length.
-- **Pictures** are the engine's: 1024 and 512 pixels, on the GPU, fetched once and kept on disk.
+- **Pictures** are the engine's: 2048, 1024 and 512 pixels, by how large they are seen, on the GPU, from the sharpest copy there is (Spotify's 2000 pixel originals, a playlist's four covers each on their own) and kept on disk.
 
 ## Spotify
 
@@ -249,17 +249,21 @@ No tabs, sidebars or menus of sections. No text that only explains or fills a ga
 | Page | The cover flies up and its record slides out; the songs under it |
 | Player | The same, larger. Lyrics and the queue take the cover's place |
 | Away | Everything opened goes with a swipe down. There are no back buttons |
+| Aside | A song pulled right plays next, left is taken out of your playlist or the queue. The bar and the player's cover pull to the next song or the one before. The wall pulled down asks Spotify what is new |
 | Hold | A song, a cover or the bar: play next, queue, playlist, album, artist, download |
 
 **Mac**
 
 | | |
 |---|---|
-| Library | Cover Flow on a black floor, the middle one's songs under it |
-| Page | Its cover on the left, its songs on the right, a back arrow. Nothing is dragged down |
-| Player | The cover and its record alone on the floor |
+| Library | The same wall as on iPhone. The cover under the mouse comes forward, leans after it, says its name and can be played; a pinch, or the window's width, sets how many there are |
+| Page | Its cover on the left, its songs on the right, a back arrow. Nothing is dragged down. ⇧ and ⌘ pick songs, to copy, cut, paste, delete or right-click together |
+| Player | The cover and its record alone on the floor, or in colours that move with the music |
+| Beside | Lyrics or the queue next to any page, from the bar |
+| Bar | Also volume, AirPlay and the artists' names |
+| Menu bar | What plays, its place and its buttons; closing the window keeps music playing |
 | Settings | A panel with back and close |
-| Keys | Arrows move the flow, Return plays, Space pauses, Esc goes back, ⌘F ⌘, ⌘N ⌘L ⌘U |
+| Keys | Arrows and Return on the wall, Space pauses, Esc or ⌘[ goes back, ⌘F ⌘K search, ⌘, ⌘N ⌘I ⌘R ⌘L ⌘U, ⌘arrows skip and set the volume, ⌘+ ⌘- ⌘0 zoom |
 
 Glass only where something floats over the page: the search field and the bar.
 

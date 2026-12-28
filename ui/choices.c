@@ -1,7 +1,7 @@
 // What can be done with a song or an album: a short list, from the foot on the iPhone, by the pointer on the Mac.
 #include "app.h"
 
-typedef enum { DO_NOTHING, DO_PLAY, DO_SHUFFLE, DO_NEXT, DO_LATER, DO_ADD, DO_NEW, DO_ADD_TO, DO_OPEN, DO_DOWNLOAD, DO_REMOVE_DOWNLOAD, DO_SHOW_FILE, DO_TAKE_OUT, DO_PIN, DO_UNPIN, DO_SAVE, DO_UNSAVE, DO_RENAME, DO_ASK_DELETE, DO_DELETE, DO_SORT, DO_SORTED, DO_EDIT } What;
+typedef enum { DO_NOTHING, DO_PLAY, DO_SHUFFLE, DO_NEXT, DO_LATER, DO_ADD, DO_NEW, DO_ADD_TO, DO_OPEN, DO_DOWNLOAD, DO_REMOVE_DOWNLOAD, DO_SHOW_FILE, DO_TAKE_OUT, DO_PIN, DO_UNPIN, DO_SAVE, DO_UNSAVE, DO_RENAME, DO_ASK_DELETE, DO_DELETE, DO_SORT, DO_SORTED, DO_EDIT, DO_KEEP_SPOTIFY, DO_KEEP_SOUNDCLOUD, DO_FIND } What;
 typedef struct {
   What what;
   AzIcon icon;
@@ -15,6 +15,8 @@ static int count;
 static char title[256], subtitle[256], art[512];
 static StreamItem subject;                                    // its words are `title`, `subtitle` and `art`
 static StreamId row_key, in_list;
+static StreamId many[4096];                                   // what it is about, when that is more than one song
+static uint32_t many_n;
 static Feed *sorted;
 static Spring in_;
 static Scroll list;
@@ -47,6 +49,7 @@ static void begin(const StreamItem *it) {
   subject.art = art;
   count = 0;
   row_key = in_list = 0;
+  many_n = 0;
   list = (Scroll){};
   in_.to = 1;
   at_x = on.px;
@@ -55,12 +58,33 @@ static void begin(const StreamItem *it) {
 
 static bool own(StreamId id) { return !strncmp(stream_text(id), "stream:playlist:", 16); }
 
+static void pin_choice(StreamId id) {
+  bool pinned = stream_is_pinned(core, id);
+  add(pinned ? DO_UNPIN : DO_PIN, pinned ? AZ_PIN : AZ_PINS, pinned ? "Unpin" : "Pin");
+}
+
+// Picked songs together: what can be done with all of them.
+void choices_for_picked(Feed *f, StreamList songs) {
+  char name[48];
+  snprintf(name, sizeof name, "%u songs", songs.count);
+  StreamItem head = {.title = name, .subtitle = "", .art = "", .kind = STREAM_TRACK};
+  begin(&head);
+  many_n = songs.count < 4096 ? songs.count : 4096;
+  memcpy(many, songs.ids, many_n * sizeof *many);
+  in_list = f->id;
+  add(DO_NEXT, AZ_FIRST, "Play next");
+  add(DO_LATER, AZ_QUEUE, "Add to queue");
+  add(DO_ADD, AZ_PLUS, "Add to playlist");
+  add(DO_DOWNLOAD, AZ_SAVE, "Download");
+  if (own(in_list)) add(DO_TAKE_OUT, AZ_CLEAR, "Remove from playlist")->red = true;
+}
+
 void choices_for_track(const StreamTrack *t, Feed *f, StreamId key) {
   StreamItem it = stream_item_of(t);
   begin(&it);
   row_key = key;
   in_list = f ? f->id : 0;
-  add(DO_NEXT, AZ_NEXT, "Play next");
+  add(DO_NEXT, AZ_FIRST, "Play next");
   add(DO_LATER, AZ_QUEUE, "Add to queue");
   add(DO_ADD, AZ_PLUS, "Add to playlist");
   if (t->album_id && t->album_id != in_list) add(DO_OPEN, AZ_DISC, "Go to album")->id = t->album_id;
@@ -68,7 +92,8 @@ void choices_for_track(const StreamTrack *t, Feed *f, StreamId key) {
     if (t->artists[i].id != in_list) add(DO_OPEN, AZ_ARTIST, t->artists[i].name)->id = t->artists[i].id;
   if (t->downloaded && (t->source != STREAM_LOCAL || t->remote)) add(DO_REMOVE_DOWNLOAD, AZ_SAVED, "Remove download");
   else if (!t->downloaded && (t->source != STREAM_LOCAL || t->remote)) add(DO_DOWNLOAD, AZ_SAVE, "Download");
-  if (on.wide && (t->downloaded || t->source == STREAM_LOCAL)) add(DO_SHOW_FILE, AZ_FOLDER, "Show in Finder");
+  if (on.wide && (t->downloaded || (t->source == STREAM_LOCAL && !t->remote))) add(DO_SHOW_FILE, AZ_FOLDER, "Show in Finder");
+  pin_choice(t->id);
   if (in_list && own(in_list) && key) add(DO_TAKE_OUT, AZ_CLEAR, "Remove from playlist")->red = true;
 }
 
@@ -76,10 +101,11 @@ void choices_for_item(const StreamItem *it) {
   begin(it);
   if (it->kind == STREAM_TRACK) {
     add(DO_PLAY, AZ_PLAY, "Play");
-    add(DO_NEXT, AZ_NEXT, "Play next");
+    add(DO_NEXT, AZ_FIRST, "Play next");
     add(DO_LATER, AZ_QUEUE, "Add to queue");
     add(DO_ADD, AZ_PLUS, "Add to playlist");
     if (it->source != STREAM_LOCAL) add(it->downloaded ? DO_REMOVE_DOWNLOAD : DO_DOWNLOAD, it->downloaded ? AZ_SAVED : AZ_SAVE, it->downloaded ? "Remove download" : "Download");
+    pin_choice(it->id);
     return;
   }
   add(DO_PLAY, AZ_PLAY, "Play");
@@ -89,30 +115,45 @@ void choices_for_item(const StreamItem *it) {
     Feed *f = feed(it->id);
     p = f->page;
     add(DO_SHUFFLE, AZ_SHUFFLE, "Shuffle");
-    add(DO_NEXT, AZ_NEXT, "Play next");
+    add(DO_NEXT, AZ_FIRST, "Play next");
     add(DO_LATER, AZ_QUEUE, "Add to queue");
     add(DO_ADD, AZ_PLUS, "Add to playlist");
     bool here = p && p->can_download && p->downloaded >= p->can_download;
     if (!p || p->can_download) add(here ? DO_REMOVE_DOWNLOAD : DO_DOWNLOAD, here ? AZ_SAVED : AZ_SAVE, here ? "Remove download" : "Download");
-    if (it->kind == STREAM_PLAYLIST) add(DO_SORT, AZ_SORT, "Sort");
+    add(DO_SORT, AZ_SORT, "Sort");
   }
   if (p && p->by.id) add(DO_OPEN, AZ_ARTIST, "Go to artist")->id = p->by.id;
-  bool pinned = stream_is_pinned(core, it->id);
-  add(pinned ? DO_UNPIN : DO_PIN, AZ_PIN, pinned ? "Unpin" : "Pin");
+  if (it->kind == STREAM_ARTIST) {
+    add(DO_SHUFFLE, AZ_SHUFFLE, "Shuffle");
+    add(DO_SORT, AZ_SORT, "Sort");
+  }
+  pin_choice(it->id);
   if (p && !own(it->id) && it->source != STREAM_LOCAL) add(p->saved ? DO_UNSAVE : DO_SAVE, p->saved ? AZ_CHECK : AZ_PLUS, p->saved ? "Remove from library" : "Add to library");
   if (own(it->id)) {
     add(DO_EDIT, AZ_GRIP, "Edit songs");
-    add(DO_RENAME, AZ_NOTE, "Rename");
-    add(DO_ASK_DELETE, AZ_CLEAR, "Delete playlist")->red = true;
+    add(DO_RENAME, AZ_PENCIL, "Rename");
+    const StreamAccount *a = stream_account(core);
+    for (uint32_t i = 0; p && a && i < p->copy_count; i++) {  // where else it is kept
+      const StreamCopy *c = p->copies + i;
+      bool spotify = c->service == STREAM_SPOTIFY;
+      if (!c->on && !(spotify ? a->spotify_web : a->soundcloud_user != NULL)) continue;
+      char name[64];
+      if (c->on && c->found < c->total) snprintf(name, sizeof name, "Keep on %s, %u of %u", spotify ? "Spotify" : "SoundCloud", c->found, c->total);
+      else snprintf(name, sizeof name, "Keep on %s", spotify ? "Spotify" : "SoundCloud");
+      Choice *k = add(spotify ? DO_KEEP_SPOTIFY : DO_KEEP_SOUNDCLOUD, c->on ? AZ_CHECK : AZ_LINK, name);
+      k->ticked = c->on;
+    }
+    stream_release(a);
+    add(DO_ASK_DELETE, AZ_TRASH, "Delete playlist")->red = true;
   }
 }
 
-static StreamId adding[256];
+static StreamId adding[4096];
 static StreamList added;
 static void remember(StreamList songs) {                      // the list outlives what it was made of
   added = songs;
   if (songs.kind != STREAM_THESE) return;
-  added.count = songs.count < 256 ? songs.count : 256;
+  added.count = songs.count < 4096 ? songs.count : 4096;
   memcpy(adding, songs.ids, added.count * sizeof *adding);
   added.ids = adding;
 }
@@ -130,7 +171,8 @@ void choose_playlist(StreamList songs) {
 
 void choose_sort(Feed *f) {
   StreamItem head = {.title = "Sort", .subtitle = "", .art = "", .kind = STREAM_TRACK};
-  static const char *names[] = {"Its own order", "Title", "Artist", "Album", "Length"};
+  bool album = f->page && f->page->item.kind == STREAM_ALBUM, artist = f->page && f->page->item.kind == STREAM_ARTIST;
+  const char *names[] = {album ? "Album order" : artist ? "Popularity" : f->page ? "Playlist order" : "Newest first", "Title", "Artist", "Album", "Length"};
   begin(&head);
   sorted = f;
   for (int s = STREAM_OWN_ORDER; s <= STREAM_BY_LENGTH; s++) {
@@ -138,12 +180,6 @@ void choose_sort(Feed *f) {
     c->id = s;
     c->ticked = s == (int)f->sort;
   }
-}
-
-void sort_feed(Feed *f, StreamSort s) {
-  f->reversed = f->sort == s ? !f->reversed : false;
-  f->sort = s;
-  stream_songs_reorder(f->songs_feed, feed_order(f));
 }
 
 static void file_found(void *context, const StreamAnswer *a) {
@@ -159,7 +195,7 @@ static void looked_up(void *context, const StreamAnswer *a) {
 void choices_pick(int n) {
   if (n < 0 || n >= count) return;
   Choice c = choices[n];
-  StreamList songs = subject.kind == STREAM_TRACK ? stream_these(&subject.id, 1) : stream_songs_of(subject.id);
+  StreamList songs = many_n ? stream_these(many, many_n) : subject.kind == STREAM_TRACK ? stream_these(&subject.id, 1) : stream_songs_of(subject.id);
   in_.to = 0;
   switch (c.what) {
   case DO_NOTHING: break;
@@ -169,12 +205,24 @@ void choices_pick(int n) {
   case DO_LATER: stream_play_later(core, songs, answered, NULL); say("Added to the queue"); break;
   case DO_ADD: choose_playlist(songs); break;
   case DO_NEW: name_playlist(0, &added, false); break;
-  case DO_ADD_TO: stream_add_songs(core, c.id, added, answered, NULL); say("Added"); break;
+  case DO_ADD_TO: {
+    char what[256];
+    snprintf(what, sizeof what, "Added to “%s”", c.title);
+    stream_add_songs(core, c.id, added, answered, NULL);
+    say(what);
+    break;
+  }
+  case DO_KEEP_SPOTIFY:
+  case DO_KEEP_SOUNDCLOUD: stream_set_copy_on(core, subject.id, c.what == DO_KEEP_SPOTIFY ? STREAM_SPOTIFY : STREAM_SOUNDCLOUD, !c.ticked); break;
+  case DO_FIND: page_find(); break;
   case DO_OPEN: stream_look_up(core, c.id, looked_up, NULL); break;
   case DO_DOWNLOAD: stream_download(core, songs, answered, NULL); break;
-  case DO_REMOVE_DOWNLOAD: stream_remove_download(core, songs); break;
+  case DO_REMOVE_DOWNLOAD: stream_remove_download(core, songs); say("Download removed"); break;
   case DO_SHOW_FILE: stream_file_path(core, subject.id, file_found, NULL); break;
-  case DO_TAKE_OUT: stream_remove_songs(core, in_list, &row_key, 1); break;
+  case DO_TAKE_OUT:
+    if (many_n) take_out_picked(feed(in_list), -1);
+    else stream_remove_songs(core, in_list, &row_key, 1);
+    break;
   case DO_PIN:
   case DO_UNPIN: stream_set_pinned(core, &subject, c.what == DO_PIN); break;
   case DO_SAVE:
@@ -182,7 +230,7 @@ void choices_pick(int n) {
   case DO_RENAME: name_playlist(subject.id, NULL, false); break;
   case DO_ASK_DELETE:
     begin(&subject);
-    add(DO_DELETE, AZ_CLEAR, "Delete")->red = true;
+    add(DO_DELETE, AZ_TRASH, "Delete")->red = true;
     add(DO_NOTHING, AZ_CHECK, "Keep");
     break;
   case DO_DELETE: stream_delete_playlist(core, subject.id); break;
@@ -194,7 +242,7 @@ void choices_pick(int n) {
       sort_feed(f, STREAM_OWN_ORDER);
     }
     f->editing = true;
-    if (!pages_open() && !on.wide) open_thing(&subject);
+    if (!pages_open() || page_id(pages_open() - 1) != subject.id) open_thing(&subject);
     break;
   }
   case DO_SORTED: sort_feed(sorted, (StreamSort)c.id); break;
@@ -223,7 +271,7 @@ void choices_draw(void) {
   az_fill(box, round, fade(RGB(0x17171a), a));
   az_stroke(box, round, .5f, fade(WHITE, .14f * a));
   az_hot(box, H_NONE, 0, NULL);
-  if (*art) {
+  if (*title && *art) {
     cover_flat((Rect){x + 16, y + 14, 48, 48}, 5, art, a, AZ_NOTE);
     az_text(x + 78, y + 35, title, within(type(15.5f, 640, a), w - 96));
     az_text(x + 78, y + 54, subtitle, within(type(13, 430, .52f * a), w - 96));

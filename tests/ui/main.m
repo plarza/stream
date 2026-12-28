@@ -233,59 +233,116 @@ static void shots(void) {
   fake_playlists = had;
 
   screen(true, 1440, 900, 2);
-  settled(@"m01-flow");
+  settled(@"m01-wall");
   fake_play(9, 2, 63000);
-  app.key('r', false);
-  settled(@"m02-flow-playing");
-  app.key('r', false);
-  run(.12);
-  save(@"m03-flow-moving");
-  for (int i = 0; i < 4; i++) app.key('r', false);
-  settled(@"m04-flow-playlist");
+  look();
+  app.pointer(640, 420);
+  settled(@"m02-wall-hover");
+  app.wheel(AZ_FINGERS, 0, 330, 700, 400);
+  settled(@"m03-wall-down");
+  app.wheel(AZ_FINGERS, 0, -900, 700, 400);
+  app.pinch(AZ_TOUCH, 1, 700, 400);
+  app.pinch(AZ_UP, 1.9f, 700, 400);
+  settled(@"m04-wall-near");
+  app.pinch(AZ_TOUCH, 1, 700, 400);
+  app.pinch(AZ_UP, .3f, 700, 400);
+  settled(@"m05-wall-far");
+  app.pinch(AZ_TOUCH, 1, 700, 400);
+  app.pinch(AZ_UP, 1.8f, 700, 400);
+  app.wheel(AZ_FINGERS, 0, -5000, 700, 400);
+  app.pointer(-1, -1);
+  run(1);
+  look();
+  tap(400, 180);
+  run(.16);
+  save(@"m06-opening");
+  settled(@"m07-page");
+  touch_named("See the cover");
+  settled(@"m08-cover");
+  app.key(27, false);
+  run(1);
+  ui_show(playlist(1));
+  settled(@"m08-playlist");
+  touch_named("Find");
+  typed("night");
+  settled(@"m09-find");
+  app.key(27, false);
+  az_command = true;
+  look();
+  tap(900, 200);
+  look();
+  tap(900, 288);
+  az_command = false;
+  settled(@"m10-picked");
+  app.pointer(900, 250);
+  settled(@"m10-row");
+  app.secondary(900, 200);
+  settled(@"m10-picked-choices");
+  for (int i = 0; i < 5; i++) app.key(27, false), run(1);
+  run(1);
+  touch_named("Queue");
+  settled(@"m11-beside-queue");
+  touch_named("Lyrics");
+  settled(@"m12-beside-lyrics");
+  touch_named("Lyrics");
+  run(1);
+  app.key('?', false);
+  settled(@"m13-search-empty");
+  touch_named("History");
+  settled(@"m14-history");
+  touch_named("Downloaded");
+  settled(@"m15-downloaded");
+  app.key(27, false);
+  run(1);
+  touch_named("Uploads");
+  run(1);
+  touch_named("Albums");
+  settled(@"m16-uploads");
+  app.key(27, false);
+  run(1);
   app.key('?', false);
   typed("ty");
-  settled(@"m05-search");
+  settled(@"m17-search");
   tap(600, 150);
-  settled(@"m06-artist");
-  app.wheel(AZ_FINGERS, 0, 700, 900, 500);
-  settled(@"m06-artist-down");
-  app.key(27, false);
-  run(1);
-  look();
-  tap(600, 510);
-  settled(@"m07-album");
+  settled(@"m18-artist");
+  app.wheel(AZ_FINGERS, 0, 2700, 900, 500);
+  settled(@"m19-artist-down");
   app.key(27, false);
   run(1);
   app.key(27, false);
   run(1);
-  look();
-  tap(120, 865);
-  settled(@"m08-player");
+  ui_player(0);
+  settled(@"m20-player");
+  touch_named("Moving colours");
+  settled(@"m21-player-colours");
+  touch_named("Moving colours");
   ui_player(1);
-  settled(@"m09-lyrics");
+  settled(@"m22-lyrics");
   ui_player(2);
-  settled(@"m10-queue");
+  settled(@"m23-queue");
   app.key(27, false);
   run(1);
   ui_settings("");
-  settled(@"m11-settings");
+  settled(@"m24-settings");
+  az_menu_close();
+  run(1);
+  ui_new_playlist(false);
+  settled(@"m25-new-playlist");
   az_menu_close();
   run(1);
   look();
-  app.secondary(700, 300);
-  settled(@"m12-choices");
+  app.secondary(620, 300);
+  settled(@"m26-choices");
   app.key(27, false);
   static const float sizes[][2] = {{1920, 1050}, {900, 600}};
   for (int i = 0; i < 2; i++) {
     screen(true, sizes[i][0], sizes[i][1], 2);
     fake_play(22, 4, 75000);
-    settled([NSString stringWithFormat:@"w%d-flow", i]);
+    settled([NSString stringWithFormat:@"w%d-wall", i]);
     ui_show(playlist(1));
     run(1.5);
     settled([NSString stringWithFormat:@"w%d-list", i]);
-    look();
-    run(.1);
-    touch_named("Now playing");
+    ui_player(0);
     settled([NSString stringWithFormat:@"w%d-player", i]);
     ui_player(1);
     settled([NSString stringWithFormat:@"w%d-lyrics", i]);
@@ -342,8 +399,11 @@ static void films(void) {
   fake_play(9, 2, 63000);
   look();
   run(1.5);
-  app.key('r', false);
-  film(@"flow", .06, 8);
+  app.pointer(640, 420);
+  film(@"hover", .05, 6);
+  look();
+  tap(640, 420);
+  film(@"window-open", .055, 8);
 }
 
 // ---- what a frame costs
@@ -381,8 +441,9 @@ static void benches(void) {
   fake_play(9, 2, 63000);
   look();
   run(1);
-  bench("flow, turning", 180, ^(int i) { app.wheel(i % 60 < 40 ? AZ_FINGERS : AZ_LIFTED, i % 60 < 40 ? 24 : 0, 0, 900, 300); });
-  bench("flow, record turns", 60, ^(int i) { app.pointer(600 + i * 4, 300); });
+  bench("wall scrolls", 180, ^(int i) { app.wheel(AZ_FINGERS, 0, i < 90 ? 16 : -16, 900, 300); });
+  bench("wall zooms", 90, ^(int i) { app.pinch(i ? i == 89 ? AZ_UP : AZ_MOVE : AZ_TOUCH, 1 - i * .005f, 900, 400); });
+  bench("mouse over covers", 60, ^(int i) { app.pointer(600 + i * 4, 300); });
   bench("search opens", 90, ^(int i) { if (!i) app.key('?', false), typed("ty"); });
   bench("search scrolls", 90, ^(int i) { app.wheel(AZ_FINGERS, 0, 8, 900, 500); (void)i; });
   app.key(27, false);
@@ -427,12 +488,12 @@ static void window(void) {
   printf("%.0f x %.0f at %ld Hz\n", w.frame.size.width * s.backingScaleFactor, w.frame.size.height * s.backingScaleFactor, (long)s.maximumFramesPerSecond);
   for (int i = 0; i < 250; i++) {
     az_lock();
-    app.wheel(i % 50 < 36 ? AZ_FINGERS : AZ_LIFTED, i % 50 < 36 ? 18 : 0, 0, 900, 300);
+    app.wheel(AZ_FINGERS, 0, i < 125 ? 12 : -12, 900, 300);
     az_unlock();
     az_wake();
     wait(.008);
   }
-  tell("flow, turning");
+  tell("wall scrolls");
   for (int i = 0; i < 4; i++) {
     az_lock();
     ui_player(i % 2 ? -1 : 1);
@@ -446,19 +507,25 @@ static void window(void) {
   az_pace();
   wait(2);
   tell("standing still");
+  stream_toggle(NULL);
+  az_wake();
+  wait(.5);
+  az_pace();
+  wait(2);
+  tell("only playing");
 }
 
 // ---- anything at all
 
-static void play(int n) {
+static void play(int n, int seed) {
   static const char *queries[] = {"", "t", "ty", "zzz", "é夜", "%s%n", "a very long search that goes on and on and on for longer than the field and then some more"};
-  srand(7);
+  srand(seed);
   long shapes = 0;
   bool wide = false;
   screen(false, 402, 874, 3);
   for (int i = 0; i < n; i++) @autoreleasepool {
     float x = rand() % (int)W, y = rand() % (int)H;
-    switch (rand() % 18) {
+    switch (rand() % 21) {
     case 0: case 1: case 2: case 3: case 4: tap(x, y); break;
     case 5: case 6: case 7: drag(x, y, rand() % 400 - 200, rand() % 900 - 350, rand() % 12); break;
     case 8:
@@ -486,6 +553,25 @@ static void play(int n) {
       if (rand() % 3 == 0) ui_settings((const char *[]){"", "Spotify", "Music folders", "Downloads", "Last.fm"}[rand() % 5]);
       if (fake_playlists > 12) fake_playlists = 12;
       break;
+    case 18:                                                  // with a key held, and what the Edit menu does
+      az_shift = rand() % 2;
+      az_command = !az_shift;
+      tap(x, y);
+      az_shift = az_command = false;
+      app.key("acxv\x7f"[rand() % 5], rand() % 5 != 4);
+      break;
+    case 19: ui_pasted(rand() % 2 ? "https://open.spotify.com/track/0123456789012345678901" : "words"); break;
+    case 20: {                                                // anything that is on the screen
+      int k;
+      const AzHot *all = az_hots(&k);
+      if (k) {
+        AzHot h = all[rand() % k];
+        tap(h.r.x + h.r.w / 2, h.r.y + h.r.h / 2);
+      }
+      if (rand() % 4 == 0) ui_beside(1 + rand() % 2);
+      if (rand() % 8 == 0) ui_back();
+      break;
+    }
     case 17:
       if (rand() % 16 == 0) {                                 // another account's library
         ui_close();
@@ -516,10 +602,10 @@ int main(int argc, char **argv) {
     az_init(font.bytes, font.length);
     az_system_letters();
     fake_open();
-    if (argc > 2 && !strcmp(argv[1], "play")) return play(atoi(argv[2])), 0;
+    if (argc > 2 && !strcmp(argv[1], "play")) return play(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 7), 0;
     dev = MTLCreateSystemDefaultDevice();
     queue = [dev newCommandQueue];
-    gpu = az_gpu(dev, [engine stringByAppendingPathComponent:@"build"], 16, 128);
+    gpu = az_gpu(dev, [engine stringByAppendingPathComponent:@"build"], (AzRoom){4, 64, 128});
     if (argc > 2 && !strcmp(argv[1], "films")) {
       out = @(argv[2]);
       films();

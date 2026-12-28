@@ -65,14 +65,18 @@ final class NowPlayingCenter {
     }
 
     private func show(_ now: Playing) {
-        guard let art = now.art, let core = AppModel.shared.core else { return }
-        let folder = look(stream_folders(core)) { String(cString: $0.covers) } ?? ""
-        let place = art.hasPrefix("http") ? URL(string: art) : URL(filePath: folder).appending(path: art)
-        guard let place else { return }
         Task {
-            guard let cover = await Self.cover(place), artworkFor == now.id else { return }
+            guard let cover = await Self.cover(now.art), artworkFor == now.id else { return }
             MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = Self.artwork(cover)
         }
+    }
+
+    /// What is on a song's cover, wherever that is.
+    static func cover(_ art: String?) async -> CGImage? {
+        guard let art, let core = AppModel.shared.core else { return nil }
+        let folder = look(stream_folders(core)) { String(cString: $0.covers) } ?? ""
+        guard let place = art.hasPrefix("http") ? URL(string: art) : URL(filePath: folder).appending(path: art) else { return nil }
+        return await cover(place)
     }
 
     /// Decoded at the size the lock screen shows it.

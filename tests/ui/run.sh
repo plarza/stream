@@ -1,6 +1,6 @@
 #!/bin/sh
 # The interface without the app: `shots OUT` draws its screens, `bench` times frames, `window` paces them on this screen, `web` builds it for Chrome into build/web,
-# `play N` does N random things under the sanitizers.
+# `play N [SEED]` does N random things under the sanitizers.
 set -e
 cd "$(dirname "$0")/../.."
 export ENGINE="${ENGINE:-$PWD/.deps/ui/engine}"
@@ -8,8 +8,8 @@ if [ "$1" = web ]; then exec "$ENGINE/web.sh" build/web "$ENGINE/assets/covers" 
 B=build/ui; S=-O2; [ "$1" = play ] && B=build/ui-play && S="-O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 mkdir -p $B; "$ENGINE/build.sh"
 I="-I$ENGINE/src -I$ENGINE/hosts -Iui -Icore -Itests/ui"
-for f in ui/*.c tests/ui/fake.c "$ENGINE"/src/*.c; do o=$B/$(basename "$f").o; [ "$o" -nt "$f" ] && [ -z "$(find ui core/stream_core.h "$ENGINE/src" -name '*.h' -newer "$o")" ] || clang -std=gnu23 -g $S -Wall -Wextra $I -c "$f" -o "$o" & jobs="$jobs $!"; done
-for f in tests/ui/main.m "$ENGINE/hosts/metal.m" "$ENGINE/hosts/view.m"; do clang -std=gnu23 -fobjc-arc -g $S -Wno-everything $I -c "$f" -o $B/$(basename "$f").o & jobs="$jobs $!"; done
+for f in ui/*.c tests/ui/fake.c "$ENGINE"/src/*.c; do o=$B/$(basename "$f").o; all="$all $o"; [ "$o" -nt "$f" ] && [ -z "$(find ui core/stream_core.h "$ENGINE/src" -name '*.h' -newer "$o")" ] || clang -std=gnu23 -g $S -Wall -Wextra $I -c "$f" -o "$o" & jobs="$jobs $!"; done
+for f in tests/ui/main.m "$ENGINE/hosts/metal.m" "$ENGINE/hosts/view.m"; do clang -std=gnu23 -fobjc-arc -g $S -Wno-everything $I -c "$f" -o $B/$(basename "$f").o & all="$all $B/$(basename "$f").o" jobs="$jobs $!"; done
 for j in $jobs; do wait $j; done
-clang $S -o $B/main $B/*.o -framework Metal -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework QuartzCore -framework AppKit
+clang $S -o $B/main $all -framework Metal -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework QuartzCore -framework AppKit
 exec $B/main "$@"

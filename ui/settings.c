@@ -5,8 +5,9 @@ static UiMe me;
 static char me_name[128], me_handle[128], me_id[128];
 static char client[256], key[256], secret[256], name[256], link[1024];
 static StreamId renaming;
-static bool with_songs;
+static bool with_songs, naming;
 static StreamList songs_for;
+static uint32_t copies;                                       // where else the new playlist is to be kept: bits, 1 << StreamSource
 static AzRow rows[256];
 static int count;
 static bool dirty = true;
@@ -73,12 +74,14 @@ static void first_page(const StreamAccount *a, const StreamPreferences *p, const
   gap();
   toggle("loudness", "Normalise loudness", p->normalization, AZ_LOUD);
   toggle("autoplay", "Autoplay similar songs", p->autoplay, AZ_REPEAT);
+  toggle("colours", "Moving colours", preference_on(on.wide ? "visualizerMac" : "visualizer", !on.wide), AZ_WAVE);
   gap();
   if (on.wide && d) {
     snprintf(n, sizeof n, "%u", d->music_count);
     page("Music folders", "Music folders", d->music_count ? n : "", AZ_FOLDER);
     page("Downloads", "Downloads", last_part(d->downloads), AZ_SAVE);
   }
+  page("name", "New playlist", "", AZ_PLUS);
   page("import", "Import playlist", "", AZ_LINK);
   if (!f || (!f->used && !f->songs && !f->to_send && !f->problem && !f->full)) return;
   gap();
@@ -97,6 +100,17 @@ static void first_page(const StreamAccount *a, const StreamPreferences *p, const
   }
   if (f->problem) value("Sync", f->problem);
   else if (f->full) value("Sync", "Account full");
+  else if (f->scanning) {
+    static char seen[48];
+    snprintf(seen, sizeof seen, "%u of %u", f->scanned, f->to_scan);
+    value("Reading your folders", seen);
+  }
+  if (f->lost_count) {
+    static char lost[512];
+    snprintf(lost, sizeof lost, "%u %s", f->lost_count, f->lost_count == 1 ? "song wasn’t sent, its file is gone: " : "songs weren’t sent, their files are gone: ");
+    for (uint32_t i = 0; i < f->lost_count && i < 8; i++) snprintf(lost + strlen(lost), sizeof lost - strlen(lost), "%s%s", i ? ", " : "", f->lost[i]);
+    row(AZ_ROW_NOTE, "", lost);
+  }
 }
 
 static void spotify_page(const StreamAccount *a, const StreamPreferences *p) {
@@ -106,10 +120,11 @@ static void spotify_page(const StreamAccount *a, const StreamPreferences *p) {
     toggle("spotify", "Use Spotify", !(p->services_off & 1 << STREAM_SPOTIFY), 0);
     value("Account", a->spotify_user ? a->spotify_user : "");
     value("Plan", a->spotify_premium ? "Premium" : "Free");
+    value("Playback", a->spotify_playback ? "Connected" : a->spotify_premium ? "Not connected" : "Needs Premium");
   } else field("client", "Client ID", client, false)->off = signing;
   gap();
   if (signing) {
-    row(AZ_ROW_VALUE, "signing", "Signing in")->busy = true;
+    row(AZ_ROW_VALUE, "signing", a->sign_in == STREAM_SIGN_IN_CONNECTING ? "Connecting" : a->sign_in_step == 2 ? "Approve playback" : "Approve your library")->busy = true;
     action("spotify.cancel", "Cancel", false);
   } else if (!a->spotify_web || !a->spotify_playback) sure("spotify.signin", a->spotify_web ? "Connect playback" : "Sign in", a->spotify_web || *client);
   else action("spotify.refresh", "Refresh library", false);
@@ -118,6 +133,14 @@ static void spotify_page(const StreamAccount *a, const StreamPreferences *p) {
     gap();
     action("spotify.signout", "Sign out", true);
   }
+}
+
+static void kept_on(const StreamAccount *a) {
+  gap();
+  toggle("copy.spotify", "Also keep on Spotify", a->spotify_web && copies >> STREAM_SPOTIFY & 1, 0);
+  rows[count - 1].off = !a->spotify_web;
+  toggle("copy.soundcloud", "Also keep on SoundCloud", a->soundcloud_user && copies >> STREAM_SOUNDCLOUD & 1, 0);
+  rows[count - 1].off = !a->soundcloud_user;
 }
 
 static void make(const char *p) {
@@ -188,11 +211,13 @@ static void make(const char *p) {
   } else if (!strcmp(p, "name")) {
     gap();
     field("name", "Name", name, false);
+    if (!renaming) kept_on(acc);
     gap();
     sure("name.done", renaming ? "Rename" : "Create", *name);
   } else if (!strcmp(p, "import")) {
     gap();
     field("link", "Link", link, false);
+    kept_on(acc);
     gap();
     sure("bring", "Import", *link);
   }
@@ -214,6 +239,13 @@ static void opened(const char *p) {
     open_n--;
   }
   snprintf(open_pages[open_n++], sizeof *open_pages, "%s", p);
+  if (!strcmp(p, "import") && !*link) host.wish(UI_LINK, NULL);   // one just copied is most likely the one
+  if (!strcmp(p, "name") && !naming) {                        // from the menu: a new one, with nothing in it
+    renaming = 0;
+    with_songs = false;
+    *name = 0;
+  }
+  naming = false;
   if (!strcmp(p, "Spotify") && !*client) {
     const StreamAccount *a = stream_account(core);
     if (a && a->spotify_client_id) snprintf(client, sizeof client, "%s", a->spotify_client_id);
@@ -250,6 +282,10 @@ static void did(const char *p, const char *id, bool now, const char *text) {
   } else if (IS("autoplay")) {
     q.autoplay = now;
     stream_set_preferences(core, &q);
+  } else if (IS("colours")) stream_set_app_preference(core, on.wide ? "visualizerMac" : "visualizer", now ? "true" : "false");
+  else if (IS("copy.spotify") || IS("copy.soundcloud")) {
+    uint32_t bit = 1u << (IS("copy.spotify") ? STREAM_SPOTIFY : STREAM_SOUNDCLOUD);
+    copies = now ? copies | bit : copies & ~bit;
   } else if (IS("scrobble")) {
     q.scrobbling = now;
     stream_set_preferences(core, &q);
@@ -287,10 +323,10 @@ static void did(const char *p, const char *id, bool now, const char *text) {
     stream_release(f);
   } else if (IS("name.done")) {
     if (renaming) stream_rename_playlist(core, renaming, name);
-    else stream_create_playlist(core, name, 0, with_songs ? &songs_for : NULL, with_songs ? answered : made, NULL);
+    else stream_create_playlist(core, name, copies, with_songs ? &songs_for : NULL, with_songs ? answered : made, NULL);
     az_menu_close();
   } else if (IS("bring")) {
-    stream_import_link(core, link, 0, made, NULL);
+    stream_import_link(core, link, copies, made, NULL);
     *link = 0;
     az_menu_close();
   }
@@ -310,6 +346,13 @@ void settings_typed(const char *id, const char *text, bool done) {
   dirty = true;
 }
 
+void settings_link(const char *text) {
+  if (!strstr(text, "spotify") && !strstr(text, "soundcloud")) return;
+  while (*text == ' ' || *text == '\n') text++;
+  snprintf(link, sizeof link, "%s", text);
+  link[strcspn(link, " \n\r")] = 0;
+  dirty = true;
+}
 void settings_open(const char *p) {
   az_menu_open("", "Settings");
   if (p && *p) az_menu_open(p, p);
@@ -323,6 +366,8 @@ void name_playlist(StreamId rename, const StreamList *songs, bool import) {
   with_songs = songs;
   if (songs) songs_for = *songs;
   snprintf(name, sizeof name, "%s", rename ? choices_subject() : "");
+  naming = true;
+  copies = 0;
   az_menu_open("name", rename ? "Rename" : "New playlist");
   az_type("name", name, false);
 }

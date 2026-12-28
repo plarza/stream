@@ -28,33 +28,106 @@ void clock_text(char out[16], float seconds) {
   else snprintf(out, 16, "%d:%02d", s / 60, s % 60);
 }
 
-// Broken at spaces; a word longer than the line is cut short.
+// The next line of `*s`, broken at a space; a word longer than the line is cut short. Gives back how many bytes of it that is.
+static int next_line(const char **at, char line[512], float w, TextStyle t) {
+  const char *s = *at;
+  while (*s == ' ') s++;
+  int fits = 0, n = 0;
+  while (true) {
+    while (s[n] && s[n] != ' ' && s[n] != '\n') n++;
+    if (n >= 512) break;
+    memcpy(line, s, n);
+    line[n] = 0;
+    if (fits && az_text_width(line, t) > w) break;
+    fits = n;
+    if (!s[n] || s[n] == '\n') break;
+    n++;
+  }
+  if (!fits) fits = n < 512 ? n : 511;
+  memcpy(line, s, fits);
+  line[fits] = 0;
+  s += fits;
+  if (*s == '\n') s++;
+  *at = s;
+  return fits;
+}
 float paragraph(float x, float y, float w, const char *s, TextStyle t, float step, bool draw) {
   char line[512];
   float at = 0;
   t.max = 0;
   while (*s) {
-    while (*s == ' ') s++;
-    int fits = 0, n = 0;
-    while (true) {
-      while (s[n] && s[n] != ' ' && s[n] != '\n') n++;
-      if (n >= (int)sizeof line) break;
-      memcpy(line, s, n);
-      line[n] = 0;
-      if (fits && az_text_width(line, t) > w) break;
-      fits = n;
-      if (!s[n] || s[n] == '\n') break;
-      n++;
-    }
-    if (!fits) fits = n < (int)sizeof line ? n : (int)sizeof line - 1;
-    memcpy(line, s, fits);
-    line[fits] = 0;
+    next_line(&s, line, w, t);
     if (draw) az_text(x, y + at, line, within(t, w));
     at += step;
-    s += fits;
-    if (*s == '\n') s++;
   }
   return fmaxf(at, step);
+}
+// The same, `lit` of it (0 to 1, by its letters) at full strength over what is still to be sung. The light has a soft front.
+void paragraph_lit(float x, float y, float w, const char *s, TextStyle t, float step, float lit) {
+  char line[512];
+  const char *from = s;
+  float at = 0, bytes = lit * strlen(s);
+  Color full = t.color;
+  while (*s) {
+    int n = next_line(&s, line, w, t), upto = (int)(s - from), begins = upto - n;
+    t.color = fade(full, .42f);
+    az_text(x, y + at, line, t);
+    float in = bytes - begins;
+    if (in > 0) {
+      float reach = w + 8;
+      if (in < n) {
+        int k = (int)in;
+        while (k && (line[k] & 0xc0) == 0x80) k--;
+        int z = k + 1;
+        while ((line[z] & 0xc0) == 0x80) z++;
+        char part[512];
+        memcpy(part, line, z);
+        part[z] = 0;
+        float b = az_text_width(part, t);
+        part[k] = 0;
+        float a = k ? az_text_width(part, t) : 0;
+        reach = mix(a, b, (in - k) / (z - k));
+      }
+      t.color = fade(full, .30f);
+      for (int i = 0; i < 4; i++) {                           // four thin steps make the front soft
+        az_clip((Rect){x - 4, y + at - t.size * 1.2f, 4 + reach + (1.5f - i) * t.size * .12f, t.size * 1.7f});
+        az_text(x, y + at, line, t);
+        az_unclip();
+      }
+    }
+    at += step;
+  }
+}
+
+// A line too long for its place rests, goes by once, and rests again.
+float crawl(float x, float y, float w, const char *s, TextStyle t) {
+  t.max = 0;
+  float wide = az_text_width(s, t);
+  if (wide <= w + 1) return az_text(x, y, s, t);
+  static struct { StreamId of; double from; uint32_t seen; } all[8];
+  StreamId id = stream_id(s);
+  int at = 0;
+  for (int i = 0; i < 8; i++) {
+    if (all[i].of == id) {
+      at = i;
+      break;
+    }
+    if (all[i].seen < all[at].seen) at = i;
+  }
+  if (all[at].of != id || on.now - all[at].from > 3600) all[at].of = id, all[at].from = on.now;
+  all[at].seen = (uint32_t)on.now;
+  float gap = 40, rest = 4, go = (wide + gap) / 32, now = (float)fmod(on.now - all[at].from, rest + go);
+  float by = now < rest ? 0 : (now - rest) * 32;
+  if (by > 0) on.moving = true;
+  else az_wake_in(rest - now);
+  bool middle = t.flags & TEXT_CENTER;
+  t.flags &= ~(TEXT_CENTER | TEXT_RIGHT);
+  if (middle) x -= w / 2;
+  az_clip((Rect){x, y - t.size * 1.2f, w, t.size * 1.7f});
+  az_text(x - by, y, s, t);
+  az_text(x - by + wide + gap, y, s, t);
+  az_unclip();
+  return w;
 }
 
 Color ink_of(Color c) {
@@ -68,7 +141,9 @@ Color ink_of(Color c) {
 
 // ---- covers
 
-enum { BIG = 16, SMALL = 128 };
+// Three sizes of each, by how many pixels it is seen at. The next smaller one stands in for a large one that is on its way.
+enum { MOST = 256, SIZES = 3 };
+typedef enum { GREAT, LARGE, SMALL } Size;
 typedef enum { EMPTY, ASKED, HERE, NONE } SlotState;
 typedef struct {
   uint64_t key;
@@ -77,44 +152,64 @@ typedef struct {
   double born;
   Color color;
 } Slot;
-static Slot big[BIG], small[SMALL];
+static Slot slots[SIZES][MOST];
 static uint32_t frame_no;
 
-static Slot *slot_at(int layer) { return layer >= AZ_SMALL ? &small[layer - AZ_SMALL] : &big[layer]; }
+static int first_layer(Size s) { return s == GREAT ? AZ_FULL : s == SMALL ? AZ_SMALL : 0; }
+static int room_for(Size s) { return s == GREAT ? az_covers.great : s == LARGE ? az_covers.large : az_covers.small; }
+static Slot *slot_at(int layer) { return layer >= AZ_FULL ? &slots[GREAT][layer - AZ_FULL] : layer >= AZ_SMALL ? &slots[SMALL][layer - AZ_SMALL] : &slots[LARGE][layer]; }
 
-static Slot *slot_for(const char *art, bool large, int *layer) {
-  uint64_t key = stream_id(art);
-  Slot *all = large ? big : small, *oldest = NULL;
-  int n = large ? BIG : SMALL;
+// `ask` false: only if it is there, or on its way.
+static Slot *slot_for(const char *art, uint64_t key, Size size, bool ask, int *layer) {
+  Slot *all = slots[size], *oldest = NULL;
+  int n = room_for(size);
   for (int i = 0; i < n; i++) {
     if (all[i].key == key) {
       all[i].seen = frame_no;
-      *layer = i + (large ? 0 : AZ_SMALL);
+      *layer = i + first_layer(size);
       return all + i;
     }
     // One on its way keeps its place, and so does what was on the last frame.
     bool free_ = all[i].state != ASKED && all[i].seen + 1 < frame_no;
     if (free_ && (!oldest || all[i].seen < oldest->seen)) oldest = all + i;
   }
-  if (!oldest) return NULL;
+  if (!oldest || !ask) return NULL;
   *oldest = (Slot){.key = key, .state = ASKED, .seen = frame_no};
-  *layer = (int)(oldest - all) + (large ? 0 : AZ_SMALL);
+  *layer = (int)(oldest - all) + first_layer(size);
   host.picture(art, *layer);
   return oldest;
+}
+
+static Size size_for(float points) {
+  float pixels = points * on.scale;
+  return pixels > 840 ? GREAT : pixels > 300 ? LARGE : SMALL;
 }
 
 Cover cover(const char *art, float points) {
   Cover c = {-1, 1, RGB(0x1a1a1c)};
   if (!art || !*art) return c;
-  int small_layer = -1, big_layer = -1;
-  Slot *s = slot_for(art, false, &small_layer), *b = points > 280 ? slot_for(art, true, &big_layer) : NULL;
-  bool sharp = b && b->state == HERE && on.now - b->born > .02;
-  if (s && s->state == HERE) {
-    c = (Cover){small_layer, clampf((float)(on.now - s->born) / .18f, 0, 1), s->color};
-    if (c.in < 1) on.moving = true;
+  uint64_t key = stream_id(art);
+  Size want = size_for(points);
+  for (int s = want; s < SIZES; s++) {
+    int layer = -1;
+    Slot *slot = slot_for(art, key, s, s == (int)want || s == SMALL, &layer);
+    if (!slot || slot->state != HERE) continue;
+    float in = clampf((float)(on.now - slot->born) / .18f, 0, 1);
+    if (s != SMALL && in < 1 && c.layer < 0) {                // a sharper one takes over where nothing was, or once it is whole
+      int under = -1;
+      for (int k = s + 1; k < SIZES; k++) {
+        Slot *w = slot_for(art, key, k, false, &under);
+        if (w && w->state == HERE) in = 1;
+      }
+    }
+    if (in < 1) on.moving = true;
+    return (Cover){layer, in, slot->color};
   }
-  if (sharp) c = (Cover){big_layer, 1, b->color};
   return c;
+}
+void cover_soon(const char *art, float points) {
+  int layer;
+  if (art && *art) slot_for(art, stream_id(art), size_for(points), true, &layer);
 }
 
 void ui_pictured(int layer, const char *art, const Color *color) {
@@ -126,16 +221,12 @@ void ui_pictured(int layer, const char *art, const Color *color) {
   if (color) s->color = *color;
 }
 
-void covers_forget(void) {
-  memset(big, 0, sizeof big);
-  memset(small, 0, sizeof small);
-}
+void covers_forget(void) { memset(slots, 0, sizeof slots); }
 void cover_again(const char *art) {
   uint64_t key = stream_id(art);
-  for (int i = 0; i < SMALL; i++)
-    if (small[i].key == key) small[i] = (Slot){};
-  for (int i = 0; i < BIG; i++)
-    if (big[i].key == key) big[i] = (Slot){};
+  for (int s = 0; s < SIZES; s++)
+    for (int i = 0; i < MOST; i++)
+      if (slots[s][i].key == key) slots[s][i] = (Slot){};
 }
 void covers_frame(void) { frame_no++; }
 
@@ -153,10 +244,12 @@ void cover_flat(Rect r, float radius, const char *art, float alpha, AzIcon none)
 
 Room room(float distance) { return (Room){.distance = distance, .light = 1, .sway = on.sway}; }
 
-// A playlist with nothing in it is a sleeve of plain coloured card: not a cover that hasn't come.
+// What has no picture is a sleeve of plain coloured card: not a cover that hasn't come.
 static Color card(StreamId id) {
-  static const uint32_t cards[] = {0x8c3b32, 0xb8763a, 0xa8985a, 0x4f6b4a, 0x3d6670, 0x3f4f7d, 0x6d4a72, 0x8a5460};
-  uint32_t c = cards[(id ^ id >> 3) & 7];
+  static const uint32_t cards[] = {0x7a3a33, 0x96653a, 0x877c50, 0x4a5f47, 0x3a565e, 0x3c4766, 0x5a4260, 0x74505a};
+  uint32_t h = 2166136261u;                                   // by its text: an id is another number each time
+  for (const char *t = stream_text(id); *t; t++) h = (h ^ (uint8_t)*t) * 16777619u;
+  uint32_t c = cards[h >> 16 & 7];
   return RGB(c);
 }
 
@@ -176,18 +269,24 @@ static Vec3 beside(const Body *b, float x, float y, float z) {   // a place told
   return (Vec3){b->x.w + b->x.x * x + b->y.x * y + b->z.x * z, b->y.w + b->x.y * x + b->y.y * y + b->z.y * z, b->z.w + b->x.z * x + b->y.z * y + b->z.z * z};
 }
 
+static void blank(int body, StreamId id) {
+  Color c = card(id);
+  az_body_at(body)->side = (Color){powf(c.r, 2.2f), powf(c.g, 2.2f), powf(c.b, 2.2f), 1};
+}
+
 Stood stand(const StreamItem *it, Pose p, float size, float thick, float light) {
-  if (it->kind != STREAM_PLAYLIST) return (Stood){sleeve(it->art, p, size, thick, light), size, p.at};
+  if (it->kind != STREAM_PLAYLIST) {
+    int b = sleeve(it->art, p, size, thick, light);
+    if (!it->art || !*it->art) blank(b, it->id);
+    return (Stood){b, size, p.at};
+  }
   // The whole pile is as big as an album is.
   const char *const *behind = newest_in(it->id);
   float s = size * .86f, step = size * .047f;
   p.at.y -= (size - s) / 2;
   const char *front_art = it->art && *it->art ? it->art : behind[0];
   int front = sleeve(front_art, p, s, thick, light), last = front;
-  if (!front_art || !*front_art) {
-    Color c = card(it->id);
-    az_body_at(front)->side = (Color){powf(c.r, 2.2f), powf(c.g, 2.2f), powf(c.b, 2.2f), 1};
-  }
+  if (!front_art || !*front_art) blank(front, it->id);
   Body body = *az_body_at(front);
   int back = 0;
   for (int i = 0; behind[i] && back < 3; i++) {

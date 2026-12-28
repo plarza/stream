@@ -32,20 +32,51 @@ void open_thing(const StreamItem *it) {
   if (!it) return;
   az_menu_close();
   choices_close();
+  see_cover_end();
   player_close();
-  int place = shelf_place(it->id);
-  if (place >= 0 && on.wide) {
-    while (pages_open() && page_in(pages_open() - 1) > 0) {
-      int n = pages_open();
-      page_back();
-      if (n == pages_open()) break;
-    }
-    search_end();
-    flow_to(place, false);
+  if (it->kind == STREAM_TRACK) {
+    stream_play_item(core, it->id, false, answered, NULL);
     return;
   }
-  Spot from = place >= 0 && !pages_open() && !search_on() ? wall_spot(place) : (Spot){.x = on.w / 2, .y = on.h + 140, .size = 140};
-  page_open(it, from);
+  int place = shelf_place(it->id);
+  page_open(it, place >= 0 && !pages_open() && !search_on() ? wall_spot(place) : (Spot){.x = on.w / 2, .y = on.h + 140, .size = 140});
+}
+
+// ---- the clipboard
+
+static char *copied;
+static StreamId copied_ids[8192];
+static uint32_t copied_n;
+StreamId pasting;
+void copied_songs(const char *text, StreamList songs) {
+  free(copied);
+  copied = strdup(text);
+  copied_n = songs.count < 8192 ? songs.count : 8192;
+  memcpy(copied_ids, songs.ids, copied_n * sizeof *copied_ids);
+}
+void ui_pasted(const char *text) {
+  if (!core || !text) return;
+  if (!pasting) return settings_link(text);
+  StreamId to = pasting;
+  pasting = 0;
+  if (!copied || strcmp(copied, text)) {                      // not ours: links to songs on Spotify are songs too
+    copied_n = 0;
+    for (const char *at = text; (at = strstr(at, "track")) && copied_n < 8192;) {
+      char id[40] = "spotify:track:";
+      at += 6;
+      size_t n = strspn(at, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+      if (n != 22) continue;
+      memcpy(id + 14, at, n);
+      copied_ids[copied_n++] = stream_id(id);
+    }
+    free(copied);
+    copied = strdup(text);
+  }
+  if (!copied_n) return say("Copy songs to paste them here");
+  stream_add_songs(core, to, stream_these(copied_ids, copied_n), answered, NULL);
+  char what[48];
+  snprintf(what, sizeof what, copied_n == 1 ? "Added 1 song" : "Added %u songs", copied_n);
+  say(what);
 }
 
 // ---- a frame
@@ -53,22 +84,37 @@ void open_thing(const StreamItem *it) {
 static void draw_said(void) {
   if (!*said) return;
   float t = (float)(on.now - said_at);
-  if (t > 2.4f) return;
-  float a = ease(t, 0, .16f) * (1 - ease(t, 2.1f, 2.4f)), w = fminf(az_text_width(said, type(14.5f, 580, 1)), on.w - 90);
-  float y = on.h - dock_height() - (dock_height() ? 0 : on.foot) - 58 + 10 * (1 - ease(t, 0, .2f));
-  Rect r = {on.w / 2 - w / 2 - 18, y, w + 36, 40};
+  if (t > 2.4f) {
+    *said = 0;
+    return;
+  }
+  TextStyle type_ = {.size = 14.5f, .weight = 600, .color = BLACK};
+  float a = ease(t, 0, .16f) * (1 - ease(t, 2.1f, 2.4f)), most = fminf(on.page - 76, 520), wide = az_text_width(said, type_), w = fminf(wide, most);
+  int lines = wide > most ? 2 : 1;
+  float h = 22 + lines * 18, from = 10 * (1 - ease(t, 0, .2f));
+  // Over what plays it is at the top: its buttons are at the foot.
+  float y = player_in() > .5f ? on.top + 18 - from : on.h - dock_height() - (dock_height() ? 0 : on.foot) - 18 - h + from;
+  Rect r = {on.page / 2 - w / 2 - 18, y, w + 36, h};
+  az_shadow((Rect){r.x, r.y + 5, r.w, r.h}, 20, 18, fade(BLACK, .4f * a));
   az_fill(r, 20, (Color){.92f, .92f, .94f, a});
-  az_text(on.w / 2, y + 25, said, within(in_middle((TextStyle){.size = 14.5f, .weight = 600, .color = fade(BLACK, a)}), w + 2));
-  on.moving = true;
+  type_.color.a = a;
+  if (lines == 1) az_text(on.page / 2, y + 25, said, in_middle(type_));
+  else {
+    az_clip(r);
+    paragraph(r.x + 18, y + 24, most, said, type_, 18, true);
+    az_unclip();
+  }
+  if (t < .2f || t > 2.05f) on.moving = true;
+  else az_wake_in(2.1f - t);
 }
 
 // Nothing yet: where music can come from.
 static void way_in(const char *name, float y, float a, int what) {
   float w = az_text_width(name, type(16.5f, 620, 1)) + 56;
-  Rect r = {on.w / 2 - w / 2, y, w, 48};
+  Rect r = {on.page / 2 - w / 2, y, w, 48};
   bool first = what == H_CONNECT;
   az_fill(r, 24, fade(WHITE, (first ? pressed(what, 0) ? .75f : 1 : pressed(what, 0) || over(r) ? .20f : .12f) * a));
-  az_text(on.w / 2, y + 30, name, in_middle((TextStyle){.size = 16.5f, .weight = 620, .color = fade(first ? BLACK : WHITE, a)}));
+  az_text(on.page / 2, y + 30, name, in_middle((TextStyle){.size = 16.5f, .weight = 620, .color = fade(first ? BLACK : WHITE, a)}));
   if (a > .9f) az_hot(r, what, 0, name);
 }
 static void draw_empty(float a) {
@@ -78,12 +124,13 @@ static void draw_empty(float a) {
 
 static void draw(float w, float h, float scale, double now, Rect safe) {
   if (!core) return;
-  (void)scale;
+  on.scale = scale;
   on.w = w;
   on.h = h;
   on.top = on.wide ? 0 : safe.y;
   on.foot = on.wide ? 0 : h - safe.y - safe.h;
   on.now = now;
+  on.page = w - beside_width();
   covers_frame();
   kept_frame();
   feeds_frame();
@@ -103,16 +150,15 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   if (!covered) {
     // One of the two is under the other: only what can be seen is drawn.
     if (search_in() < .985f) {
-      if (on.wide) flow_draw(fmaxf(away, search_in()));
-      else wall_draw(fmaxf(away, search_in()), pages_open() && !search_on() && page_in(0) > .002f ? page_id(0) : 0);
+      wall_draw(fmaxf(away, search_in()), pages_open() && !search_on() && page_in(0) > .002f ? page_id(0) : 0);
     } else az_scene_skip();
     if (search_in() > .003f) search_draw(away);
     else az_scene_skip();
     float a = 1 - ease(away, 0, .35f);
     if (!things && library_known() && !search_on()) draw_empty(a);
     if (a > 0) {
-      Rect strip = {0, 0, w, head_height() + (search_on() ? 38 : 0) + (on.wide ? 0 : 16)};
-      if (!on.wide || search_on()) {
+      Rect strip = {0, 0, w, head_height() + (search_on() ? 38 : 0) + (16)};
+      {
         az_behind(strip);
         az_edge(strip, 14, fade(BLACK, .95f * a), 0, -1);
         az_gradient((Rect){0, 0, w, head_height()}, 0, fade(BLACK, .8f * a), fade(BLACK, 0), 0, 1);
@@ -133,8 +179,12 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     az_scene_skip();
     az_scene_skip();
   }
-  if (!player_covers) dock_draw(ease(player, 0, .3f));
+  if (!player_covers) {
+    if (beside_width() > 0) beside_draw();
+    dock_draw(ease(player, 0, .3f));
+  }
   if (player > .002f) player_draw();
+  seen_cover_draw();
   if (az_menu_is_open()) az_menu_draw(w, h, on.wide);
   choices_draw();
   draw_said();
@@ -148,12 +198,16 @@ static bool step(float dt, double now) {
   library_frame(false);
   settings_frame();
   bool pull = finger.down && finger.moved, moving = was;
-  moving |= on.wide ? flow_step(dt) : wall_step(dt);
+  moving |= beside_step(dt);
+  on.page = on.w - beside_width();
+  moving |= wall_step(dt);
   moving |= search_step(dt);
   moving |= page_step(dt, pull && page_is_pulled());
   moving |= dock_step(dt);
   moving |= player_step(dt, pull);
   moving |= choices_step(dt);
+  moving |= seen_cover_step(dt);
+  moving |= swipe_step(dt);
   moving |= az_menu_step(dt);
   if (finger.down && !finger.moved && !finger.held) {
     moving = true;
@@ -162,16 +216,15 @@ static bool step(float dt, double now) {
       hold(finger.on);
     }
   }
-  // A line's crawl needs a frame now and then; that alone doesn't keep the screen awake.
   const StreamPlayer *p = stream_player(core);
-  if (p && p->status == STREAM_PLAYING) moving |= on.moving;
+  hear_step(dt, p && p->status == STREAM_PLAYING);
   stream_release(p);
   return moving || on.moving || finger.scrub;
 }
 
 // ---- a finger
 
-static Feed *open_feed(void) { return page_feed() ? page_feed() : on.wide ? flow_feed() : NULL; }
+static Feed *open_feed(void) { return page_feed(); }
 
 void hold(AzHot h) {
   int n;
@@ -183,14 +236,17 @@ void hold(AzHot h) {
   switch (h.what) {
   case H_ROW:
   case H_ROW_MORE:
-    if (f && feed_track(f, h.n)) choices_for_track(feed_track(f, h.n), f, f->rows && h.n < (int)f->rows->count ? f->rows->rows[h.n].key : 0);
+    if (f && f->picked_n > 1 && row_picked(f, h.n)) choices_for_picked(f, picked_songs(f, h.n));
+    else if (f && feed_track(f, h.n)) choices_for_track(feed_track(f, h.n), f, f->rows && h.n < (int)f->rows->count ? f->rows->rows[h.n].key : 0);
     break;
-  case H_ITEM: it = h.n < n ? all + h.n : NULL; break;
-  case H_FLOW: it = n ? all + ((h.n % n) + n) % n : NULL; break;
+  case H_ITEM:
+  case H_ITEM_PLAY: it = h.n < n ? all + h.n : NULL; break;
   case H_FOUND: it = search_item(h.n); break;
-  case H_RELEASE: it = f && f->page && h.n < (int)f->page->release_count ? &f->page->releases[h.n].item : NULL; break;
+  case H_RELEASE: it = page_release_item(h.n); break;
+  case H_SEE_COVER: it = f && f->page ? &f->page->item : NULL; break;
   case H_BAR:
   case H_COVER:
+  case H_PLAYER_MORE:
     if (p && p->track) choices_for_track(p->track, NULL, 0);
     break;
   default: stream_release(p); return;
@@ -202,8 +258,11 @@ void hold(AzHot h) {
 
 static void toggle_download(Feed *f) {
   if (!f || !f->page) return;
-  if (f->page->downloaded >= f->page->can_download) stream_remove_download(core, feed_list(f));
-  else if (f->page->coming) stream_stop_downloads(core);
+  if (f->page->coming) stream_remove_download(core, feed_list(f));
+  else if (f->page->downloaded >= f->page->can_download) {
+    stream_remove_download(core, feed_list(f));
+    say("Download removed");
+  }
   else stream_download(core, feed_list(f), answered, NULL);
 }
 
@@ -211,8 +270,8 @@ static void play_feed(Feed *f, bool shuffled) {
   if (!f) return;
   bool now;
   if (!shuffled && plays_from(f->id, &now)) stream_toggle(core);
-  else if (f->page) stream_play_item(core, f->id, shuffled, answered, NULL);
-  else stream_play(core, feed_list(f), feed_order(f), 0, NULL, shuffled, answered, NULL);
+  else if (f->page && f->page->item.kind == STREAM_SHOW) stream_play_item(core, f->id, shuffled, answered, NULL);
+  else stream_play(core, feed_list(f), feed_order(f), 0, f->page ? &f->page->item : NULL, shuffled, answered, NULL);
 }
 
 static void opened_artist(void *context, const StreamAnswer *a) {
@@ -226,7 +285,6 @@ static void act(AzHot h, float y) {
   const StreamTrack *t = p ? p->track : NULL;
   int n;
   const StreamItem *all = shelf(&n);
-  (void)y;
   switch (h.what) {
   case H_SEARCH: search_begin(NULL); break;
   case H_CLEAR: search_end(); break;
@@ -236,32 +294,81 @@ static void act(AzHot h, float y) {
     break;
   case H_SHORTCUT: search_shortcut(h.n); break;
   case H_ITEM:
-    if (h.n < n) page_open(all + h.n, wall_spot(h.n));
+    if (h.n >= n) break;
+    if (all[h.n].kind == STREAM_TRACK) stream_play_item(core, all[h.n].id, false, answered, NULL);
+    else page_open(all + h.n, wall_spot(h.n));
     break;
-  case H_FLOW: flow_press(h.n); break;
+  case H_ITEM_PLAY:
+    if (h.n >= n) break;
+    if (plays_from(all[h.n].id, NULL)) stream_toggle(core);
+    else stream_play_item(core, all[h.n].id, false, answered, NULL);
+    break;
   case H_FOUND: search_open(h.n); break;
   case H_RELEASE: page_release(h.n); break;
   case H_ROW:
-    if (f) play_row(f, h.n);
+    if (f) press_row(f, h.n);
     break;
-  case H_ROW_MORE: hold(h); break;
+  case H_ROW_MORE:
+  case H_PLAYER_MORE: hold(h); break;
+  case H_ROW_NEXT:
+    if (!f) break;
+    stream_play_next(core, picked_songs(f, h.n), answered, NULL);
+    say("Plays next");
+    break;
+  case H_SEE_COVER: see_cover(page_art(), page_cover_spot()); break;
+  case H_COVER_AWAY: see_cover_end(); break;
+  case H_PILL: page_pill(h.n); break;
+  case H_FIND: page_find(); break;
+  case H_FIND_END:
+    if (f) feed_find(f, "");
+    az_type_end();
+    break;
+  case H_BIO:
+    if (f) f->all = !f->all;
+    break;
+  case H_AGAIN:
+    if (f) feed_again(f);
+    break;
+  case H_PIN:
+    if (f && f->page) stream_set_pinned(core, &f->page->item, !stream_is_pinned(core, f->id));
+    break;
+  case H_STOP_DOWNLOADS: stream_stop_downloads(core); break;
+  case H_FORGET: search_forget(h.n); break;
+  case H_FORGET_ALL: search_forget(-1); break;
+  case H_PROBLEM: settings_open("Spotify"); break;
+  case H_QUEUE_CLEAR: stream_queue_clear(core); break;
+  case H_ROUTE: {
+    char where[64];
+    snprintf(where, sizeof where, "%.0f %.0f %.0f %.0f", h.r.x, h.r.y, h.r.w, h.r.h);
+    host.wish(UI_ROUTE, where);
+    break;
+  }
+  case H_COLOURS: {
+    const char *key = on.wide ? "visualizerMac" : "visualizer";
+    stream_set_app_preference(core, key, preference_on(key, !on.wide) ? "false" : "true");
+    break;
+  }
+  case H_MUTE: volume_mute(); break;
+  case H_BESIDE_AWAY: beside_close(); break;
   case H_BAR: player_open(PLAYER_COVER); break;
   case H_TOGGLE: stream_toggle(core); break;
   case H_NEXT: stream_next(core); break;
   case H_PREVIOUS: stream_previous(core); break;
   case H_SHUFFLE: stream_set_shuffle(core, !(p && p->shuffle)); break;
   case H_REPEAT: stream_set_repeat(core, !(p && p->repeat)); break;
-  case H_LYRICS: player_choose(PLAYER_LYRICS); break;
-  case H_QUEUE: player_choose(PLAYER_QUEUE); break;
+  case H_LYRICS: beside_choose(PLAYER_LYRICS); break;
+  case H_QUEUE: beside_choose(PLAYER_QUEUE); break;
   case H_ADD:
     if (t) choose_playlist(stream_these(&t->id, 1));
     break;
   case H_COVER:
-    if (on.wide || !t) break;
-    choices_for_track(t, NULL, 0);
+    if (t && t->album_id) stream_look_up(core, t->album_id, opened_artist, NULL);
+    break;
+  case H_WHO_ELSE:
+    if (t && h.n < (int)t->artist_count) stream_look_up(core, t->artists[h.n].id, opened_artist, NULL);
     break;
   case H_WHO: {
-    StreamId who = player_is_open() ? t ? t->artist_id : 0 : f && f->page ? f->page->by.id : 0;
+    StreamId who = player_is_open() || y > on.h - dock_height() ? t ? t->artist_id : 0 : f && f->page ? f->page->by.id : 0;
     if (who) stream_look_up(core, who, opened_artist, NULL);
     break;
   }
@@ -308,10 +415,14 @@ static void act(AzHot h, float y) {
 static void drag(float dx, float dy) {
   if (choices_open()) {
     if (!on.wide) choices_drag(dy, finger.speed_y);
-  } else if (player_is_open()) player_drag(finger.x0, finger.y0, dy, finger.speed_y);
+  } else if (seeing_cover()) seen_cover_turn(dx, dy);
   else if (finger.across) {
-    if (on.wide) flow_drag(AZ_MOVE, dx, finger.y0);
-  } else if (on.wide) return;                                 // a mouse scrolls with its wheel
+    int what = finger.on.what;
+    if (what == H_ROW || what == H_FOUND || what == H_JUMP) swipe_drag(finger.on, dx, what == H_JUMP || (what == H_ROW && page_feed() && page_feed()->page && page_feed()->page->yours));
+    else if (search_on_chips(finger.y0) && !pages_open() && !player_is_open()) search_chips_pull(dx);
+    else player_pull(AZ_MOVE, dx, finger.speed_x);
+  } else if (player_is_open()) player_drag(finger.x0, finger.y0, dy, finger.speed_y);
+  else if (on.wide) return;                                 // a mouse scrolls with its wheel
   else if (pages_open()) page_drag(dy, finger.speed_y);
   else if (search_on()) {
     az_type_end();
@@ -325,14 +436,34 @@ static void drop(void) {
   player_drop(v);
   page_drop(v);
   search_drop(v);
-  // Sideways on the bar goes to the next song or the one before.
-  bool bar = finger.on.what == H_BAR || finger.on.what == H_SCRUB;
-  if (finger.across && !on.wide && bar && fabsf(finger.x - finger.x0) > 40) {
-    if (finger.x < finger.x0) stream_next(core);
-    else stream_previous(core);
-    host.wish(UI_FELT, NULL);
-  }
-  if (finger.across && on.wide) flow_drag(AZ_UP, 0, finger.y0);
+  if (!pages_open() && !player_is_open() && !search_on() && !finger.across) wall_drop();
+  swipe_drop();
+  if (finger.across && swipe.n < 0) player_pull(AZ_UP, 0, on.now - finger.last > .08 ? 0 : finger.speed_x);
+}
+
+void swiped(int what, int n, bool right) {
+  Feed *f = page_feed();
+  const StreamItem *it = what == H_FOUND ? search_item(n) : NULL;
+  if (what == H_JUMP) {
+    if (!right) return queue_take_out(n);
+    const StreamQueue *q = stream_queue(core);
+    const StreamTrack *t = queue_track(n);
+    if (t) stream_play_next(core, stream_these(&t->id, 1), answered, NULL);
+    stream_release(q);
+  } else if (what == H_ROW && f && !right) return take_out_picked(f, n);
+  else if (what == H_ROW && f) stream_play_next(core, picked_songs(f, n), answered, NULL);
+  else if (it && it->kind == STREAM_TRACK) stream_play_next(core, stream_these(&it->id, 1), answered, NULL);
+  say("Plays next");
+}
+
+// Whether a finger that sets off sideways has something to move.
+static bool goes_across(void) {
+  int what = finger.on.what;
+  if (on.wide || choices_open() || az_menu_is_open()) return false;
+  if (what == H_ROW) return page_feed() && !player_is_open();
+  if (what == H_FOUND) return search_item(finger.on.n) && search_item(finger.on.n)->kind == STREAM_TRACK;
+  if (what == H_JUMP || what == H_COVER || what == H_BAR || what == H_SCRUB) return true;
+  return search_on_chips(finger.y0) && !pages_open() && !player_is_open();
 }
 
 static void touch(AzPhase phase, float x, float y, double t) {
@@ -346,14 +477,16 @@ static void touch(AzPhase phase, float x, float y, double t) {
     finger = (typeof(finger)){.down = true, .x0 = x, .y0 = y, .x = x, .y = y, .began = t, .last = t, .on = h ? *h : (AzHot){}};
     if (finger.on.what == H_SCRUB && (player_is_open() || on.wide)) finger.scrub = true;
     if (finger.scrub) scrub(phase, x, finger.on);
+    if (finger.on.what == H_VOLUME) volume_set(x, finger.on);
     if (finger.on.what == H_GRIP) queue_grip(phase, finger.on.n, y);
     if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y);
     return;
   }
   if (!finger.down) return;
   float dx = x - finger.x, dy = y - finger.y, dt = fmaxf((float)(t - finger.last), 1 / 1000.f);
-  if (finger.scrub || finger.on.what == H_GRIP || finger.on.what == H_SONG_GRIP) {
+  if (finger.scrub || finger.on.what == H_GRIP || finger.on.what == H_SONG_GRIP || finger.on.what == H_VOLUME) {
     if (finger.scrub) scrub(phase, x, finger.on);
+    else if (finger.on.what == H_VOLUME) volume_set(x, finger.on);
     else if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y);
     else queue_grip(phase, finger.on.n, y);
     finger.x = x;
@@ -362,8 +495,7 @@ static void touch(AzPhase phase, float x, float y, double t) {
   }
   if (!finger.moved && !finger.held && hypotf(x - finger.x0, y - finger.y0) > SLACK) {
     finger.moved = true;
-    bool home = !pages_open() && !player_is_open() && !search_on() && !choices_open(), bar = finger.on.what == H_BAR || finger.on.what == H_SCRUB;
-    finger.across = fabsf(x - finger.x0) > fabsf(y - finger.y0) && ((on.wide && home) || (!on.wide && bar && !player_is_open()));
+    finger.across = fabsf(x - finger.x0) > fabsf(y - finger.y0) && goes_across();
     dx = dy = 0;                                              // it starts from here, without a jump
   }
   if (phase == AZ_MOVE) {
@@ -397,17 +529,18 @@ static void touch(AzPhase phase, float x, float y, double t) {
 static void pinch(AzPhase phase, float scale, float x, float y) {
   if (!core) return;
   finger.down = false;
-  if (!on.wide && !pages_open() && !player_is_open() && !search_on() && !az_menu_is_open()) wall_pinch(phase, scale, x, y);
+  if (!pages_open() && !player_is_open() && !search_on() && !az_menu_is_open()) wall_pinch(phase, scale, x, y);
 }
 
 static void wheel(AzWheel how, float dx, float dy, float x, float y) {
   if (!core) return;
   if (choices_open()) choices_wheel(how, dy);
   else if (az_menu_is_open()) az_menu_scroll(how == AZ_NOTCH ? dy * 24 : dy);
-  else if (player_is_open()) player_wheel(how, dy);
+  else if (seeing_cover()) return;
+  else if (player_is_open() || (beside_width() > 0 && x > on.page)) player_wheel(how, dy);
+  else if (search_on_chips(y) && !pages_open() && fabsf(dx) > fabsf(dy)) search_chips_pull(-dx);
   else if (pages_open()) page_wheel(how, dy);
   else if (search_on()) search_wheel(how, dy);
-  else if (on.wide) flow_wheel(how, dx, dy, x, y);
   else wall_wheel(how, dy);
 }
 static void pointer(float x, float y) {
@@ -431,13 +564,20 @@ static void secondary(float x, float y) {
 
 static bool key(int k, bool command) {
   if (!core) return false;
-  if (command) return false;
+  if (command) return az_menu_is_open() || choices_open() || player_is_open() ? false : edit_key(page_feed(), k);
+  if (k == 127 && !az_typing()) return page_feed() && !player_is_open() && edit_key(page_feed(), k);
   if (k == 27) {
     if (choices_open()) choices_close();
     else if (az_menu_is_open()) az_menu_close();
+    else if (seeing_cover()) see_cover_end();
     else if (player_is_open()) player_close();
+    else if (page_feed() && az_typing_is("find")) {
+      feed_find(page_feed(), "");
+      az_type_end();
+    } else if (page_feed() && page_feed()->picked_n) picked_clear(page_feed());
     else if (pages_open()) page_back();
     else if (search_on()) search_end();
+    else if (beside_open()) beside_close();
     else return false;
     return true;
   }
@@ -453,20 +593,15 @@ static bool key(int k, bool command) {
   }
   if (search_on() && !pages_open()) return search_key(k);
   if (az_typing() || pages_open() || player_is_open() || !on.wide) return false;
-  if (k == 'l' || k == 'r') {
-    flow_go(k == 'r' ? 1 : -1);
-    return true;
-  }
-  if (k == '\n') {
-    flow_press((int)lroundf(flow_place()));
-    return true;
-  }
-  return false;
+  return wall_key(k);
 }
 
 static void typed(const char *id, const char *text, bool done) {
   if (!core) return;
   if (!strcmp(id, "search")) search_typed(text);
+  else if (!strcmp(id, "find")) {
+    if (page_feed()) feed_find(page_feed(), text);
+  }
   else settings_typed(id, text, done);
 }
 
@@ -488,6 +623,7 @@ void ui_close(void) {
   pages_close();
   search_close();
   library_close();
+  wall_close();
   feeds_close();
   player_reset();
   finger = (typeof(finger)){};
@@ -510,6 +646,16 @@ void ui_player(int mode) {
   if (!core) return;
   if (mode < 0) player_close();
   else player_open((PlayerMode)mode);
+}
+bool ui_back(void) {
+  if (!core) return false;
+  return key(27, false);
+}
+void ui_beside(int mode) {
+  if (core) beside_choose((PlayerMode)mode);
+}
+void ui_refresh(void) {
+  if (core) wall_refresh();
 }
 void ui_new_playlist(bool import) {
   if (!core) return;

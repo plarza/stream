@@ -31,6 +31,33 @@ void scrub(AzPhase phase, float x, AzHot h) {
   stream_seek(core, (uint32_t)(seek_from * 1000));
 }
 
+// ---- how loud
+
+static float volume = 1, before_mute = 1;
+void ui_volume(float v) { volume = clampf(v, 0, 1); }
+static void louder(float v, bool keep) {
+  volume = clampf(v, 0, 1);
+  stream_set_volume(core, volume);
+  char text[16];
+  snprintf(text, sizeof text, "%.4f", volume);
+  if (keep) host.wish(UI_VOLUME, text);
+}
+void volume_set(float x, AzHot h) { louder((x - h.r.x - 10) / fmaxf(h.r.w - 20, 1), true); }
+void volume_mute(void) {
+  if (volume > 0) before_mute = volume;
+  louder(volume > 0 ? 0 : before_mute, true);
+}
+static void draw_volume(float x, float y, float w) {
+  Rect r = {x - 10, y - 16, w + 20, 32};
+  bool lit = over(r) || pressed(H_VOLUME, 0);
+  float thick = lit ? 6 : 4;
+  button(volume > 0 ? AZ_LOUD : AZ_MUTE, x - 26, y, 14, fade(WHITE, .8f), H_MUTE, volume > 0 ? "Mute" : "Unmute");
+  az_fill((Rect){x, y - thick / 2, w, thick}, thick / 2, fade(WHITE, .20f));
+  az_fill((Rect){x, y - thick / 2, fmaxf(thick, w * volume), thick}, thick / 2, fade(WHITE, lit ? 1 : .8f));
+  if (lit) az_fill((Rect){x + w * volume - 6, y - 6, 12, 12}, 6, WHITE);
+  az_hot(r, H_VOLUME, 0, "Volume");
+}
+
 bool dock_step(float dt) {
   const StreamPlayer *p = stream_player(core);
   here.to = p && p->track;
@@ -41,11 +68,7 @@ bool dock_step(float dt) {
   bool moving = az_spring(&here, dt, .45f, .05f);
   moving |= az_spring(&grown, dt, .24f, 0);
   // The line moves by half a pixel at most between two of these; nothing else wakes the screen for it.
-  static double drawn;
-  if (playing && !player_is_open() && on.now - drawn > .25) {
-    drawn = on.now;
-    on.moving = true;
-  }
+  if (playing && !player_is_open()) az_wake_in(.25f);
   return moving || scrubs;
 }
 
@@ -80,10 +103,28 @@ void dock_draw(float away) {
   }
 
   float s = on.wide ? 50 : 48, left = on.wide ? 20 : 14;
-  cover_flat((Rect){left, m - s / 2, s, s}, 5, t->art, 1, AZ_NOTE);
   float x = left + s + 14, w = on.wide ? fminf(on.w * .26f, 380) : on.w - x - 118;
-  az_text(x, m - 2, t->title, within(type(on.wide ? 15 : 16, 640, 1), w));
-  az_text(x, m + 16, t->artist, within(type(13.5f, 430, .56f), w));
+  // On a phone the song can be pulled aside, and the next one or the one before comes along.
+  float pulled = on.wide ? 0 : player_pulled(), go = on.w - 118;
+  if (!on.wide) az_clip((Rect){0, y, go, h});
+  for (int k = -1; k <= 1; k++) {
+    const StreamTrack *u = k < 0 ? p->before : k > 0 ? p->after : t;
+    float dx = (pulled + k) * go;
+    if (!u || (k && fabsf(pulled) < .001f) || fabsf(dx) >= go) continue;
+    cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, u->art, 1, AZ_NOTE);
+    crawl(x + dx, m - 2, w, u->title, type(on.wide ? 15 : 16, 640, 1));
+    if (on.wide && away < .05f) names(u, x, m + 16, w, type(13.5f, 430, .56f));
+    else az_text(x + dx, m + 16, u->artist, within(type(13.5f, 430, .56f), w));
+  }
+  if (!on.wide) az_unclip();
+  if (on.wide && away < .05f) {                               // under the mouse its cover says that it opens
+    Rect art = {left, m - s / 2, s, s};
+    if (over(art)) {
+      az_fill(art, 5, fade(BLACK, .45f));
+      az_icon(AZ_RISE, left + s / 2, m, 18, WHITE);
+    }
+    button(AZ_PLUS, x + fminf(w, fmaxf(az_text_width(t->title, type(15, 640, 1)), az_text_width(t->artist, type(13.5f, 430, 1)))) + 22, m, 15, fade(WHITE, .8f), H_ADD, "Add to playlist");
+  }
 
   if (!on.wide) {
     button(playing ? AZ_PAUSE : AZ_PLAY, on.w - 84, m, 25, WHITE, H_TOGGLE, playing ? "Pause" : "Play");
@@ -101,9 +142,13 @@ void dock_draw(float away) {
   clock_text(now, song_at());
   clock_text(whole, total);
   snprintf(both, sizeof both, "%s / %s", now, whole);
-  if (on.w > 1000) az_text(on.w - 172, m + 5, both, at_right(numbers(type(13, 450, .46f))));
-  button(AZ_PLUS, on.w - 136, m, 17, fade(WHITE, .8f), H_ADD, "Add to playlist");
-  button(AZ_LYRICS, on.w - 86, m, 17, fade(WHITE, .8f), H_LYRICS, "Lyrics");
-  button(AZ_QUEUE, on.w - 38, m, 17, fade(WHITE, .8f), H_QUEUE, "Queue");
+  bool room_ = on.w > 1100;
+  float r = on.w - 30, lift = away < .05f ? 1 : 0, wide = room_ ? 92 : 64;
+  if (lift) draw_volume(r - wide, m, wide);
+  r -= wide + 66;
+  button(AZ_AIRPLAY, r, m, 17, fade(WHITE, .8f), H_ROUTE, "Play on");
+  button(AZ_QUEUE, r - 44, m, 17, beside_open() && beside_mode() == PLAYER_QUEUE ? ink : fade(WHITE, .8f), H_QUEUE, "Queue");
+  button(AZ_LYRICS, r - 88, m, 17, beside_open() && beside_mode() == PLAYER_LYRICS ? ink : fade(WHITE, .8f), H_LYRICS, "Lyrics");
+  if (on.w > 1180) az_text(r - 120, m + 5, both, at_right(numbers(type(13, 450, .46f))));
   stream_release(p);
 }

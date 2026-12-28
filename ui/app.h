@@ -21,7 +21,8 @@ static inline float toward(float at, float to, float dt, float speed) { return a
 
 // ---- the screen, this frame
 typedef struct {
-  float w, h;
+  float w, h, scale;
+  float page;            // how wide what is under the player is: less than w while the words or the queue stand beside it
   float top, foot;       // the island's and the home line's room; 0 in a window
   bool wide;             // a window, with a mouse
   double now;
@@ -42,6 +43,8 @@ TextStyle numbers(TextStyle t);
 TextStyle within(TextStyle t, float max);
 void clock_text(char out[16], float seconds);
 float paragraph(float x, float y, float w, const char *s, TextStyle t, float step, bool draw);   // gives back its height
+float crawl(float x, float baseline, float w, const char *s, TextStyle t);   // one line; goes by if it is too long
+void paragraph_lit(float x, float y, float w, const char *s, TextStyle t, float step, float lit);
 Color ink_of(Color cover);                                    // a cover's colour, bright enough to read on black
 
 // ---- covers: asked for when first drawn, kept while there is room, the longest unseen going first
@@ -51,6 +54,7 @@ typedef struct {
   Color color;
 } Cover;
 Cover cover(const char *art, float points);
+void cover_soon(const char *art, float points);               // it will be wanted
 void cover_flat(Rect r, float radius, const char *art, float alpha, AzIcon none);
 void covers_frame(void);
 void covers_forget(void);
@@ -73,10 +77,12 @@ void scroll_wheel(Scroll *s, AzWheel how, float dy, float end);
 
 // ---- everything that can be touched
 enum {
-  H_NONE, H_ITEM, H_FLOW, H_FOUND, H_RELEASE, H_ROW, H_ROW_MORE, H_SEARCH, H_CLEAR, H_ME, H_SHORTCUT,
+  H_NONE, H_ITEM, H_ITEM_PLAY, H_FOUND, H_RELEASE, H_ROW, H_ROW_MORE, H_SEARCH, H_CLEAR, H_ME, H_SHORTCUT,
   H_BAR, H_SCRUB, H_TOGGLE, H_NEXT, H_PREVIOUS, H_SHUFFLE, H_REPEAT, H_LYRICS, H_QUEUE, H_ADD, H_WHO, H_COVER, H_LINE, H_VOLUME,
   H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_BACK, H_CLOSE, H_CHOICE, H_AWAY,
   H_CONNECT, H_FOLDERS, H_SONG_GRIP, H_SONG_OUT, H_DONE,
+  H_ROW_NEXT, H_SEE_COVER, H_COVER_AWAY, H_PILL, H_FIND, H_FIND_END, H_BIO, H_AGAIN, H_STOP_DOWNLOADS, H_FORGET, H_FORGET_ALL, H_PROBLEM,
+  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY,
 };
 bool over(Rect r);                                            // the mouse is on it
 bool pressed(int what, int n);                                // the finger is
@@ -98,11 +104,20 @@ typedef struct Feed {
   StreamSort sort;
   bool reversed;
   bool editing;                                               // a playlist of yours: its songs can be moved and taken out
+  char find[128];                                             // only songs with this in them
+  char problem[256];                                          // why there is nothing here
+  bool no_spotify;                                            // and that is why
+  int part;                                                   // your files: songs, albums or artists. An artist: which kind of release
+  bool all;                                                   // the whole of what is said about an artist
+  uint8_t *picked;                                            // in a window: the rows that are picked, for the clipboard and the menu
+  int picked_n, picked_room, anchor;
 } Feed;
 Feed *feed(StreamId id);                                      // looks at it: good until the frame ends, or longer if kept
 void feed_keep(Feed *f);
 void feed_let_go(Feed *f);
 void feeds_frame(void);
+void feed_again(Feed *f);                                     // asks for it once more
+void feed_find(Feed *f, const char *words);
 void feeds_close(void);
 StreamList feed_list(const Feed *f);
 StreamOrder feed_order(const Feed *f);
@@ -111,12 +126,39 @@ const StreamTrack *feed_track(const Feed *f, int i);
 extern const char LIST_UPLOADS[], LIST_DOWNLOADED[], LIST_HISTORY[];   // lists that are nobody's album or playlist
 
 // ---- song rows, on every screen that has them
-typedef enum { ROW_NUMBER, ROW_COVER, ROW_TABLE } RowLook;
+typedef enum { ROW_NUMBER, ROW_COVER, ROW_TABLE, ROW_EPISODE } RowLook;
 float row_height(RowLook look);
 void song_row(Feed *f, int i, float x, float w, float middle, float alpha, RowLook look);
 RowLook row_look(const Feed *f, float w);
 void play_row(Feed *f, int i);
 void song_grip(Feed *f, AzPhase phase, int n, float y);
+void press_row(Feed *f, int i);                               // plays it; with shift or command it is only picked
+bool row_picked(const Feed *f, int i);
+StreamList picked_songs(Feed *f, int i);                      // the picked ones if `i` is among them, or it alone
+void picked_clear(Feed *f);
+void take_out_picked(Feed *f, int i);
+void copied_songs(const char *text, StreamList songs);        // what the clipboard has, and which songs that is
+extern StreamId pasting;                                      // the playlist the clipboard is asked for
+void swiped(int what, int n, bool right);
+bool edit_key(Feed *f, int key);                              // select all, copy, cut, paste, delete
+void dancing(float x, float y, Color c, bool playing);        // the bars beside what plays
+
+// A row that is pulled to the side, on a phone: to the right it plays next, to the left it is taken out.
+extern struct Swipe { int what, n; float at; bool out; } swipe;
+void swipe_drag(AzHot on, float dx, bool out);
+void swipe_drop(void);
+bool swipe_step(float dt);
+float swipe_draw(int what, int n, Rect r);                    // gives back how far the row is moved
+
+// ---- what is heard
+enum { HEARD_BANDS = 48 };
+typedef struct { float band[HEARD_BANDS], energy, kick, flow; } Heard;
+const Heard *hear(void);                                      // keeps it coming, for as long as it is asked
+void hear_step(float dt, bool playing);
+
+// ---- the app's own preferences, the same on every device
+bool preference_text(const char *key, char *out, size_t n);
+bool preference_on(const char *key, bool otherwise);
 
 // ---- the library: covers of everything, playlists among albums
 const StreamItem *shelf(int *count);
@@ -135,21 +177,14 @@ void wall_drag(float dy, float speed);
 void wall_wheel(AzWheel how, float dy);
 void wall_pinch(AzPhase phase, float scale, float x, float y);
 void wall_top(void);
+void wall_drop(void);
+void wall_refresh(void);                                      // asks Spotify what is new
+bool wall_key(int key);
+void wall_close(void);
 
-void flow_draw(float leaving);
-bool flow_step(float dt);
-void flow_go(int by);
-void flow_to(int place, bool now);
-int flow_middle(void);
-float flow_place(void);
-Feed *flow_feed(void);
-bool flow_wheel(AzWheel how, float dx, float dy, float x, float y);
-bool flow_drag(AzPhase phase, float dx, float y0);
-void flow_press(int place);
 void head_actions(Feed *f, float x, float y, float alpha);     // play, shuffle, download, save, more
 void table_head(const Feed *f, float x, float y, float w, float alpha);
 bool plays_from(StreamId id, bool *now);                      // what plays came from there; now: and isn't paused
-Spot flow_spot(void);
 
 void page_open(const StreamItem *it, Spot from);
 bool page_step(float dt, bool held);
@@ -165,6 +200,17 @@ void page_drop(float speed);
 bool page_is_pulled(void);
 void page_wheel(AzWheel how, float dy);
 void page_release(int n);
+void page_pill(int n);
+const StreamItem *page_release_item(int n);
+Spot page_cover_spot(void);
+const char *page_art(void);
+void page_find(void);                                         // a field for finding a song in what is open
+void see_cover(const char *art, Spot from);                   // one cover, as large as it goes
+void see_cover_end(void);
+bool seeing_cover(void);
+void seen_cover_draw(void);
+bool seen_cover_step(float dt);
+void seen_cover_turn(float dx, float dy);
 
 void search_draw(float leaving);
 void search_chips_draw(float leaving);
@@ -182,6 +228,9 @@ void search_drag(float dy, float speed);
 void search_wheel(AzWheel how, float dy);
 const StreamItem *search_item(int n);
 void search_shortcut(int n);
+void search_forget(int n);                                    // below 0: all of them
+bool search_on_chips(float y);
+void search_chips_pull(float dx);
 void head_draw(float alpha);                                  // the field, and you
 float head_height(void);
 
@@ -195,6 +244,18 @@ bool scrubbing(void);
 typedef enum { PLAYER_COVER, PLAYER_LYRICS, PLAYER_QUEUE } PlayerMode;
 void player_open(PlayerMode mode);
 void player_close(void);
+void beside_choose(PlayerMode mode);                          // the words or the queue beside the page, where there is room; else in the player
+float beside_width(void);
+void beside_draw(void);
+bool beside_step(float dt);
+bool beside_open(void);
+PlayerMode beside_mode(void);
+void names(const StreamTrack *t, float x, float y, float w, TextStyle s);   // who it is by, each name to be touched
+void beside_close(void);
+float player_pulled(void);
+void player_pull(AzPhase phase, float dx, float speed);       // to the side: the next song, or the one before
+void volume_set(float x, AzHot h);
+void volume_mute(void);
 void player_reset(void);                                      // away at once
 void player_mode(PlayerMode mode);
 void player_choose(PlayerMode mode);                          // opens it there, or goes back to the cover if it is there already
@@ -209,11 +270,13 @@ void player_line(int n);
 float record_turn(void);                                      // the angle of the record on the platter
 void queue_jump(int n);
 void queue_take_out(int n);
+const StreamTrack *queue_track(int n);
 void queue_grip(AzPhase phase, int n, float y);
 
 // ---- choices, for a song or an album
 void choices_for_item(const StreamItem *it);
 void choices_for_track(const StreamTrack *t, Feed *in, StreamId key);
+void choices_for_picked(Feed *f, StreamList songs);
 void choose_playlist(StreamList songs);
 void choose_sort(Feed *f);
 void sort_feed(Feed *f, StreamSort s);                         // the same again turns it round
@@ -230,6 +293,7 @@ void choices_wheel(AzWheel how, float dy);
 // ---- settings
 void settings_open(const char *page);
 void settings_frame(void);
+void settings_link(const char *clipboard);
 void settings_typed(const char *id, const char *text, bool done);
 void name_playlist(StreamId rename, const StreamList *songs, bool import);
 

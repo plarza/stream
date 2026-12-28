@@ -13,6 +13,11 @@ typedef enum {
   UI_PICK_DOWNLOADS,    // a folder for downloads
   UI_OPEN_URL,          // text
   UI_FELT,              // a tick in the hand
+  UI_COPY,              // text, to the clipboard
+  UI_PASTE,             // what is on the clipboard, please: ui_pasted
+  UI_LINK,              // the clipboard again, if it is a playlist's link: ui_pasted
+  UI_ROUTE,             // where sound goes, beside "x y w h"
+  UI_VOLUME,            // text: 0 to 1, to keep
 } UiWish;
 
 typedef struct {
@@ -36,5 +41,10 @@ void ui_say(const char *text);
 void ui_show(const StreamItem *item);
 void ui_search(const char *query);
 void ui_settings(const char *page);                                 // "" for the first
+void ui_pasted(const char *text);
+void ui_volume(float volume);                                       // what was kept
+bool ui_back(void);                                                 // true if there was anywhere to go back from
+void ui_beside(int mode);                                           // 1 lyrics, 2 the queue: beside the page if there is room, or away again
+void ui_refresh(void);
 void ui_player(int mode);                                           // 0 its cover, 1 lyrics, 2 the queue, -1 closed
 void ui_new_playlist(bool import);
