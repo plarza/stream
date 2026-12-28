@@ -428,6 +428,7 @@ static const char *guests(const char *all, const char *owner) {
 }
 
 // A song that is carried to another place in its playlist. The others make way.
+int song_in_hand(const Feed *f) { return carried.on && carried.list == f->id && carried.n < feed_count((Feed *)f) ? carried.n : -1; }
 void song_grip(Feed *f, AzPhase phase, int n, float y, float high) {
   if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = high, .scrolled = page_scroll() ? page_scroll()->at : 0, .on = true};
   carried.y = y;

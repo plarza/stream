@@ -1000,6 +1000,26 @@ static void a_carried_song_goes_with_the_list(void) {
   fake_before = 0;
   app.touch(AZ_UP, x, y + 1, now);
   SO(fake_before == after);
+  frame();
+  app.touch(AZ_TOUCH, x, y, now);
+  app.touch(AZ_MOVE, x, y + 1, now);
+  page_scroll()->at += 4000;                                 // its own place is long out of sight
+  frame();
+  int n, seen = 0;
+  const AzHot *all = az_hots(&n);
+  int hand = song_in_hand(page_feed());
+  for (int i = 0; i < n; i++) seen += all[i].what == H_SONG_GRIP && all[i].n == hand && fabsf(all[i].r.y + all[i].r.h / 2 - y) < 4;
+  SO(seen);
+  app.touch(AZ_GONE, x, y, now);
+}
+static void a_menu_goes_with_its_library(void) {
+  anew(true, 1280, 900);
+  AzRect r = named("IGOR")->r;
+  app.secondary(r.x + 40, r.y + 40);
+  run(.5);
+  SO(choices_open());
+  anew(true, 1280, 900);
+  SO(!choices_open());
 }
 static void a_tap_is_of_what_was_touched(void) {
   anew(true, 1280, 900);
@@ -1108,6 +1128,7 @@ static int check(void) {
   the_name_at_the_top_takes_you_there();
   a_finger_that_stops_stops_the_list();
   a_carried_song_goes_with_the_list();
+  a_menu_goes_with_its_library();
   a_tap_is_of_what_was_touched();
   songs_are_moved_in_their_own_order_only();
   nothing_is_left_of_a_library_that_is_closed();

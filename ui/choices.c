@@ -358,4 +358,8 @@ void choices_drop(float speed) {
   if (pulled && (in_.at < .75f || speed > 400)) in_.to = 0;
   pulled = false;
 }
+void choices_reset(void) {
+  in_ = (Spring){};
+  pulled = false;
+}
 void choices_wheel(AzWheel how, float dy) { scroll_wheel(&list, how, dy, end()); }

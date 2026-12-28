@@ -545,11 +545,13 @@ static void draw_songs(const Page *p, float x, float w, float y0, float from, fl
   RowLook look = row_look(p->feed, w);
   float h = row_height(look);
   int n = feed_count(p->feed);
-  for (int i = (int)fmaxf(0, (from - y0) / h); i < n; i++) {
+  int hand = song_in_hand(p->feed), way = hand >= 0;          // the others stand up to a row aside for it
+  for (int i = (int)fmaxf(0, (from - y0) / h - way); i < n; i++) {
     float mid = y0 + i * h + h / 2;
-    if (mid - h / 2 > foot) break;
-    song_row(p->feed, i, x, w, mid, alpha, look);
+    if (mid - h / 2 > foot + way * h) break;
+    if (i != hand) song_row(p->feed, i, x, w, mid, alpha, look);
   }
+  if (hand >= 0) song_row(p->feed, hand, x, w, y0 + hand * h + h / 2, alpha, look);   // wherever its own place is, and over them
 }
 
 // Nothing here: why, and what to do about it.

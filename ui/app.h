@@ -155,6 +155,7 @@ float row_height(RowLook look);
 void song_row(Feed *f, int i, float x, float w, float middle, float alpha, RowLook look);
 RowLook row_look(const Feed *f, float w);
 void play_row(Feed *f, int i);
+int song_in_hand(const Feed *f);                              // which row is carried, or -1
 void song_grip(Feed *f, AzPhase phase, int n, float y, float high);
 void press_row(Feed *f, int i);                               // plays it; with shift or command it is only picked
 bool row_picked(const Feed *f, int i);
@@ -330,6 +331,7 @@ void choices_close(void);
 void choices_pick(int n);
 void choices_drag(float dy, float speed);
 void choices_drop(float speed);
+void choices_reset(void);
 Scroll *choices_scroll(void);
 void choices_wheel(AzWheel how, float dy);
 

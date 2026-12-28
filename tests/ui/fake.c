@@ -417,14 +417,18 @@ const StreamLyrics *stream_lyrics(StreamCore *c, const StreamTrack *t) {
   static StreamLyricLine l[1000];
   static StreamLyricWord w[] = {{0, "This "}, {0, "is "}, {0, "the "}, {0, "line "}, {0, "being "}, {0, "sung"}};
   static const char *words[] = {"First a short line", "and then one that is long enough to have to go on to a second line", "This is the line being sung", "with another after it", "", "and the last one of the verse"};
-  static StreamLyrics v = {STREAM_LYRICS_FOUND, STREAM_WORDS, l, 40, "Test"};
+  static StreamLyrics both[2], *is = both;
+  static const char **was;
+  static int had;
+  if (was != fake_words || had != fake_lines) is = both + (is == both), was = fake_words, had = fake_lines;   // other words are another snapshot
+  *is = (StreamLyrics){STREAM_LYRICS_FOUND, STREAM_WORDS, l, 40, "Test"};
   for (int i = 0; i < fake_lines; i++) l[i] = (StreamLyricLine){.start_ms = 4000 + i * 4200, .text = (fake_words ? fake_words : words)[i % 6]};
-  v.line_count = fake_lines;
+  is->line_count = fake_lines;
   uint32_t at = stream_position_ms(c);
   int k = ((int)at - 4000) / 4200;
   for (int i = 0; i < 6; i++) w[i].start_ms = 4000 + k * 4200 + i * 500;
   if (k >= 0 && k < fake_lines && k % 6 == 2) l[k].words = w, l[k].word_count = 6;
-  return SNAP(&v);
+  return SNAP(is);
 }
 void fake_duet(const char *all, const char *a, const char *b) {
   static StreamCredit two[2];

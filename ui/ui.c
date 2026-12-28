@@ -488,7 +488,7 @@ static bool goes_across(void) {
 
 // The list a finger there is on. In a window the wheel moves them, and only what a finger moves there too is held.
 static Scroll *list_under(float x, float y) {
-  if (finger.on.what == H_CLOSE || finger.on.what == H_SHORTCUT || finger.on.what == H_TOP || finger.on.what == H_AWAY) return NULL;   // these don't move with it
+  if (finger.on.what == H_CLOSE || finger.on.what == H_SHORTCUT || finger.on.what == H_TOP || (finger.on.what == H_AWAY && choices_open())) return NULL;   // these don't move with it
   if (choices_open()) return choices_scroll();
   if (player_is_open()) return player_scroll(x, y);
   if (on.wide || y > on.h - dock_height() || finger.on.what == H_SEARCH || finger.on.what == H_ME || finger.on.what == H_CLEAR) return NULL;
@@ -664,14 +664,13 @@ void ui_close(void) {
   if (!core) return;
   az_menu_close();
   while (az_menu_step(1)) {}
-  choices_close();
+  choices_reset();
   pages_close();
   search_close();
   library_close();
   wall_close();
   feeds_close();
   player_reset();
-  choices_drop(0);
   dock_reset();
   scroll_let_go(false);
   finger = (typeof(finger)){};
