@@ -6,7 +6,8 @@ StreamCore *core;
 UiHost host;
 
 static struct {
-  bool down, moved, held, tried, scrub, across, stopped, edge, lifts, slid;      // stopped: it came down on a list that was moving, and only stopped it
+  bool down, moved, held, tried, scrub, across, stopped, edge, lifts, slid;
+  int carries;                                                // in a window: 1 something that can be dropped, 2 a song on its way to another place in its list      // stopped: it came down on a list that was moving, and only stopped it
   float x0, y0, x, y, speed_x, speed_y;
   double began, last;
   AzHot on;
@@ -18,6 +19,11 @@ static bool said_undo;                                         // and it can be 
 static const float PRESS = .42f;                              // seconds until a still finger holds
 static const float SLACK = 8;                                 // a finger that moves less than this touches
 
+// What is dragged in a window: songs, or all of a record.
+static struct { StreamId *ids; StreamList songs; char title[128], art[256]; } load;
+static int did_last;                                          // what the last click did something with
+static AzHot found_there;                                     // by the mouse, as it was last drawn
+bool under_mouse(int what, int n) { return found_there.what == what && found_there.n == n; }
 bool pressed(int what, int n) { return finger.down && !finger.stopped && !finger.moved && !finger.held && finger.on.what == what && finger.on.n == n; }
 
 void say(const char *text) {
@@ -155,6 +161,19 @@ static void draw_empty(float a) {
   if (on.wide) way_in("Add a music folder", on.h / 2 + 8, a, H_FOLDERS);
 }
 
+// With the mouse, what it carries: one cover, and how many there are.
+static void draw_load(void) {
+  if (finger.carries != 1 && !(finger.carries == 2 && finger.x > on.page)) return;
+  float x = finger.x + 10, y = finger.y + 8;
+  TextStyle t = {.size = 13.5f, .weight = 600, .color = WHITE, .max = 200};
+  float wide = fminf(az_text_width(load.title, (TextStyle){.size = 13.5f, .weight = 600}), 200) + 58;
+  if (x + wide > on.w - 8) x = finger.x - wide - 6;
+  az_shadow((Rect){x, y + 6, wide, 44}, 12, 20, fade(BLACK, .6f));
+  az_fill((Rect){x, y, wide, 44}, 12, RGB(0x242428));
+  cover_flat((Rect){x + 6, y + 6, 32, 32}, 4, load.art, 1, AZ_NOTE);
+  az_text(x + 46, y + 27, load.title, t);
+}
+
 static void draw(float w, float h, float scale, double now, Rect safe) {
   if (!core) return;
   on.scale = scale;
@@ -167,7 +186,11 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   covers_frame();
   kept_frame();
   feeds_frame();
+  const AzHot *there = on.px >= 0 ? az_hot_at(on.px, on.py) : NULL;
+  found_there = there ? *there : (AzHot){};
+  az_at_once = (Rect){};
   az_hot_begin();
+  on.covered = az_menu_is_open() || choices_open() || player_is_open() || seeing_cover();
 
   float player = clampf(player_in(), 0, 1), opened = pages_open() ? clampf(page_in(0), 0, 1) : 0;
   bool player_covers = player >= .985f;
@@ -188,14 +211,15 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     } else az_scene_skip();
     if (search_in() > .003f) search_draw(away);
     else az_scene_skip();
-    float a = 1 - ease(away, 0, .35f);
+    float a = 1 - ease(away, 0, .35f), solid = search_on() ? head_height() + 34 : head_height() * .0f;   // nothing is read through the filters
     if (!things && library_known() && !search_on()) draw_empty(a);
     if (a > 0) {
       Rect strip = {0, 0, w, head_height() + (search_on() ? 38 : 0) + (16)};
       {
         az_behind(strip);
         az_edge(strip, 14, fade(BLACK, .95f * a), 0, -1);
-        az_gradient((Rect){0, 0, w, head_height()}, 0, fade(BLACK, .8f * a), fade(BLACK, 0), 0, 1);
+        if (solid > 0) az_fill((Rect){0, 0, w, solid}, 0, fade(BLACK, a * ease(search_in(), .5f, 1)));
+        az_gradient((Rect){0, solid, w, solid > 0 ? 18 : head_height()}, 0, fade(BLACK, (solid > 0 ? ease(search_in(), .5f, 1) : .8f) * a), fade(BLACK, 0), 0, 1);
       }
       if (search_in() > .3f) search_chips_draw(away);
       az_behind((Rect){0, 0, w, head_height()});
@@ -226,10 +250,15 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     dock_draw(on.wide ? ease(player, 0, .3f) : 0);
   }
   if (!on.wide) steps_back(all, player_covers || player <= .002f ? 0 : player_over());
+  on.covered = az_menu_is_open() || choices_open() || seeing_cover();
   if (player > .002f) player_draw();
+  on.covered = az_menu_is_open() || choices_open();
   seen_cover_draw();
   if (az_menu_is_open()) az_menu_draw(w, h, on.wide, safe);
+  on.covered = false;
   choices_draw();
+  draw_load();
+  tip_draw();
   draw_said();
 }
 
@@ -253,7 +282,7 @@ static bool step(float dt, double now) {
   moving |= swipe_step(dt);
   moving |= az_menu_step(dt);
   if (!finger.down) scroll_let_go(true);
-  if (finger.down && !finger.moved && !finger.tried && !finger.stopped) {
+  if (!on.wide && finger.down && !finger.moved && !finger.tried && !finger.stopped) {   // a mouse has another button for that
     moving = true;
     if (now - finger.began > PRESS) {
       finger.tried = true;
@@ -269,6 +298,7 @@ static bool step(float dt, double now) {
 // ---- a finger
 
 static Feed *open_feed(void) { return page_feed(); }
+static bool key(int k, bool command);
 
 bool hold(AzHot h) {
   int n;
@@ -539,8 +569,50 @@ static Scroll *list_under(float x, float y) {
   if (on.wide || y > on.h - dock_height() || finger.on.what == H_SEARCH || finger.on.what == H_ME || finger.on.what == H_CLEAR) return NULL;
   return page_is_open() ? page_scroll() : search_on() ? search_scroll() : wall_scroll();
 }
+// Something in a window is taken along: a song within its own list, or whatever can be put into another.
+static bool can_drop(StreamId playlist) { return !strncmp(stream_text(playlist), "stream:playlist:", 16); }
+static void lift_load(void) {
+  AzHot h = finger.on;
+  Feed *f = page_feed();
+  int n;
+  const StreamItem *all = shelf(&n), *it = h.what == H_ITEM && h.n < n ? all + h.n : h.what == H_FOUND ? search_item(h.n) : h.what == H_RELEASE ? page_release_item(h.n) : NULL;
+  const StreamTrack *t = h.what == H_ROW && f ? feed_track(f, h.n) : NULL;
+  if (!t && (!it || it->kind == STREAM_ARTIST || it->kind == STREAM_SHOW)) return;
+  load.songs = t ? picked_songs(f, h.n) : it->kind == STREAM_TRACK ? stream_these(&it->id, 1) : stream_songs_of(it->id);
+  if (load.songs.kind == STREAM_THESE) {
+    load.ids = realloc(load.ids, (load.songs.count + 1) * sizeof *load.ids);
+    memcpy(load.ids, load.songs.ids, load.songs.count * sizeof *load.ids);
+    load.songs.ids = load.ids;
+  }
+  if (load.songs.kind == STREAM_THESE && load.songs.count > 1) snprintf(load.title, sizeof load.title, "%u songs", load.songs.count);
+  else copy_text(load.title, sizeof load.title, t ? t->title : it->title);
+  copy_text(load.art, sizeof load.art, t ? art_of_song(t) : art_of(it));
+  finger.carries = t && load.songs.count == 1 && song_can_move(f) ? 2 : 1;
+  if (finger.carries == 2) song_grip(f, AZ_TOUCH, h.n, finger.y0, h.r.h);
+}
+static void drop_load(float x, float y) {
+  if (beside_open() && beside_mode() == PLAYER_QUEUE && x > on.page) {
+    stream_play_later(core, load.songs, answered, NULL);
+    return say("Added to the queue");
+  }
+  const AzHot *h = az_hot_at(x, y);
+  int n;
+  const StreamItem *all = shelf(&n);
+  if (!h || h->what != H_ITEM || h->n >= n || !can_drop(all[h->n].id)) return;
+  if (load.songs.kind == STREAM_SONGS_OF && load.songs.of == all[h->n].id) return;
+  char what[256];
+  snprintf(what, sizeof what, "Added to “%.200s”", all[h->n].title);
+  stream_add_songs(core, all[h->n].id, load.songs, answered, NULL);
+  say_undo(what);
+}
+
 static void touch(AzPhase phase, float x, float y, double t) {
   if (!core) return;
+  if (on.wide && phase <= AZ_UP) on.px = x, on.py = y;        // a button held down doesn't stop it from being there
+  if (on.wide && phase == AZ_TOUCH && az_clicks > 1 && (did_last == H_ITEM || did_last == H_ROW || did_last == H_RELEASE || did_last == H_NEWEST || did_last == H_FOUND || did_last == H_JUMP || did_last == H_COVER || did_last == H_DISC)) {
+    finger.down = false;                                      // the second click of two means the first
+    return;
+  }
   if (az_menu_is_open() && !choices_open()) {
     az_menu_touch(phase == AZ_GONE ? 2 : (int)phase, x, y, t);
     return;
@@ -551,6 +623,8 @@ static void touch(AzPhase phase, float x, float y, double t) {
     if (finger.on.what == H_SCRUB && on.wide) finger.scrub = true;
     if (finger.scrub) scrub(phase, x, finger.on);
     if (finger.on.what == H_VOLUME) volume_set(x, finger.on);
+    if (finger.on.what == H_SCROLL) scroll_bar_touch(phase, finger.on.n, y);
+    did_last = 0;
     if (finger.on.what == H_DISC) disc_touch(phase, x, y);
     if (finger.on.what == H_GRIP) queue_grip(phase, finger.on.n, y);
     if (finger.on.what == H_SONG_GRIP) song_grip(open_feed(), phase, finger.on.n, y, finger.on.r.h);
@@ -564,6 +638,27 @@ static void touch(AzPhase phase, float x, float y, double t) {
     bool moved = disc_touch(phase, x, y);
     if (phase >= AZ_UP) finger.down = false;
     if (phase == AZ_UP && !moved) act(finger.on, y);
+    return;
+  }
+  if (finger.on.what == H_SCROLL) {
+    scroll_bar_touch(phase, finger.on.n, y);
+    if (phase >= AZ_UP) finger.down = false;
+    return;
+  }
+  if (on.wide && !seeing_cover() && finger.on.what != H_GRIP && finger.on.what != H_SONG_GRIP && finger.on.what != H_VOLUME && !finger.scrub) {
+    // A click is where it is let go of, however long and shaky it was.
+    if (!finger.carries && phase == AZ_MOVE && hypotf(x - finger.x0, y - finger.y0) > SLACK && !finger.slid) finger.slid = true, lift_load();
+    if (finger.carries == 2) song_grip(open_feed(), phase == AZ_UP && x > on.page ? AZ_GONE : phase, finger.on.n, x > on.page ? finger.y0 : y, finger.on.r.h);
+    finger.x = x;
+    finger.y = y;
+    if (phase < AZ_UP) return;
+    int carried_ = finger.carries;
+    finger.down = false;
+    finger.carries = 0;
+    const AzHot *there = az_hot_at(x, y);
+    bool same = there && there->what == finger.on.what && there->n == finger.on.n && thing_key(there->what, there->n) == finger.key;
+    if (phase == AZ_UP && same && !(carried_ == 2 && fabsf(y - finger.y0) > finger.on.r.h)) did_last = there->what, act(*there, y);
+    else if (phase == AZ_UP && carried_) drop_load(x, y);
     return;
   }
   float dx = x - finger.x, dy = y - finger.y, dt = fmaxf((float)(t - finger.last), 1 / 1000.f);
@@ -639,8 +734,24 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
   if (phase >= AZ_UP || (!page_is_open() && !player_is_open() && !search_on() && !az_menu_is_open())) wall_pinch(phase, scale, x, y);
 }
 
+// Two fingers to the right go back.
+static bool goes_back(AzWheel how, float dx, float dy) {
+  static float side;
+  static bool other;                                          // up or down, or done already
+  if (how == AZ_LIFTED || how == AZ_STILL) return side = 0, other = false;
+  if (how != AZ_FINGERS || other) return false;
+  if (!side && fabsf(dy) >= fabsf(dx)) return other = dy != 0, false;
+  side += dx;
+  if (side > -72) return true;
+  other = true;
+  if (page_is_open() || player_is_open()) key(27, false);
+  return true;
+}
 static void wheel(AzWheel how, float dx, float dy, float x, float y) {
   if (!core) return;
+  const AzHot *at = on.wide ? az_hot_at(x, y) : NULL;
+  if (at && !choices_open() && !az_menu_is_open() && (at->what == H_VOLUME || at->what == H_MUTE)) return how == AZ_MOMENTUM ? (void)0 : volume_nudge(-dy * (how == AZ_NOTCH ? 1 / 32.f : 1 / 256.f));
+  if (on.wide && !choices_open() && !az_menu_is_open() && !(search_on_chips(y) && !page_is_open()) && goes_back(how, dx, dy)) return;
   if (choices_open()) choices_wheel(how, dy);
   else if (az_menu_is_open()) az_menu_scroll(how == AZ_NOTCH ? dy * 24 : dy, x);
   else if (seeing_cover()) return;
@@ -653,7 +764,7 @@ static void wheel(AzWheel how, float dx, float dy, float x, float y) {
 static void pointer(float x, float y) {
   on.px = x;
   on.py = y;
-  if (x >= 0) wall_pointed();
+  if (x >= 0) wall_pointed(), choices_under(-1);
   if (x >= 0 && on.w > 0) on.sway = (Vec2){(x / on.w - .5f) * .5f, (.5f - y / on.h) * .3f};   // the light leans after the pointer
 }
 static void sway(float x, float y) {
@@ -667,12 +778,25 @@ static void secondary(float x, float y) {
   const AzHot *h = az_hot_at(x, y);
   on.px = x;
   on.py = y;
+  if (choices_open()) {                                       // for another thing: the list goes there
+    int n;
+    const AzHot *all = az_hots(&n);
+    if (h && (h->what == H_CHOICE || h->what == H_NONE)) return;
+    while (n && all[n - 1].what != H_AWAY) n--;
+    for (h = NULL, n--; n-- > 0 && !h;) {
+      Rect r = all[n].r;
+      if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) h = all + n;
+    }
+    choices_close();
+  }
   if (h) hold(*h);
 }
 
 static bool key(int k, bool command) {
   if (!core) return false;
   if (command && k == 'z') return stream_undo(core, undone, NULL), true;
+  if (!command && choices_open() && choices_key(k)) return true;
+  if (!command && az_menu_is_open() && !choices_open() && k != 27 && az_menu_key(k)) return true;
   if (command) return az_menu_is_open() || choices_open() || player_is_open() ? false : edit_key(page_keyed(), k);
   if (k == 127 && !az_typing()) return page_is_open() && !player_is_open() && edit_key(page_keyed(), k);
   if (k == 27) {
@@ -692,7 +816,7 @@ static bool key(int k, bool command) {
   }
   if (az_menu_is_open() || choices_open()) return false;
   if (k == '?') {                                             // a letter typed with no field open
-    if (player_is_open()) return false;
+    if (player_is_open()) player_close();
     see_cover_end();
     pages_back();                                             // the search is under them
     search_begin(search_on() ? NULL : "");
@@ -718,6 +842,58 @@ static void typed(const char *id, const char *text, bool done) {
   else settings_typed(id, text, done);
 }
 
+// ---- for a screen reader
+
+static void press(int what, int n) {
+  if (!core) return;
+  int count;
+  const AzHot *all = az_hots(&count);
+  while (count-- && !(all[count].what == what && all[count].n == n)) {}
+  if (count < 0) return;
+  AzHot h = all[count];
+  if (what >= AZ_MENU && !choices_open()) {
+    az_menu_touch(0, h.r.x + h.r.w / 2, h.r.y + h.r.h / 2, on.now);
+    az_menu_touch(2, h.r.x + h.r.w / 2, h.r.y + h.r.h / 2, on.now);
+  } else if (what != H_SCRUB && what != H_VOLUME) act(h, h.r.y + h.r.h / 2);
+}
+static AzValue value(int what, int n) {
+  AzValue v = {};
+  if (!core) return v;
+  const StreamPlayer *p = stream_player(core);
+  Feed *f = page_feed();
+  bool shuffle = p && p->shuffle, repeat = p && p->repeat;
+  float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
+  stream_release(p);
+  switch (what) {
+  case H_SCRUB: {
+    char at[16], all[16];
+    clock_text(at, song_at());
+    clock_text(all, total);
+    v.kind = AZ_SLIDER;
+    snprintf(v.text, sizeof v.text, "%s of %s", at, all);
+    break;
+  }
+  case H_VOLUME:
+    v.kind = AZ_SLIDER;
+    snprintf(v.text, sizeof v.text, "%d%%", (int)lroundf(volume_now() * 100));
+    break;
+  case H_SHUFFLE: v = (AzValue){.kind = AZ_SWITCH, .on = shuffle}; break;
+  case H_REPEAT: v = (AzValue){.kind = AZ_SWITCH, .on = repeat}; break;
+  case H_LYRICS: v = (AzValue){.kind = AZ_SWITCH, .on = beside_open() && beside_mode() == PLAYER_LYRICS}; break;
+  case H_QUEUE: v = (AzValue){.kind = AZ_SWITCH, .on = beside_open() && beside_mode() == PLAYER_QUEUE}; break;
+  case H_SAVE: v = (AzValue){.kind = AZ_SWITCH, .on = f && f->page && f->page->saved}; break;
+  default:
+    if (what == AZ_MENU) v = az_menu_value(n);
+  }
+  return v;
+}
+static void nudge(int what, int n, int by) {
+  (void)n;
+  if (!core) return;
+  if (what == H_VOLUME) volume_nudge(by / 16.f);
+  if (what == H_SCRUB) stream_seek(core, (uint32_t)(fmaxf(song_at() + by * 15, 0) * 1000));
+}
+
 // ---- from outside
 
 AzApp ui_open(StreamCore *c, UiHost h, bool wide) {
@@ -725,7 +901,7 @@ AzApp ui_open(StreamCore *c, UiHost h, bool wide) {
   host = h;
   on.wide = wide;
   az_on_text = typed;
-  return (AzApp){.forgot = covers_forget, .step = step, .draw = draw, .touch = touch, .pinch = pinch, .wheel = wheel, .pointer = pointer, .secondary = secondary, .key = key, .sway = sway};
+  return (AzApp){.press = press, .value = value, .nudge = nudge, .forgot = covers_forget, .step = step, .draw = draw, .touch = touch, .pinch = pinch, .wheel = wheel, .pointer = pointer, .secondary = secondary, .key = key, .sway = sway};
 }
 // The library is closed: nothing of it is held or shown any more, and nothing is drawn until there is another.
 void ui_close(void) {
@@ -771,6 +947,7 @@ bool ui_back(void) {
   if (!core) return false;
   return key(27, false);
 }
+int ui_is_beside(void) { return beside_open() ? beside_mode() == PLAYER_LYRICS ? 1 : 2 : 0; }
 void ui_beside(int mode) {
   if (core) beside_choose((PlayerMode)mode);
 }

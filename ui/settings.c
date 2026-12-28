@@ -229,6 +229,7 @@ static void make(const char *p) {
   stream_release(folders);
 }
 
+static void did(const char *page, const char *row, bool on_, const char *text);
 static void opened(const char *p) {
   for (int i = 0; i < open_n; i++)
     if (!strcmp(open_pages[i], p)) {
@@ -346,6 +347,8 @@ void settings_typed(const char *id, const char *text, bool done) {
       while (*text == ' ') text++;
       snprintf(all[i].to, all[i].n, "%s", text);
     }
+  if (done && az_returned && !strcmp(id, "name") && *name) return did("name", "name.done", true, "");
+  if (done && az_returned && !strcmp(id, "link") && *link) return did("import", "bring", true, "");
   if (done && !strcmp(id, "client")) stream_set_spotify_client(core, client);
   dirty = true;
 }

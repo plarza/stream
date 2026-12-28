@@ -10,6 +10,7 @@ typedef struct {
   Spring in;
   Held held;
   Scroll scroll;
+  int chosen;                                                 // of what is under its songs, by the arrow keys: and one more than it
 } Page;
 static Page pages[DEEP];
 static int deep;
@@ -471,7 +472,7 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   if (saves && !artist) PUT(p->saved ? AZ_CHECK : AZ_PLUS, H_SAVE, p->saved ? "In your library" : "Add to library", p->saved);
   bool finds = !album && !artist && !show;
   if (finds) PUT(AZ_SEARCH, H_FIND, "Find", *f->find != 0);
-  if (p && (on.wide || !finds || !saves)) {
+  if (p && (on.wide ? n < 5 || text_width() > 330 : !finds || !saves)) {   // it is in the menu too, where there is no room
     bool pinned = stream_is_pinned(core, f->id);
     PUT(pinned ? AZ_PIN : AZ_PINS, H_PIN, pinned ? "Unpin" : "Pin", pinned);
   }
@@ -490,6 +491,11 @@ void head_actions(Feed *f, float x, float y, float alpha) {
     room_ -= wide + 10;
   }
   float step = fminf(46, (room_ - 14) / fmaxf(n - 1, 1) - 1);
+  while (n > 1 && step < 30) {                                // what there is no room for is in the menu
+    all[n - 2] = all[n - 1];
+    n--;
+    step = fminf(46, (room_ - 14) / fmaxf(n - 1, 1) - 1);
+  }
   x += 30;
   for (int i = 0; i < n; i++) button_in(fminf(44, step), all[i].icon, x + i * step, y, 17, fade(WHITE, (all[i].lit ? 1 : .66f) * alpha), all[i].what, all[i].name);
 }
@@ -572,9 +578,9 @@ static void draw_releases(const Page *p, float x, float y0, float alpha) {
   for (int i = first; i < n; i++) {
     float cx = x + size / 2 + i % c * (size + 16), cy = y0 + top_ + i / c * step + size / 2;
     if (cy - size / 2 > on.h) break;
-    bool lit = over((Rect){cx - size / 2, cy - size / 2, size, size});
+    bool lit = over((Rect){cx - size / 2, cy - size / 2, size, size}) || i == p->chosen - 1;
     float back = hand(H_RELEASE, i) * (on.wide ? 30 : 84) + (lit && on.wide ? -20 : 0);
-    Pose q = {.at = {cx - on.w / 2, on.h / 2 - cy, -back}, .yaw = lit ? clampf((on.px - cx) / size, -.5f, .5f) * .4f : 0, .pitch = lit ? clampf((on.py - cy) / size, -.5f, .5f) * .4f : 0};
+    Pose q = {.at = {cx - on.w / 2, on.h / 2 - cy, -back}, .yaw = lit && on.px >= 0 ? clampf((on.px - cx) / size, -.5f, .5f) * .4f : 0, .pitch = lit && on.px >= 0 ? clampf((on.py - cy) / size, -.5f, .5f) * .4f : 0};
     if (release(p, i)->kind != STREAM_ARTIST) stand(release(p, i), q, size, 1);
   }
   az_scene_end();
@@ -590,7 +596,7 @@ static void draw_releases(const Page *p, float x, float y0, float alpha) {
     float left = x + i % c * (size + 16), y = y0 + top_ + i / c * step + size;
     if (y - size > on.h) break;
     const StreamItem *it = release(p, i);
-    az_text(left, y + 22, it->title, within(type(15, 560, .95f * alpha), size));
+    az_text(left, y + 22, it->title, within(type(15, i == p->chosen - 1 ? 720 : 560, .95f * alpha), size));
     az_text(left, y + 39, it->subtitle, within(type(13, 430, .48f * alpha), size));
     if (alpha > .9f) az_hot((Rect){left, y - size, size, step - 10}, H_RELEASE, i, kept(it->title));
   }
@@ -663,7 +669,10 @@ void page_draw(int i) {
   az_hot((Rect){0, 0, on.w, on.h}, H_NONE, 0, NULL);
   Cover c = cover(it.art, 0);
   float deep_ = on.wide ? on.h : cover_top(p) + cover_size(p) * 1.75f;
-  if (c.layer >= 0 && up > -deep_) az_wash((Rect){0, on.wide ? 0 : fminf(up, 0), on.w, deep_ + (on.wide ? 0 : fmaxf(up, 0))}, c.layer, c.color, .5f, fade(RGB(0x787878), dark * c.in), 1, NULL);
+  // The lighter the cover the darker its colours are laid, for the words on them.
+  float bright = .2126f * c.color.r + .7152f * c.color.g + .0722f * c.color.b, tone = .47f - .24f * ease(bright, .35f, .95f);
+  Color tint = {tone, tone, tone, dark * c.in};
+  if (c.layer >= 0 && up > -deep_) az_wash((Rect){0, on.wide ? 0 : fminf(up, 0), on.w, deep_ + (on.wide ? 0 : fmaxf(up, 0))}, c.layer, c.color, .5f, tint, 1, NULL);
 
   float foot = on.h - dock_height(), size = title_size(it.title), left = left_edge();
   float text_w = text_width(), y = cover_top(p) + cover_size(p) + 26 + size + (on.wide ? 0 : up) + slide;
@@ -721,9 +730,10 @@ void page_draw(int i) {
       if (gone > .5f) az_hot((Rect){0, 0, on.w, on.top + 40}, H_TOP, 0, "Back to the top");   // and nothing under it is touched
     }
     az_fill((Rect){on.w / 2 - 18, on.top + 4, 36, 5}, 2.5f, fade(WHITE, .34f * v * (1 - ease(p->scroll.at, 0, 24))));
-    if (p->in.to <= 0) az_hots_keep(before);                  // on its way back nothing on it is touched any more
     card_end(card, &way, ease(p->in.at, 0, .2f));
   }
+  if (p->in.to <= 0) az_hots_keep(before);                    // on its way back nothing on it is touched any more
+  else scroll_bar(1, &p->scroll, on.wide ? on.page : on.w, on.wide ? 60 : on.top + 60, on.h - dock_height() - 4, end(p));
 }
 
 void page_pill(int n) {
@@ -858,8 +868,8 @@ void page_drop(float across, float v, bool gone) {
 void page_top(void) {
   Scroll *s = page_scroll();
   if (!s) return;
-  s->at = fminf(s->at, on.h);
-  s->speed = -s->at * 3;
+  s->at = fminf(s->at, on.h * 2);
+  scroll_to(s, 0);
 }
 Scroll *page_scroll(void) { return staying() ? &staying()->scroll : NULL; }
 void page_gone(StreamId id) {
@@ -870,6 +880,7 @@ void page_gone(StreamId id) {
 bool page_is_pulled(void) { return pulled; }
 void page_wheel(AzWheel how, float dy) {
   Page *p = staying();
+  if (p) p->chosen = 0;
   if (p) scroll_wheel(&p->scroll, how, dy, end(p));
 }
 
@@ -877,20 +888,47 @@ void page_wheel(AzWheel how, float dy) {
 bool page_key(int k) {
   Page *p = staying();
   int n = p ? feed_count(p->feed) : 0;
-  if (!n || grid_only(p) || (k != 'u' && k != 'd' && k != '\n')) return false;
+  if (p && scroll_page(&p->scroll, k, on.h - dock_height() - 120, end(p))) return true;
+  if (!p || (k != 'u' && k != 'd' && k != 'l' && k != 'r' && k != '\n')) return false;
+  int records = on.wide ? releases(p) : 0, c = release_columns();
+  if (p->chosen > records) p->chosen = 0;
+  if (records && (p->chosen || !n || grid_only(p) || (k == 'd' && p->feed->picked_n && p->feed->anchor == n - 1))) {   // the records under the songs
+    int now = p->chosen - 1;
+    if (k == '\n') {
+      if (now >= 0) return page_release(now), true;
+      if (!n || grid_only(p)) return false;
+    } else {
+      int to = now < 0 ? k == 'd' || k == 'r' ? 0 : -1 : now + (k == 'd' ? c : k == 'u' ? -c : k == 'r' ? 1 : -1);
+      if (k == 'd' && now >= 0 && to >= records && now / c < (records - 1) / c) to = records - 1;
+      if (now >= 0 && to < 0 && n && !grid_only(p)) {
+        p->chosen = 0;
+        pick_only(p->feed, n - 1);
+        return true;
+      }
+      if (to < 0 || to >= records) return true;
+      p->chosen = to + 1;
+      picked_clear(p->feed);
+      float size = release_size(), y = list_top(p) + songs_height(p) + releases_top(p) + to / c * (size + 58), low = y + size + 60 + dock_height() - on.h, high = y - 80;
+      scroll_to(&p->scroll, clampf(clampf(p->scroll.at, low, fmaxf(low, high)), 0, end(p)));
+      on.px = on.py = -1;
+      return true;
+    }
+  }
+  if (!n || grid_only(p) || k == 'l' || k == 'r') return false;
   Feed *f = p->feed;
   bool any = f->picked_n && f->anchor >= 0 && f->anchor < n;
   if (k == '\n') {
-    if (any) play_row(f, f->anchor);
-    return any;
+    play_row(f, any ? f->reach : 0);                          // of a page that was just opened: from the top
+    return true;
   }
   float h = row_height(row_look(f, songs_width())), over_ = list_top(p);
-  int i = any ? f->anchor + (k == 'd' ? 1 : -1) : (int)clampf(ceilf(p->scroll.at / h), 0, n - 1);
+  int i = any ? f->reach + (k == 'd' ? 1 : -1) : (int)clampf(ceilf(p->scroll.at / h), 0, n - 1);
   if (i < 0 || i >= n) return true;
-  pick_only(f, i);
+  if (az_shift && any) pick_to(f, i);
+  else pick_only(f, i);
   float low = over_ + (i + 1) * h + 24 + dock_height() - on.h, high = over_ + i * h - list_top(p) - 8;
   float to = clampf(clampf(p->scroll.at, low, fmaxf(low, high)), 0, end(p));
-  p->scroll.speed = (to - p->scroll.at) * 2;                  // a flick that comes to rest there
+  scroll_to(&p->scroll, to);
   on.px = on.py = -1;
   return true;
 }

@@ -103,7 +103,7 @@ void wall_draw(float leaving) {
   int n;
   const StreamItem *all = shelf(&n);
   float back = -340 * leaving, t = columns.at - floorf(columns.at), size = place(0).size;
-  bool still = leaving < .01f;
+  bool still = leaving < .01f, touched_ = leaving < .985f;     // what is over it takes what it gets; on its way out that is nothing
   float distance = on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100;
   struct { Vec2 at; float size, light; } stickers[16];
   int new_ = 0, first = first_seen(n);
@@ -113,7 +113,7 @@ void wall_draw(float leaving) {
     if (s.y > on.h + s.size * 1.6f) break;
     Rect about = {s.x - s.size / 2 - 4, s.y - s.size / 2 - 4, s.size + 8, s.size + 8};
     if (page_is_out(all[i].id)) {                             // it is with its page; touched on its way back, it turns round
-      if (still) az_hot(about, H_ITEM, i, kept(all[i].title));
+      if (touched_) az_hot(about, H_ITEM, i, kept(all[i].title));
       continue;
     }
     if (s.y < -s.size * 1.6f) continue;
@@ -124,7 +124,7 @@ void wall_draw(float leaving) {
     float light = (1 - (on.wide ? .30f : .62f) * away_at(s.y)) * (i == pressed_at ? 1 - .30f * press.at : 1);
     int front = all[i].kind == STREAM_ARTIST ? -1 : stand(all + i, stands(i, s, back, t), s.size, light).front;
     if (front >= 0 && new_ < 16 && shelf_is_new(i)) stickers[new_++] = (typeof(*stickers)){seen_at(front, s.size * .345f, s.size * .345f, distance), s.size, light};
-    if (still) az_hot(about, H_ITEM, i, kept(all[i].title));
+    if (touched_) az_hot(about, H_ITEM, i, kept(all[i].title));
   }
   az_scene_end();
   float here = 1 - ease(leaving, .05f, .9f);
@@ -144,7 +144,7 @@ void wall_draw(float leaving) {
       float up = raised[i];
       if (up < .02f) continue;
       Spot s = wall_spot(i);
-      float y = s.y + s.size / 2 + 25;
+      float y = s.y + s.size / 2 + 25 + fmaxf(0, s.size - 240) * .05f;
       char line[256];
       snprintf(line, sizeof line, *all[i].subtitle && strcmp(all[i].subtitle, "Unknown Artist") ? "%s  ·  %s" : "%s", all[i].title, all[i].subtitle);
       az_text(s.x, y + 2 * (1 - up), line, within(in_middle(type(13.5f, 540, .92f * up)), s.size + 12));
@@ -165,6 +165,7 @@ void wall_draw(float leaving) {
     az_text(on.w / 2, y, all[i].title, within(in_middle(display(20, a)), on.w - 60));
     az_text(on.w / 2, y + 21, all[i].subtitle, within(in_middle(type(14, 450, .55f * a)), on.w - 60));
   }
+  if (leaving < .5f) scroll_bar(0, &scroll, on.page, head_height() + 4, on.h - dock_height() - 4, end());
 }
 
 static int nearest(float x, float y) {
@@ -258,12 +259,12 @@ void wall_wheel(AzWheel how, float dy) {
   scroll_wheel(&scroll, how, dy, end());
 }
 void wall_top(void) {
-  scroll.speed = 0;
-  scroll.at = fminf(scroll.at, on.h);
-  scroll.speed = -scroll.at * 4;
+  scroll.at = fminf(scroll.at, on.h * 2);
+  scroll_to(&scroll, 0);
 }
 
 bool wall_key(int k) {
+  if (scroll_page(&scroll, k, on.h - dock_height() - head_height(), end())) return true;
   int n, c = (int)lroundf(columns.to);
   const StreamItem *all = shelf(&n);
   if (!n) return false;
@@ -281,7 +282,7 @@ bool wall_key(int k) {
   Spot s = place(chosen);
   float top = s.y - s.size / 2 - head_height() - 24, low = s.y + s.size / 2 + 48 + dock_height() - on.h;
   float to = clampf(clampf(scroll.at, low, fmaxf(low, top)), 0, end());
-  scroll.speed = (to - scroll.at) * 2;                        // a flick that comes to rest there
+  scroll_to(&scroll, to);
   on.px = on.py = -1;
   return true;
 }

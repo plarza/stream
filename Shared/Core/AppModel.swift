@@ -240,6 +240,12 @@ final class AppModel {
     }
 
     func next() { if let core { stream_next(core) } }
+    /// Shuffle or repeat, on or off.
+    func `switch`(shuffle: Bool) {
+        guard let core, let p = stream_player(core) else { return }
+        if shuffle { stream_set_shuffle(core, !p.pointee.shuffle) } else { stream_set_repeat(core, !p.pointee.repeat) }
+        stream_release(p)
+    }
     func previous() { if let core { stream_previous(core) } }
 
     /// Play with nothing on: goes on with what was played last.

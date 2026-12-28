@@ -81,6 +81,8 @@ static void louder(float v, bool keep) {
   if (keep) host.wish(UI_VOLUME, text);
 }
 void volume_set(float x, AzHot h) { louder((x - h.r.x - 10) / fmaxf(h.r.w - 20, 1), true); }
+float volume_now(void) { return volume; }
+void volume_nudge(float by) { louder(volume + by, true); }
 void volume_mute(void) {
   if (volume > 0) before_mute = volume;
   louder(volume > 0 ? 0 : before_mute, true);
@@ -121,6 +123,7 @@ void dock_draw(float away) {
   }
   float y = on.h - h + (h + 40) * away, row = on.wide ? 76 : 70, m = y + row / 2 + 1;
   Rect all = {0, y, on.w, h + 40};
+  if (on.wide) az_at_once = away < .05f ? (Rect){0, y, on.w, h} : (Rect){};
   az_behind(all);
   az_glass((Rect){-80, y, on.w + 160, h + 120}, 0, (Glass){.kind = GLASS_DARK});
   az_fill(all, 0, fade(RGB(0x060607), .74f));
@@ -143,7 +146,7 @@ void dock_draw(float away) {
   }
 
   float s = on.wide ? 50 : 48, left = on.wide ? 20 : 14;
-  float x = left + s + 14, w = on.wide ? fminf(on.w * .26f, 380) : on.w - x - 118;
+  float x = left + s + 14, w = on.wide ? fminf(fminf(on.w * .26f, 380), on.w / 2 - 116 - 22 - 46 - x) : on.w - x - 118;
   // On a phone the song can be pulled aside, and the next one or the one before comes along.
   float pulled = on.wide ? 0 : player_pulled(), go = on.w - 118;
   if (!on.wide) az_clip((Rect){0, y, go, h});

@@ -489,6 +489,41 @@ static void flows(void) {
   drag(200, 200, 0, 300, true), film(@"t-settings-back", T, EACH), run(1), look();
 }
 
+static void window_ways(void) {                               // what only a window has
+  screen(true, 1280, 800, 2);
+  fake_play(9, 2, 63000);
+  look(), run(1), look();
+  ui_show(playlist(1)), run(1), ui_beside(2), run(1), look();
+  int n;
+  const AzHot *all = az_hots(&n);
+  AzRect r = {};
+  for (int i = 0; i < n; i++)
+    if (all[i].what == 5 && all[i].n == 2) r = all[i].r;      // H_ROW
+  app.touch(AZ_TOUCH, r.x + 200, r.y + 20, now);
+  for (int i = 1; i <= 10; i++) run(.02), app.touch(AZ_MOVE, r.x + 200 + i * 2, r.y + 20 + i * 9, now), look();
+  save(@"y1-moved");
+  for (int i = 1; i <= 10; i++) run(.02), app.touch(AZ_MOVE, r.x + 220 + (1100 - r.x - 220) * i / 10, r.y + 110, now), look();
+  save(@"y2-to-queue");
+  app.touch(AZ_GONE, 1100, 300, now), run(1);
+  ui_beside(2), run(1), look();
+  app.wheel(AZ_FINGERS, 0, 500, 900, 400), run(.05), app.wheel(AZ_LIFTED, 0, 0, 900, 400), run(.05), look();
+  save(@"y3-bar");
+  app.pointer(640 - 116, 800 - 38), run(.2), look(), run(.8), look();
+  save(@"y4-tip");
+  app.secondary(900, 300), run(.6), look();
+  save(@"y5-menu");
+  app.key(27, false), run(.5), app.key(27, false), run(1), look();
+  ui_search("ty"), run(1), look();
+  app.wheel(AZ_FINGERS, 0, 60, 640, 400), app.wheel(AZ_LIFTED, 0, 0, 640, 400), run(.3), look();
+  save(@"y6-filters");
+  app.key(27, false), app.key(27, false), run(1), look();
+  screen(true, 900, 600, 2);
+  fake_play(12, 3, 63000);
+  ui_show(&(StreamItem){.id = stream_id("spotify:artist:Tyler, The Creator"), .kind = STREAM_ARTIST, .source = STREAM_SPOTIFY, .title = "Tyler, The Creator", .subtitle = "Artist", .art = ""}), run(1.5), look();
+  save(@"y7-small");
+  app.key(27, false), run(1), ui_show(playlist(3)), run(1.5), look();
+  save(@"y8-small-list");
+}
 static void window_flows(void) {
   enum { EACH = 8 };
   const double T = 1 / 20.0;
@@ -1457,7 +1492,151 @@ static void nothing_moves_nothing_is_drawn(void) {
   stream_toggle(NULL);
 }
 
+// ---- a window, with a mouse and keys
+
+static void window_(void) { anew(true, 1280, 800), go(.5); }
+static void click(float x, float y, int n) {
+  app.pointer(x, y), run(.02), frame();
+  az_clicks = n;
+  app.touch(AZ_TOUCH, x, y, now), run(.03), app.touch(AZ_UP, x, y, now + .03);
+  az_clicks = 0;
+}
+static void two_clicks_mean_one(void) {
+  window_();
+  see(11), go(1);
+  AzRect r = nth(H_ROW, 3).r;
+  *fake_did = 0;
+  click(r.x + 200, r.y + 20, 1), run(.1);
+  char once[256];
+  snprintf(once, sizeof once, "%s", fake_did);
+  click(r.x + 200, r.y + 20, 2), go(.3);
+  SO(*once && !strcmp(once, fake_did));
+  page_back(), go(1);
+  *fake_did = 0;
+  click(760, 420, 1), run(.12), click(760, 420, 2), go(1);
+  SO(page_is_open() && !*fake_did);
+}
+static void a_click_is_where_it_ends(void) {
+  window_();
+  AzRect c = named("IGOR")->r;
+  app.touch(AZ_TOUCH, c.x + 60, c.y + 60, now), go(.8), app.touch(AZ_MOVE, c.x + 80, c.y + 70, now), app.touch(AZ_UP, c.x + 80, c.y + 70, now), go(1);
+  SO(page_is_open() && !choices_open());                      // held long, and not quite still
+  page_back(), run(.05);
+  click(c.x + 60, c.y + 60, 1), go(1);                        // and the wall answers while the page goes
+  SO(page_is_open());
+}
+static void a_song_is_dragged_to_its_place_and_to_the_queue(void) {
+  window_();
+  see(11), go(1);
+  AzRect r = nth(H_ROW, 2).r;
+  *fake_did = 0;
+  app.touch(AZ_TOUCH, r.x + 200, r.y + 20, now), moves(r.x + 200, r.y + 20, 0, 10, 13), go(.1), app.touch(AZ_UP, r.x + 200, r.y + 150, now), go(.4);
+  SO(strstr(fake_did, "move") && !strstr(fake_did, "play"));
+  ui_beside(2), go(1);
+  r = nth(H_ROW, 2).r;
+  *fake_did = 0;
+  float to = 1280 - 100;
+  app.touch(AZ_TOUCH, r.x + 200, r.y + 20, now), moves(r.x + 200, r.y + 20, (to - r.x - 200) / 20, 6, 20), app.touch(AZ_UP, to, r.y + 140, now), go(.4);
+  SO(strstr(fake_did, "later") && !strstr(fake_did, "move"));
+  page_back(), ui_beside(2), go(1);
+}
+static void the_keys_reach_everything(void) {
+  window_();
+  see(11), go(1);
+  *fake_did = 0;
+  app.key('\n', false), go(.3);
+  SO(*fake_did);                                              // a page just opened plays from its top
+  app.key('N', false), go(.6);
+  SO(page_scroll()->at > 200);
+  app.key('E', false), go(.6);
+  float end_ = page_scroll()->at;
+  app.key('H', false), go(.6);
+  SO(end_ > 400 && page_scroll()->at < 2);
+  app.key('d', false), app.key('d', false);
+  az_shift = true;
+  app.key('d', false), app.key('d', false);
+  az_shift = false;
+  SO(page_keyed()->picked_n == 3);
+  AzRect r = nth(H_ROW, 1).r;
+  app.secondary(r.x + 200, r.y + 10), go(.5);
+  SO(choices_open());
+  *fake_did = 0;
+  app.key('d', false), app.key('\n', false), go(.4);
+  SO(!choices_open() && strstr(fake_did, "next"));
+  ui_settings(""), go(1);
+  app.key('d', false), app.key('d', false), app.key('\n', false), go(1);
+  frame();
+  SO(named("Spotify") != NULL);
+  app.key(27, false), go(1);
+  ui_search("ty"), go(1);
+  int k = 0;
+  while (search_item(k) && search_item(k)->kind != STREAM_ARTIST) k++;
+  search_open(k), go(1);
+  for (int i = 0; i < 12; i++) app.key('d', false), go(.1);
+  *fake_did = 0;
+  int deep_ = pages_open();
+  app.key('\n', false), go(1);
+  SO(pages_open() == deep_ + 1);                              // past the songs are the records
+}
+static void nothing_lights_up_under_a_menu(void) {
+  window_();
+  see(11), go(1);
+  AzRect r = nth(H_ROW, 1).r, q = nth(H_ROW, 9).r;
+  app.secondary(r.x + 40, r.y + 10), go(.5);
+  app.pointer(q.x + q.w - 60, q.y + 20), go(.3);
+  frame();
+  int n;
+  bool more = false;
+  const AzHot *all = az_hots(&n);
+  for (int i = 0; i < n; i++) more |= all[i].what == H_ROW_MORE;
+  SO(!more);
+  app.secondary(q.x + q.w - 200, q.y + 20), go(.5);
+  SO(choices_open());                                         // it goes there
+  app.key(27, false), go(.5);
+}
+static void a_screen_reader_does_what_it_says(void) {
+  window_();
+  *fake_did = 0;
+  app.press(H_BAR, 0), go(1);
+  SO(player_is_open() && !*fake_did);
+  app.key(27, false), go(1);
+  SO(app.value(H_SCRUB, 0).kind == AZ_SLIDER && strstr(app.value(H_SCRUB, 0).text, " of ") && app.value(H_SHUFFLE, 0).kind == AZ_SWITCH);
+  app.nudge(H_SCRUB, 0, 1);
+  SO(strstr(fake_did, "seek"));
+  ui_settings(""), go(1), frame();
+  int n, from = az_hots_above(1280, 800);
+  const AzHot *all = az_hots(&n);
+  for (int i = from; i < n; i++) SO(all[i].what >= AZ_MENU);
+  app.key(27, false), go(1);
+}
+static void return_makes_the_playlist(void) {
+  window_();
+  ui_new_playlist(false), go(1);
+  typed("Late"), go(.1);
+  az_text_done(), go(1);
+  SO(!az_menu_is_open());
+}
+static void the_end_of_a_list_gives_way(void) {
+  window_();
+  see(11), go(1);
+  for (int i = 0; i < 10; i++) app.wheel(AZ_FINGERS, 0, -30, 900, 400), run(1 / 60.0);
+  SO(page_scroll()->at < -20);
+  app.wheel(AZ_LIFTED, 0, 0, 900, 400), go(1);
+  SO(fabsf(page_scroll()->at) < 1);
+  for (int i = 0; i < 10; i++) app.wheel(AZ_FINGERS, -12, 0, 900, 400), run(1 / 60.0);   // two fingers to the right
+  app.wheel(AZ_LIFTED, 0, 0, 900, 400), go(1);
+  SO(!page_is_open());
+}
+
 static int check(void) {
+  two_clicks_mean_one();
+  a_click_is_where_it_ends();
+  a_song_is_dragged_to_its_place_and_to_the_queue();
+  the_keys_reach_everything();
+  nothing_lights_up_under_a_menu();
+  a_screen_reader_does_what_it_says();
+  return_makes_the_playlist();
+  the_end_of_a_list_gives_way();
   a_finger_that_rests_throws_nothing();
   what_goes_away_is_gone_for_the_finger();
   a_touch_that_is_taken_away_lets_go_of_nothing();
@@ -1607,6 +1786,9 @@ int main(int argc, char **argv) {
     } else if (argc > 2 && !strcmp(argv[1], "window-flows")) {
       out = @(argv[2]);
       window_flows();
+    } else if (argc > 2 && !strcmp(argv[1], "window-ways")) {
+      out = @(argv[2]);
+      window_ways();
     } else if (argc > 2 && !strcmp(argv[1], "shots")) {
       out = @(argv[2]);
       shots();

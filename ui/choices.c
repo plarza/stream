@@ -26,7 +26,7 @@ static float at_x, at_y;
 static int under = -1;                                       // the finger that asked for them is on it
 static Spring high;
 
-static const float HIGH = 50;
+#define HIGH (on.wide ? 34.f : 50.f)
 
 bool choices_open(void) { return in_.to > 0; }
 void choices_close(void) { in_.to = 0; }
@@ -61,6 +61,7 @@ static void begin(const StreamItem *it) {
   many_n = 0;
   list = (Scroll){};
   in_.to = 1;
+  under = -1;
   at_x = on.px;
   at_y = on.py;
 }
@@ -324,10 +325,24 @@ const char *choices_subject(void) { return title; }
 
 // ---- drawing
 
-static float head(void) { return *art ? 76 : 50; }
+static float head(void) { return *art ? 76 : on.wide ? 44 : 50; }
 static float all_of_it(void) { return fminf(head() + count * HIGH + 10, on.h * .72f); }
 static float tall(void) { return on.wide || high.at <= 0 ? all_of_it() : high.at; }   // another list is another height: it grows into it
 static float end(void) { return fmaxf(0, head() + count * HIGH + 10 - all_of_it()); }
+bool choices_key(int key) {
+  if (key == '\n' && under >= 0) {
+    int n = under;
+    under = -1;
+    choices_pick(n);
+    return true;
+  }
+  if (key != 'd' && key != 'u') return false;
+  under = under < 0 ? key == 'd' ? 0 : count - 1 : (int)clampf(under + (key == 'd' ? 1 : -1), 0, count - 1);
+  float y = under * HIGH, view = tall() - head() - 10;
+  list.at = clampf(list.at, fmaxf(0, y + HIGH - view), y);
+  list.speed = 0;
+  return true;
+}
 int choices_under(int n) {
   int was = under;
   under = n;
@@ -365,8 +380,8 @@ void choices_draw(void) {
     float in = i == under ? 1 : hand(H_CHOICE, i);
     if (in > 0) az_fill(r, 12, fade(WHITE, .13f * a * in));
     else if (over(r)) az_fill(r, 12, fade(WHITE, .08f * a));
-    az_icon(c->icon, x + 34, m, 16, fade(ink, (c->ticked || c->what != DO_SORTED ? .9f : .3f) * a));
-    az_text(x + 62, m + 5.5f, c->title, within((TextStyle){.size = 16, .weight = c->ticked ? 640 : 500, .color = fade(ink, a)}, w - 80));
+    az_icon(c->icon, x + 34, m, on.wide ? 14 : 16, fade(ink, (c->ticked || c->what != DO_SORTED ? .9f : .3f) * a));
+    az_text(x + 62, m + 5.5f, c->title, within((TextStyle){.size = on.wide ? 14.5f : 16, .weight = c->ticked ? 640 : 500, .color = fade(ink, a)}, w - 80));
     if (live) az_hot(r, H_CHOICE, i, c->title);
   }
   az_unclip();

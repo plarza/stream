@@ -123,6 +123,13 @@ If the connection to Spotify's servers drops (sleep, a network change, the phone
 background), the song playing picks up where it got to on a new session, and the next time the
 app comes back a dead session is replaced rather than kept.
 
+## In the window
+
+- A click counts where it is let go of; two mean one. Songs are dragged to another place in a playlist of yours, into the open queue, or (records too)
+  onto a playlist on the wall; music folders come in from the Finder.
+- Everything can be reached by the keys: arrows, with ⇧ to pick, Return, Page Up and Down, Home, End, Esc back, any letter to search; menus and settings too.
+  Two fingers to the right, or the thumb's button, go back. VoiceOver is told what is on, how far and how loud.
+
 ## New releases
 
 **Follow** on an artist's page follows them on Spotify. What they brought out in the last 32 days stands at the front of the wall after

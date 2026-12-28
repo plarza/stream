@@ -55,6 +55,11 @@ final class Stage {
             view = v
             #if os(macOS)
             v.zoom = zoom
+            v.dropped = { folders in
+                let paths = (folders ?? []).map(\.path)
+                MainActor.assumeIsolated { AppModel.shared.addMusicFolders(paths) }
+                return true
+            }
             #endif
             host.fill(with: v)
         }
@@ -312,6 +317,16 @@ final class Stage {
         zoom = by == 0 ? 1 : Self.steps[min(max(i + by, 0), Self.steps.count - 1)]
         if !AppModel.isTesting { UserDefaults.standard.set(zoom, forKey: "zoom") }
         view?.zoom = zoom
+        fit()
+    }
+    /// Zoomed in there is less room, and the smallest window is larger.
+    func fit() {
+        guard let window = view?.window else { return }
+        let room = window.screen.map { window.contentRect(forFrameRect: $0.visibleFrame).size } ?? CGSize(width: 1280, height: 800)
+        let least = CGSize(width: min(900 * max(zoom, 1), room.width), height: min(600 * max(zoom, 1), room.height)), now = window.contentLayoutRect.size
+        window.contentMinSize = least
+        let size = window.contentView?.frame.size ?? now
+        if size.width < least.width || size.height < least.height { window.setContentSize(CGSize(width: max(size.width, least.width), height: max(size.height, least.height))) }
     }
 
     private func pick(several: Bool, _ then: @escaping ([String]) -> Void) {

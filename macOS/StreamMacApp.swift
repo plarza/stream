@@ -41,6 +41,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
             window.setFrameUsingName("main")
             window.setFrameAutosaveName("main")
         }
+        Stage.shared.fit()
         az_tell("window")
         followTrouble()
         if AppModel.isTesting { window.orderFront(nil) } else { window.makeKeyAndOrderFront(nil) }
@@ -194,7 +195,22 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         return i
     }
     private let play = NSMenuItem()
-    func menuNeedsUpdate(_ menu: NSMenu) { play.title = model.player.isPlaying ? "Pause" : "Play" }
+    private var shuffle: NSMenuItem?, again: NSMenuItem?, lyrics: NSMenuItem?, queue: NSMenuItem?
+    private var ofWhatPlays: Set<Int> = []
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        play.title = model.player.isPlaying ? "Pause" : "Play"
+        guard let core = model.core, let p = stream_player(core) else { return }
+        shuffle?.state = p.pointee.shuffle ? .on : .off
+        again?.state = p.pointee.repeat ? .on : .off
+        stream_release(p)
+        az_lock()
+        let beside = ui_is_beside()
+        az_unlock()
+        lyrics?.state = beside == 1 ? .on : .off
+        queue?.state = beside == 2 ? .on : .off
+    }
+    /// With nothing playing there is nothing to skip.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { !ofWhatPlays.contains(item.tag) || item.action != #selector(chosen) || model.player.id != 0 }
 
     private func menu() -> NSMenu {
         let stage = Stage.shared, model = model, bar = NSMenu(), up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
@@ -203,11 +219,15 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         let toggle = item("Play") { model.toggle() }
         (play.title, play.action, play.target, play.tag) = (toggle.title, toggle.action, toggle.target, toggle.tag)
         let playback = submenu("Playback", [
-            play, item("Next", right) { model.next() }, item("Previous", left) { model.previous() },
+            play, item("Next", right) { model.next() }, item("Previous", left) { model.previous() }, .separator(),
+            item("Shuffle", "s", [.command, .option]) { model.switch(shuffle: true) }, item("Repeat", "r", [.command, .option]) { model.switch(shuffle: false) }, .separator(),
             item("Louder", up) { model.louder(0.0625) }, item("Quieter", down) { model.louder(-0.0625) }, .separator(),
             item("Now Playing", "p", [.command, .shift]) { stage.tell { ui_player(0) } }, item("Lyrics", "l") { stage.tell { ui_beside(1) } }, item("Queue", "u") { stage.tell { ui_beside(2) } },
         ])
         playback.submenu?.delegate = self
+        let named = Dictionary(uniqueKeysWithValues: (playback.submenu?.items ?? []).map { ($0.title, $0) }.filter { !$0.0.isEmpty })
+        (shuffle, again, lyrics, queue) = (named["Shuffle"], named["Repeat"], named["Lyrics"], named["Queue"])
+        ofWhatPlays = Set(["Play", "Next", "Previous", "Shuffle", "Repeat", "Now Playing"].compactMap { named[$0]?.tag })
         bar.items = [
             submenu("Stream", [
                 its("About Stream", "orderFrontStandardAboutPanel:"), .separator(), item("Settings…", ",") { stage.tell { ui_settings("") } }, .separator(), services, .separator(),

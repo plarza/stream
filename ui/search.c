@@ -405,6 +405,7 @@ void search_draw(float leaving) {
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, ease(in_.at, 0, .6f)));
   az_hot((Rect){0, 0, on.w, on.h}, H_AWAY, 0, NULL);
   draw_rows(ease(a, .2f, 1));
+  if (search_on()) scroll_bar(2, &list, on.page, list_top() + 4, on.h - dock_height() - 4, end());
 }
 
 void search_chips_draw(float leaving) { draw_chips(ease(clampf(in_.at, 0, 1) * (1 - leaving), .3f, 1)); }
@@ -416,7 +417,7 @@ float head_height(void) { return on.wide ? 62 : on.top + 58; }
 void head_draw(float alpha) {
   if (alpha <= 0) return;
   float h = on.wide ? 34 : 44, y = on.wide ? 12 : on.top + 4, open = clampf(in_.at, 0, 1);
-  float w = on.wide ? mix(300, 520, open) : on.w - 32 - h - 10;
+  float w = on.wide ? fminf(mix(300, 520, open), on.page - 188) : on.w - 32 - h - 10;
   Rect r = {on.wide ? on.page / 2 - w / 2 : 16, y, w, h};
   bool typing = az_typing_is("search");
   az_panel(r, h / 2, alpha);
@@ -497,6 +498,7 @@ void search_forget(int n) {
 }
 bool search_key(int key) {
   int n = count();
+  if (scroll_page(&list, key, on.h - list_top() - dock_height() - ROW, end())) return true;
   if (key == 'd' || key == 'u') {
     keyed = (int)clampf(keyed + (key == 'd' ? 1 : -1), -1, n - 1);
     float y = keyed < 0 ? 0 : row_y(keyed), view = on.h - list_top() - dock_height() - ROW;

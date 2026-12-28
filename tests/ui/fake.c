@@ -400,7 +400,7 @@ const StreamDownloads *stream_downloads(const StreamCore *c) {
 }
 StreamSource stream_source_of(StreamId id) { return STREAM_SPOTIFY; }
 StreamTicket stream_play_next(StreamCore *c, StreamList l, StreamDone d, void *x) { fake_note("next"); return 1; }
-ANSWERS(stream_play_later, StreamCore *c, StreamList l)
+StreamTicket stream_play_later(StreamCore *c, StreamList l, StreamDone d, void *x) { fake_note("later"); return 1; }
 StreamTicket stream_add_songs(StreamCore *c, StreamId p, StreamList l, StreamDone d, void *x) { fake_note("add"); return 1; }
 ANSWERS(stream_create_playlist, StreamCore *c, const char *n, uint32_t k, const StreamList *l)
 ANSWERS(stream_import_link, StreamCore *c, const char *n, uint32_t k)
@@ -410,7 +410,7 @@ ANSWERS(stream_refresh_library, StreamCore *c, bool force)
 ANSWERS(stream_set_saved, StreamCore *c, StreamId id, bool on)
 ANSWERS(stream_spotify_sign_in, StreamCore *c)
 ANSWERS(stream_lastfm_sign_in, StreamCore *c)
-void stream_move_song(StreamCore *c, StreamId p, StreamId k, StreamId b) { fake_moved = k, fake_before = b; }
+void stream_move_song(StreamCore *c, StreamId p, StreamId k, StreamId b) { fake_moved = k, fake_before = b, fake_note("move"); }
 void stream_rename_playlist(StreamCore *c, StreamId p, const char *n) {}
 void stream_delete_playlist(StreamCore *c, StreamId p) {}
 StreamTicket stream_undo(StreamCore *c, StreamDone done, void *x) { return (void)c, done(x, &(StreamAnswer){.message = "", .text = "1 song is back"}), 1; }

@@ -261,15 +261,22 @@ static void pick(Feed *f, int i, bool on_) {
   f->picked_n += on_ - f->picked[i];
   f->picked[i] = on_;
 }
+void pick_to(Feed *f, int i) {                                // from where the pick began
+  int from = f->anchor < 0 ? i : f->anchor;
+  picked_clear(f);
+  for (int k = from < i ? from : i; k <= (from < i ? i : from); k++) pick(f, k, true);
+  f->anchor = from;
+  f->reach = i;
+}
 void pick_only(Feed *f, int i) {
   picked_clear(f);
   pick(f, i, true);
-  f->anchor = i;
+  f->anchor = f->reach = i;
 }
 void press_row(Feed *f, int i) {
   if (!on.wide || podcast(f) || !(az_shift || az_command)) {
     picked_clear(f);
-    f->anchor = i;
+    f->anchor = f->reach = i;
     return play_row(f, i);
   }
   int from = f->anchor < 0 ? i : f->anchor;
@@ -436,6 +443,9 @@ static const char *guests(const char *all, const char *owner) {
 
 // A song that is carried to another place in its playlist. The others make way.
 int song_in_hand(const Feed *f) { return carried.on && carried.list == f->id && carried.n < feed_count((Feed *)f) ? carried.n : -1; }
+// Songs of a playlist of yours, in their own order, all of them.
+bool song_can_move(const Feed *f) { return f && f->page && f->page->yours && f->rows && f->sort == STREAM_OWN_ORDER && !f->reversed && !*f->find; }
+int song_goes_to(void) { return carried.on ? carried.to : -1; }
 void song_grip(Feed *f, AzPhase phase, int n, float y, float high) {
   if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = high, .scrolled = page_scroll() ? page_scroll()->at : 0, .on = true};
   carried.y = y;
@@ -472,7 +482,7 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   const StreamPlayer *p = stream_player(core);
   bool heard_ = p && p->track && p->track->id == t->id, playing = heard_ && p->status == STREAM_PLAYING;
   stream_release(p);
-  az_hot(r, H_ROW, i, t->title);
+  if (alpha > .9f) az_hot(r, H_ROW, i, t->title);
   bool picked = row_picked(f, i);
   float in = hand(H_ROW, i);
   if (picked || over(r) || in > 0) az_fill((Rect){r.x + 4, r.y + 2, r.w - 8, r.h - 4}, 12, fade(WHITE, (picked ? .14f : fmaxf(over(r) ? .06f : 0, .11f * in)) * alpha));
@@ -497,6 +507,7 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   az_unclip();
 }
 
+static bool row_lit(int i) { return !on.wide || under_mouse(H_ROW, i) || under_mouse(H_ROW_MORE, i) || under_mouse(H_ROW_NEXT, i); }
 void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook look) {
   if (look == ROW_EPISODE) return episode_row(f, i, (Rect){x, mid - row_height(look) / 2, w, row_height(look)}, alpha);
   const StreamTrack *t = feed_track(f, i);
@@ -516,12 +527,12 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
     if (i == carried.n) az_fill((Rect){x + 4, r.y, w - 8, h}, 12, (Color){.20f, .20f, .22f, alpha});
     on.moving = true;
   }
-  if (!editing) az_hot(r, H_ROW, i, t->title);
+  if (!editing && alpha > .9f) az_hot(r, H_ROW, i, t->title);
   x += swipe_draw(H_ROW, i, r);
   const StreamPlayer *p = stream_player(core);
   bool heard = p && p->track && p->track->id == t->id, playing = heard && p->status == STREAM_PLAYING;
   stream_release(p);
-  bool lit = over(r), down = pressed(H_ROW, i);
+  bool lit = row_lit(i) && over(r), down = pressed(H_ROW, i);
   float in = hand(H_ROW, i);
   if ((lit && on.wide) || down) about_to(t->id, down);
   if (row_picked(f, i)) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, h / 2, fade(WHITE, .17f * alpha));

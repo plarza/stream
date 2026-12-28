@@ -287,6 +287,7 @@ static void draw_queue(Rect r, float alpha) {
     az_hot((Rect){r.x + r.w - 34, row.y, 46, QUEUED}, H_GRIP, i, "Move");
   }
   az_unclip();
+  scroll_bar(3, &queue_, on.wide && in_.at < .5f ? on.w : r.x + r.w + 24, r.y + 4, r.y + r.h - 8, queue_end());
   stream_release(q);
 }
 

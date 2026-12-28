@@ -48,6 +48,7 @@ void ui_settings(const char *page);                                 // "" for th
 void ui_pasted(const char *text);
 void ui_volume(float volume);                                       // what was kept
 bool ui_back(void);                                                 // true if there was anywhere to go back from
+int ui_is_beside(void);                                            // which of the two it is, or 0
 void ui_beside(int mode);                                           // 1 lyrics, 2 the queue: beside the page if there is room, or away again
 void ui_refresh(void);
 void ui_player(int mode);                                           // 0 its cover, 1 lyrics, 2 the queue, -1 closed

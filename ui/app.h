@@ -30,6 +30,7 @@ typedef struct {
   float px, py;          // the mouse, or -1
   Vec2 sway;             // where the light has moved to
   bool moving;           // something said that it wants another frame
+  bool covered;          // what is drawn now lies under something else: the mouse isn't on it
 } Screen;
 extern Screen on;
 extern StreamCore *core;
@@ -89,7 +90,7 @@ int next_body(void);
 
 // ---- fingers and wheels
 enum { SHELF = 8192 };                                        // so many covers on the wall
-typedef struct { float at, speed, from; } Scroll;             // from: how far up it may stand, 0 or less
+typedef struct { float at, speed, from, to; bool goes; } Scroll;             // from: how far up it may stand, 0 or less
 bool scroll_catch(Scroll *s);                                 // a finger is on it: it stands still but for that. Gives back whether it was moving
 void scroll_let_go(bool thrown);
 void scroll_slows(float speed);                               // the finger still has it, and goes no further
@@ -98,6 +99,10 @@ void wall_pointed(void);                                      // the mouse was m
 bool scroll_step(Scroll *s, float end, float dt);
 void scroll_drag(Scroll *s, float dy, float speed, float end, float view);
 void scroll_wheel(Scroll *s, AzWheel how, float dy, float end);
+void scroll_to(Scroll *s, float to);                          // there, in a moment
+void scroll_bar(int which, Scroll *s, float x, float top, float foot, float end);   // seen while it moves; in a window it can be taken hold of
+void scroll_bar_touch(AzPhase phase, int which, float y);
+bool scroll_page(Scroll *s, int key, float view, float end);  // page up and down, home, end
 
 // ---- everything that can be touched
 enum {
@@ -106,10 +111,11 @@ enum {
   H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_BACK, H_CLOSE, H_CHOICE, H_AWAY, H_UNDO,
   H_CONNECT, H_FOLDERS, H_SONG_GRIP, H_SONG_OUT, H_DONE,
   H_ROW_NEXT, H_SEE_COVER, H_COVER_AWAY, H_PILL, H_FIND, H_FIND_END, H_BIO, H_AGAIN, H_STOP_DOWNLOADS, H_FORGET, H_FORGET_ALL, H_PROBLEM,
-  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP, H_SLEEVE, H_NEWEST,
+  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP, H_SLEEVE, H_NEWEST, H_SCROLL, H_FIELD,
 };
 bool over(Rect r);                                            // the mouse is on it
 void about_to(StreamId song, bool touched);                   // it is under the mouse, or under a finger: so that it plays at once
+bool under_mouse(int what, int n);                            // it is what a click would find
 bool pressed(int what, int n);                                // the finger is
 // ---- a phone's screens are cards. One comes out of what was touched, goes with the finger that pulls it, and goes back there; what is under it steps back.
 typedef struct { Spring x, y; float fx, fy; } Held;           // by a finger that came down at fx, fy
@@ -153,7 +159,7 @@ typedef struct Feed {
   int part;                                                   // your files: songs, albums or artists. An artist: which kind of release
   bool all;                                                   // the whole of what is said about an artist
   uint8_t *picked;                                            // in a window: the rows that are picked, for the clipboard and the menu
-  int picked_n, picked_room, anchor;
+  int picked_n, picked_room, anchor, reach;                   // reach: where a pick with shift goes to, from the anchor
 } Feed;
 Feed *feed(StreamId id);                                      // looks at it: good until the frame ends, or longer if kept
 void feed_keep(Feed *f);
@@ -175,9 +181,12 @@ void song_row(Feed *f, int i, float x, float w, float middle, float alpha, RowLo
 RowLook row_look(const Feed *f, float w);
 void play_row(Feed *f, int i);
 int song_in_hand(const Feed *f);                              // which row is carried, or -1
+bool song_can_move(const Feed *f);
+int song_goes_to(void);                                       // the place it would have now
 void song_grip(Feed *f, AzPhase phase, int n, float y, float high);
 void press_row(Feed *f, int i);                               // plays it; with shift or command it is only picked
 bool row_picked(const Feed *f, int i);
+void pick_to(Feed *f, int i);
 void pick_only(Feed *f, int i);
 StreamList picked_songs(Feed *f, int i);                      // the picked ones if `i` is among them, or it alone
 void picked_clear(Feed *f);
@@ -264,6 +273,8 @@ const StreamItem *page_release_item(int n);
 Spot page_cover_spot(void);
 const char *page_art(void);
 void page_find(void);                                         // a field for finding a song in what is open
+void tip(Rect r, const char *name);                           // what an icon is, after the mouse rested on it a while
+void tip_draw(void);
 void see_cover(const char *art, Spot from);                   // one cover, as large as it goes
 void see_cover_end(void);
 bool seeing_cover(void);
@@ -319,6 +330,8 @@ bool player_pulls(void);                                      // the finger has 
 void player_pull(AzPhase phase, float dx, float speed);       // to the side: the next song, or the one before
 void volume_set(float x, AzHot h);
 void volume_mute(void);
+void volume_nudge(float by);
+float volume_now(void);
 void player_reset(void);                                      // away at once
 void player_mode(PlayerMode mode);
 void player_choose(PlayerMode mode);                          // opens it there, or goes back to the cover if it is there already
@@ -357,6 +370,7 @@ void choices_close(void);
 void choices_pick(int n);
 void choices_drag(float dy, float speed);
 void choices_drop(float speed, bool gone);
+bool choices_key(int key);
 int choices_under(int n);                                     // the one the finger has slid to; answers the one before
 void choices_reset(void);
 Scroll *choices_scroll(void);
