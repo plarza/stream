@@ -301,6 +301,9 @@ static void draw_line(const StreamFoundLine *l, float x, float y, float room_, f
   }
 }
 
+// They come up from below, one a little behind the other, and go down with the finger that takes them away.
+static float below(int k) { return on.wide ? 0 : (1 - clampf(in_.at, 0, 1)) * (on.h * .16f + 9 * fminf(k, 12)); }
+
 static void draw_rows(float alpha) {
   float left = column_left(), w = column_width(), y0 = list_top() - list.at, h = ROW;
   int n = count(), first = n ? row_at(fmaxf(0, list.at - h)) : 0, last = n ? (int)fminf(n, row_at(on.h - y0) + 1) : 0;
@@ -309,13 +312,13 @@ static void draw_rows(float alpha) {
   for (int i = first; i < last; i++) {
     StreamItem it = *search_item(i);
     if (it.kind == STREAM_ARTIST) continue;
-    float y = y0 + row_y(i) + h / 2, size = 54;
+    float y = y0 + row_y(i) + h / 2 + below(i - first), size = 54;
     stand(&it, (Pose){.at = {left + 16 + size / 2 - on.w / 2 + (swipe.what == H_FOUND && swipe.n == i ? swipe.at : 0), on.h / 2 - y, 0}, .yaw = .30f}, size, 1);
   }
   az_scene_end();
   for (int i = first; i < last; i++) {
     StreamItem it = *search_item(i);
-    float y = y0 + row_y(i), m = y + h / 2, x = left + 88, right = left + w - 20;
+    float y = y0 + row_y(i) + below(i - first), m = y + h / 2, x = left + 88, right = left + w - 20;
     Rect r = {left + (on.wide ? -10 : 3), y + 2, w - (on.wide ? -20 : 6), h - 4};
     float in = i == keyed ? 1 : hand(H_FOUND, i);
     if (in > 0) az_fill(r, 14, fade(WHITE, .11f * alpha * in));
@@ -364,16 +367,16 @@ static void draw_rows(float alpha) {
   stream_release(p);
   if (in_history() && history)
     for (uint32_t d = 0; d < history->day_count; d++) {
-      float y = y0 + row_y((int)history->days[d].first) - DAY;
+      float y = y0 + row_y((int)history->days[d].first) - DAY + below((int)history->days[d].first - first);
       if (y < -DAY || y > on.h) continue;
       char name[64];
       day_name(name, history->days[d].day);
       az_text(left + 16, y + 30, name, display(16, alpha));
     }
   if (in_recent() && n) {
-    Rect all = {left + w - 74, y0, 60, 32};
-    az_text(left + 16, y0 + 22, "Recent searches", type(14, 600, .55f * alpha));
-    az_text(left + w - 20, y0 + 22, "Clear", at_right(type(14, 600, (over(all) ? 1 : .7f) * alpha)));
+    Rect all = {left + w - 74, y0 + below(0), 60, 32};
+    az_text(left + 16, all.y + 22, "Recent searches", type(14, 600, .55f * alpha));
+    az_text(left + w - 20, all.y + 22, "Clear", at_right(type(14, 600, (over(all) ? 1 : .7f) * alpha)));
     if (alpha > .9f) az_hot(all, H_FORGET_ALL, 0, "Clear");
   }
   const StreamResults *r = *query ? (const StreamResults *)found : NULL;
