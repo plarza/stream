@@ -88,7 +88,7 @@ int next_body(void);
 
 // ---- fingers and wheels
 enum { SHELF = 8192 };                                        // so many covers on the wall
-typedef struct { float at, speed; } Scroll;
+typedef struct { float at, speed, from; } Scroll;             // from: how far up it may stand, 0 or less
 bool scroll_catch(Scroll *s);                                 // a finger is on it: it stands still but for that. Gives back whether it was moving
 void scroll_let_go(bool thrown);
 void scroll_slows(float speed);                               // the finger still has it, and goes no further
@@ -105,7 +105,7 @@ enum {
   H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_BACK, H_CLOSE, H_CHOICE, H_AWAY, H_UNDO,
   H_CONNECT, H_FOLDERS, H_SONG_GRIP, H_SONG_OUT, H_DONE,
   H_ROW_NEXT, H_SEE_COVER, H_COVER_AWAY, H_PILL, H_FIND, H_FIND_END, H_BIO, H_AGAIN, H_STOP_DOWNLOADS, H_FORGET, H_FORGET_ALL, H_PROBLEM,
-  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP,
+  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP, H_SLEEVE,
 };
 bool over(Rect r);                                            // the mouse is on it
 void about_to(StreamId song, bool touched);                   // it is under the mouse, or under a finger: so that it plays at once
@@ -113,6 +113,7 @@ bool pressed(int what, int n);                                // the finger is
 // ---- a phone's screens are cards. One comes out of what was touched, goes with the finger that pulls it, and goes back there; what is under it steps back.
 typedef struct { Spring x, y; float fx, fy; } Held;           // by a finger that came down at fx, fy
 void held_drag(Held *h, float dx, float dy);
+void held_drift(Held *h, float dt);                            // thrown away, it goes on a little
 bool held_step(Held *h, float dt, bool finger);               // let go, it comes back
 float held_far(const Held *h);                                // 0 where it belongs, 1 as good as gone
 typedef struct { Rect cut; float round, scale, off; Vec2 move; } Card;   // off: 0 where it fills the screen
@@ -121,11 +122,12 @@ void card_shade(const Card *c, float alpha);                  // before it
 void card_end(int begun, const Card *c, float alpha);
 void steps_back(int begun, float by);                         // the end of what is under a card
 float hand(int what, int n);                                  // 0 to 1: how far it is pressed in, and out again
-typedef struct { StreamId is; char now[2][256], was[2][256]; double at; } Turning;
-typedef struct { char now[512], was[512]; double at; } Changing;
+typedef struct { StreamId is; char now[2][256], was[2][256]; double at, seen; } Turning;
+typedef struct { char now[512], was[512]; double at, seen; } Changing;
 float changes(Changing *c, const char *art);                  // the same for a picture
 float turns(Turning *t, StreamId is, const char *a, const char *b);   // 0 to 1: from the words that were to those that are
 void play_or_pause(bool playing, float x, float y, float size, Color c);
+void button_in(float wide, AzIcon icon, float x, float y, float size, Color c, int what, const char *name);   // with no more room than that
 void button(AzIcon icon, float x, float y, float size, Color c, int what, const char *name);
 extern int hot_text;                                          // room for labels that must live until the next frame
 const char *kept(const char *s);
@@ -216,7 +218,7 @@ bool shelf_is_new(int n);                                    // a release of the
 
 // ---- screens
 typedef struct { float x, y, size, yaw, pitch; } Spot;        // where a cover stands on the screen
-void wall_draw(float leaving, StreamId hole);
+void wall_draw(float leaving);
 bool wall_step(float dt);
 Spot wall_spot(int i);
 void wall_drag(float dy, float speed);
@@ -243,11 +245,12 @@ int pages_open(void);                                         // those that are 
 bool page_is_open(void);                                      // one that is there to stay
 Feed *page_keyed(void);                                       // the one that keys are for
 float page_in(int i);                                         // how far in, 0 to 1
-StreamId page_id(int i);
 Feed *page_feed(void);                                        // the top one's
 void page_drag(float dx, float dy, float x0, float y0, float speed);
 float page_over(int i);                                       // how much it is over what is under it
-void page_drop(float speed);
+void page_pull(float dx, float dy, float x0, float y0);        // it goes with the finger, wherever it is scrolled to
+void page_drop(float across, float speed, bool gone);
+bool page_is_out(StreamId id);                                // its cover is away from where it stands
 Scroll *page_scroll(void);
 void page_top(void);
 void page_gone(StreamId id);                                  // there is no such thing any more
@@ -269,7 +272,7 @@ void seen_cover_turn(float dx, float dy);
 void search_draw(float leaving);
 void search_chips_draw(float leaving);
 float search_in(void);
-void search_drop(float speed);
+void search_drop(float speed, bool gone);
 Scroll *search_scroll(void);
 bool search_key(int key);
 void search_close(void);
@@ -293,6 +296,7 @@ void dock_draw(float away);
 bool dock_step(float dt);
 float dock_height(void);                                      // 0 while nothing plays
 void scrub(AzPhase phase, float x, AzHot h);
+void scrub_part(AzPhase phase, float part);                   // the same, by a share of the song
 void scrub_by(AzPhase phase, float seconds);                  // from where it is
 float song_at(void);                                          // seconds, or where the finger has it
 bool scrubbing(void);
@@ -321,7 +325,8 @@ float player_in(void);
 bool player_is_open(void);
 void player_draw(void);
 bool player_drag(float x0, float y0, float dy, float speed);  // true: the finger has the player itself
-void player_drop(float speed);
+void player_drop(float speed, bool gone);
+void player_lift(AzPhase phase, float dy, float speed);       // up out of the bar, under the finger
 float player_over(void);
 Scroll *player_scroll(float x, float y);                      // what a finger there moves, or NULL
 void dock_reset(void);
@@ -349,7 +354,8 @@ bool choices_open(void);
 void choices_close(void);
 void choices_pick(int n);
 void choices_drag(float dy, float speed);
-void choices_drop(float speed);
+void choices_drop(float speed, bool gone);
+int choices_under(int n);                                     // the one the finger has slid to; answers the one before
 void choices_reset(void);
 Scroll *choices_scroll(void);
 void choices_wheel(AzWheel how, float dy);

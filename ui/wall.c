@@ -86,19 +86,37 @@ static void sticker(Vec2 at, float size, float alpha) {
   az_text(at.x, at.y + r * .245f, "New", in_middle((TextStyle){.size = r * .70f, .weight = 760, .color = fade(BLACK, alpha)}));
 }
 
-void wall_draw(float leaving, StreamId hole) {
+// The first of those that can be seen: a wall of thousands costs no more than one of twenty.
+static int first_seen(int n) {
+  int lo = 0, hi = n;
+  while (lo < hi) {
+    int mid = (lo + hi) / 2;
+    Spot s = place(mid);
+    if (s.y - scroll.at < -s.size * 1.6f) lo = mid + 1;
+    else hi = mid;
+  }
+  int row = (int)ceilf(columns.at) + 1;                       // between two sizes they aren't quite in order
+  return lo > row ? lo - row : 0;
+}
+
+void wall_draw(float leaving) {
   int n;
   const StreamItem *all = shelf(&n);
   float back = -340 * leaving, t = columns.at - floorf(columns.at), size = place(0).size;
   bool still = leaving < .01f;
   float distance = on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100;
   struct { Vec2 at; float size, light; } stickers[16];
-  int new_ = 0;
+  int new_ = 0, first = first_seen(n);
   int scene = az_scene_begin(on.w, on.h, room(distance));
-  for (int i = 0; i < n; i++) {
+  for (int i = first; i < n; i++) {
     Spot s = wall_spot(i);
     if (s.y > on.h + s.size * 1.6f) break;
-    if (all[i].id == hole || s.y < -s.size * 1.6f) continue;
+    Rect about = {s.x - s.size / 2 - 4, s.y - s.size / 2 - 4, s.size + 8, s.size + 8};
+    if (page_is_out(all[i].id)) {                             // it is with its page; touched on its way back, it turns round
+      if (still) az_hot(about, H_ITEM, i, kept(all[i].title));
+      continue;
+    }
+    if (s.y < -s.size * 1.6f) continue;
     if (s.y > on.h + s.size * .6f || s.y < -s.size * .6f) {   // just out of sight: its cover is fetched before it is seen
       cover_soon(art_of(all + i), s.size);
       continue;
@@ -106,22 +124,23 @@ void wall_draw(float leaving, StreamId hole) {
     float light = (1 - (on.wide ? .30f : .62f) * away_at(s.y)) * (i == pressed_at ? 1 - .30f * press.at : 1);
     int front = all[i].kind == STREAM_ARTIST ? -1 : stand(all + i, stands(i, s, back, t), s.size, light).front;
     if (front >= 0 && new_ < 16 && shelf_is_new(i)) stickers[new_++] = (typeof(*stickers)){seen_at(front, s.size * .345f, s.size * .345f, distance), s.size, light};
-    if (still) az_hot((Rect){s.x - s.size / 2 - 4, s.y - s.size / 2 - 4, s.size + 8, s.size + 8}, H_ITEM, i, kept(all[i].title));
+    if (still) az_hot(about, H_ITEM, i, kept(all[i].title));
   }
   az_scene_end();
   float here = 1 - ease(leaving, .05f, .9f);
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, here);
   for (int i = 0; i < new_ && here > 0; i++) sticker(stickers[i].at, stickers[i].size, here * stickers[i].light);
-  for (int i = 0; i < n && here > 0; i++) {                   // an artist isn't a record: only a picture of them, and flat
-    if (all[i].kind != STREAM_ARTIST || all[i].id == hole) continue;
+  for (int i = first; i < n && here > 0; i++) {               // an artist isn't a record: only a picture of them, and flat
     Spot s = wall_spot(i);
-    if (s.y < -s.size || s.y > on.h + s.size) continue;
+    if (s.y > on.h + s.size * 1.6f) break;
+    if (all[i].kind != STREAM_ARTIST || page_is_out(all[i].id) || s.y < -s.size || s.y > on.h + s.size) continue;
     float k = 1 + (i < SHELF ? raised[i] : 0) * .03f - (i == pressed_at ? press.at * .07f : 0);
     cover_round(all[i].art, s.x, s.y, s.size * k, here * (i == pressed_at ? 1 - .3f * press.at : 1) * (1 - .62f * away_at(s.y)));
   }
 
   if (on.wide && still)                                       // its name under it, and what plays it on it
-    for (int i = 0; i < n && i < SHELF; i++) {
+    for (int i = first; i < n && i < SHELF; i++) {
+      if (raised[i] < .02f && wall_spot(i).y > on.h + size) break;
       float up = raised[i];
       if (up < .02f) continue;
       Spot s = wall_spot(i);
@@ -137,10 +156,11 @@ void wall_draw(float leaving, StreamId hole) {
     }
 
   float names = on.wide ? 0 : (1 - ease(columns.at, 1.02f, 1.4f)) * (1 - ease(leaving, 0, .4f));
-  for (int i = 0; i < n && names > 0; i++) {
+  for (int i = first; i < n && names > 0; i++) {
     Spot s = wall_spot(i);
     float y = s.y + size / 2 + 34;
-    if (y < 0 || y > on.h + 40) continue;
+    if (y > on.h + 40) break;
+    if (y < 0) continue;
     float a = names * (1 - ease(fabsf(s.y - on.h * .45f), on.h * .26f, on.h * .46f));
     az_text(on.w / 2, y, all[i].title, within(in_middle(display(20, a)), on.w - 60));
     az_text(on.w / 2, y + 21, all[i].subtitle, within(in_middle(type(14, 450, .55f * a)), on.w - 60));
@@ -208,6 +228,7 @@ void wall_pinch(AzPhase phase, float scale, float x, float y) {
   keep_size();
 }
 
+static const float PULLED = 84;
 static bool refreshing;
 static void refreshed(void *context, const StreamAnswer *a) {
   (void)context;
@@ -223,12 +244,14 @@ void wall_refresh(void) {
 
 void wall_drag(float dy, float speed) {
   scroll_catch(&scroll);
+  bool was = scroll.at < -PULLED;
   scroll_drag(&scroll, dy, speed, end(), on.h);
+  if ((scroll.at < -PULLED) != was) host.wish(UI_FELT, NULL);  // from here on letting go asks what is new
 }
 void wall_pointed(void) { by_key = false; }
 Scroll *wall_scroll(void) { return &scroll; }
 void wall_drop(void) {
-  if (!pages_open() && scroll.at < -84) wall_refresh();       // pulled down far enough: what is new on Spotify
+  if (!pages_open() && scroll.at < -PULLED) wall_refresh();       // pulled down far enough: what is new on Spotify
 }
 void wall_wheel(AzWheel how, float dy) {
   chosen = -1;

@@ -417,7 +417,7 @@ void scroll_let_go(bool thrown) {
 }
 bool scroll_step(Scroll *s, float end, float dt) {
   if (s == caught) return false;
-  float to = clampf(s->at, 0, end), past = s->at - to;
+  float to = clampf(s->at, s->from, fmaxf(end, s->from)), past = s->at - to;
   if (fabsf(past) > .2f) {                                    // beyond the end: a spring, that takes on what speed there is
     Spring back = {past, 0, clampf(s->speed, -3000, 3000)};
     az_spring(&back, dt, .42f, 0);
@@ -438,8 +438,8 @@ bool scroll_step(Scroll *s, float end, float dt) {
 
 // Past the end it gives way less and less.
 void scroll_drag(Scroll *s, float dy, float speed, float end, float view) {
-  float out = s->at < 0 ? -s->at : s->at > end ? s->at - end : 0;
-  bool further = (s->at < 0 && dy > 0) || (s->at > end && dy < 0);
+  float out = s->at < s->from ? s->from - s->at : s->at > end ? s->at - end : 0;
+  bool further = (s->at < s->from && dy > 0) || (s->at > end && dy < 0);
   s->at -= further ? dy * .55f * powf(fmaxf(1 - out / view, 0), 2) : dy;
   s->speed = -speed;
 }
@@ -450,7 +450,7 @@ void scroll_wheel(Scroll *s, AzWheel how, float dy, float end) {
     return;
   }
   s->speed = 0;
-  s->at = clampf(s->at + dy, 0, fmaxf(end, 0));
+  s->at = clampf(s->at + dy, s->from, fmaxf(end, 0));
 }
 
 // ---- a song that is about to be played
@@ -492,8 +492,9 @@ float hand(int what, int n) {
   else all[free_].at = to;
   return all[free_].at;
 }
-void button(AzIcon icon, float x, float y, float size, Color c, int what, const char *name) {
-  Rect r = {x - 22, y - 22, 44, 44};
+void button(AzIcon icon, float x, float y, float size, Color c, int what, const char *name) { button_in(44, icon, x, y, size, c, what, name); }
+void button_in(float wide, AzIcon icon, float x, float y, float size, Color c, int what, const char *name) {
+  Rect r = {x - wide / 2, y - 22, wide, 44};
   float in = hand(what, 0), k = (over(r) ? 1.08f : 1) * (1 - .16f * in);
   if (on.wide && !over(r)) c.a *= .86f;
   if (in > .01f && !on.wide) az_fill((Rect){x - 24, y - 24, 48, 48}, 24, fade(WHITE, .12f * in * c.a));
@@ -523,9 +524,10 @@ float turns(Turning *t, StreamId is, const char *a, const char *b) {
     memcpy(t->was, t->now, sizeof t->was);
     copy_text(t->now[0], sizeof t->now[0], a);
     copy_text(t->now[1], sizeof t->now[1], b);
-    t->at = t->is ? on.now : -9;
+    t->at = t->is && on.now - t->seen < .25 ? on.now : -9;     // what nobody saw change has changed
     t->is = is;
   }
+  t->seen = on.now;
   float k = clampf((float)(on.now - t->at) / .30f, 0, 1);
   if (k < 1) on.moving = true;
   return k;
@@ -533,10 +535,11 @@ float turns(Turning *t, StreamId is, const char *a, const char *b) {
 
 float changes(Changing *c, const char *art) {
   if (strncmp(c->now, art, sizeof c->now - 1)) {
-    c->at = *c->now ? on.now : -9;
+    c->at = *c->now && on.now - c->seen < .25 ? on.now : -9;
     memcpy(c->was, c->now, sizeof c->was);
     copy_text(c->now, sizeof c->now, art);
   }
+  c->seen = on.now;
   float k = ease((float)(on.now - c->at), 0, .5f);
   if (k < 1) on.moving = true;
   return k;
@@ -550,8 +553,15 @@ void held_drag(Held *h, float dx, float dy) {
   h->y.at += h->y.at < 0 && dy < 0 ? dy * .3f : dy;
   h->x.speed = h->y.speed = 0;
 }
+void held_drift(Held *h, float dt) {
+  float left = expf(-6 * dt);
+  h->x.at += h->x.speed * (1 - left) / 6;
+  h->y.at += h->y.speed * (1 - left) / 6;
+  h->x.speed *= left;
+  h->y.speed *= left;
+}
 bool held_step(Held *h, float dt, bool finger) {
-  if (finger) return true;
+  if (finger) return false;                                   // each touch wakes the screen by itself
   bool moving = az_spring(&h->x, dt, .42f, .12f);
   return az_spring(&h->y, dt, .42f, .12f) || moving;
 }

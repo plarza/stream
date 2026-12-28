@@ -1299,7 +1299,175 @@ static void a_page_goes_with_the_finger(void) {
   run(1.5);
   SO(!player_is_open() && player_over() == 0);
 }
+// ---- how a finger is answered, frame by frame
+
+static void go(double seconds) {
+  for (int i = 0; i < (int)(seconds * 60); i++) run(1 / 60.0), frame();
+}
+static void moves(float x, float y, float dx, float dy, int n) {   // a finger that is down, on by so much n times
+  for (int i = 1; i <= n; i++) run(1 / 120.0), app.touch(AZ_MOVE, x + dx * i, y + dy * i, now);
+}
+static bool is_there(const char *name, float x, float y) {
+  frame();
+  const AzHot *h = az_hot_at(x, y);
+  return h && h->label && !strcmp(h->label, name);
+}
+static void phone(void) { anew(false, 402, 874), go(.5); }
+
+static void a_finger_that_rests_throws_nothing(void) {
+  phone();
+  stream_toggle(NULL);
+  see(11), go(1);
+  app.touch(AZ_TOUCH, 200, 700, now), moves(200, 700, 0, -20, 12);
+  float at = page_scroll()->at;
+  double lets_go = now + 1;                                   // and no frame in between: nothing moved
+  app.touch(AZ_UP, 200, 460, lets_go);
+  now = fake_now = lets_go;
+  go(1);
+  SO(fabsf(page_scroll()->at - at) < 1);
+  stream_toggle(NULL);
+}
+static void what_goes_away_is_gone_for_the_finger(void) {
+  phone();
+  see(11), go(1);
+  page_scroll()->at = 900;
+  int n;
+  page_open(shelf(&n) + 3, (Spot){.x = 200, .y = 900, .size = 140}), go(1);
+  page_back(), run(.1), frame();
+  app.touch(AZ_TOUCH, 200, 300, now), moves(200, 300, 0, 3, 50);
+  SO(page_scroll() && page_scroll()->at > 600 && page_scroll()->at < 900);   // the page below scrolls, and isn't pulled
+  app.touch(AZ_UP, 200, 450, now), go(1);
+  SO(pages_open() == 1);
+  phone();
+  press("IGOR"), go(1), page_back(), run(.05), frame();
+  app.touch(AZ_TOUCH, 200, 700, now), moves(200, 700, 0, -4, 20);
+  SO(wall_scroll()->at > 40);
+  app.touch(AZ_GONE, 200, 620, now);
+  phone();                                                    // the player on its way down, and a cover seen large
+  AzRect c = named("IGOR")->r;
+  ui_player(0), go(1.5), ui_player(-1), run(.1);
+  SO(is_there("IGOR", c.x + 60, c.y + 60));
+  phone();
+  press("IGOR"), go(1), page_back(), run(.08);
+  SO(is_there("IGOR", c.x + 60, c.y + 60));                   // and on its way home a cover turns round
+  tap(c.x + 60, c.y + 60), go(1);
+  SO(pages_open() == 1 && page_in(0) > .99f);
+}
+static void a_touch_that_is_taken_away_lets_go_of_nothing(void) {
+  phone();
+  see(11), go(1);
+  drag(200, 200, 0, 200, false), app.touch(AZ_GONE, 200, 400, now), go(1);
+  SO(page_is_open() && page_over(0) > .99f);
+  ui_player(0), go(1.5);
+  drag(200, 200, 0, 240, false), app.touch(AZ_GONE, 200, 440, now), go(1);
+  SO(player_is_open() && player_in() > .99f);
+}
+static void the_side_of_the_screen_leads_back(void) {
+  phone();
+  see(11), go(1);
+  page_scroll()->at = 900, frame();
+  *fake_did = 0;
+  drag(4, 400, 200, 4, true), go(1);
+  SO(!pages_open() && !*fake_did);
+  see(11), go(1);
+  drag(4, 400, 40, 4, false), run(.2), app.touch(AZ_UP, 44, 404, now), go(1);   // not far enough
+  SO(page_is_open() && page_over(0) > .99f);
+}
+static void the_player_comes_up_with_the_finger(void) {
+  phone();
+  app.touch(AZ_TOUCH, 150, 820, now), moves(150, 820, 0, -8, 40);
+  float in = player_in();
+  SO(in > .3f && in < .5f);
+  go(.5);
+  SO(fabsf(player_in() - in) < .01f);                         // it stays with it
+  moves(150, 500, 0, 7, 40);
+  app.touch(AZ_UP, 150, 780, now), go(1);
+  SO(!player_is_open() && player_in() < .01f);
+  app.touch(AZ_TOUCH, 150, 820, now), moves(150, 820, 0, -16, 12), app.touch(AZ_UP, 150, 628, now), go(1);
+  SO(player_is_open() && player_in() > .99f);
+}
+static void a_song_is_only_moved_through_on_purpose(void) {
+  phone();
+  ui_player(0), go(1.5);
+  *fake_did = 0;
+  AzRect r = named("Position")->r;
+  tap(r.x + r.w * .8f, r.y + 10), go(.2);
+  SO(!strstr(fake_did, "seek"));
+  float was = song_at();
+  app.touch(AZ_TOUCH, r.x + 40, r.y + 10, now), moves(r.x + 40, r.y + 10, 4, 0, 30);
+  SO(song_at() > was + 5);                                    // on from where it was, not to where the finger is
+  app.touch(AZ_GONE, r.x + 160, r.y + 10, now), go(.2);
+  SO(fabsf(song_at() - was) < 3);
+  app.touch(AZ_TOUCH, r.x + 200, r.y + 10, now), moves(r.x + 200, r.y + 10, 0, 10, 24), app.touch(AZ_UP, r.x + 200, r.y + 250, now), go(1);
+  SO(!player_is_open());
+}
+static void words_stay_where_they_are_touched(void) {
+  phone();
+  fake_play(9, 2, 0), ui_player(1), go(1.5);
+  Scroll *w = player_scroll(200, 400);
+  SO(w != NULL);
+  if (!w) return;
+  float was = w->at;
+  app.touch(AZ_TOUCH, 200, 400, now), moves(200, 400, 0, -2, 12);
+  app.touch(AZ_UP, 200, 376, now + .2), go(.5);
+  SO(w->at >= was && w->at < was + 40);
+}
+static void what_is_looked_for_stays_above_the_keys(void) {
+  phone();
+  see(11), go(1), press("Find"), go(.5), typed("zzzz"), go(1), frame();
+  int n;
+  const AzHot *all = az_hots(&n);
+  float y = 9999;
+  for (int i = 0; i < n; i++)
+    if (all[i].what == H_FIND && all[i].r.w > 100) y = all[i].r.y;
+  SO(y > 60 && y < 300);
+  az_type_end();
+}
+static void a_held_finger_goes_on_to_a_choice(void) {
+  phone();
+  see(11), go(1);
+  AzRect r = nth(H_ROW, 1).r;
+  *fake_did = 0;
+  app.touch(AZ_TOUCH, r.x + 100, r.y + 20, now), go(.8);
+  SO(choices_open());
+  AzRect c = named("Play next")->r;
+  for (int i = 1; i <= 8; i++) run(1 / 60.0), app.touch(AZ_MOVE, mix(r.x + 100, c.x + 60, i / 8.f), mix(r.y + 20, c.y + 20, i / 8.f), now);
+  app.touch(AZ_UP, c.x + 60, c.y + 20, now), go(.6);
+  SO(!choices_open());
+  SO(strstr(fake_did, "next"));
+}
+static void nothing_moves_nothing_is_drawn(void) {
+  phone();
+  stream_toggle(NULL);
+  for (int where = 0; where < 4; where++) {
+    if (where == 1) see(11);
+    if (where == 2) ui_player(0);
+    if (where == 3) ui_player(2);
+    go(3);
+    frame();
+    bool moves_ = false;
+    for (int i = 0; i < 4; i++) fake_now = now += 1 / 120.0, moves_ = app.step(1 / 120.f, now), frame();
+    SO(!moves_);
+  }
+  ui_player(-1), go(1);
+  app.touch(AZ_TOUCH, 200, 300, now), moves(200, 300, 0, 5, 10), go(.5);
+  fake_now = now += 1 / 120.0;
+  SO(!app.step(1 / 120.f, now));                              // a page held still is still
+  app.touch(AZ_GONE, 200, 350, now);
+  stream_toggle(NULL);
+}
+
 static int check(void) {
+  a_finger_that_rests_throws_nothing();
+  what_goes_away_is_gone_for_the_finger();
+  a_touch_that_is_taken_away_lets_go_of_nothing();
+  the_side_of_the_screen_leads_back();
+  the_player_comes_up_with_the_finger();
+  a_song_is_only_moved_through_on_purpose();
+  words_stay_where_they_are_touched();
+  what_is_looked_for_stays_above_the_keys();
+  a_held_finger_goes_on_to_a_choice();
+  nothing_moves_nothing_is_drawn();
   a_page_goes_with_the_finger();
   the_caret_is_where_it_is();
   a_list_stands_still_under_a_finger();

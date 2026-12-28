@@ -23,6 +23,8 @@ static Spring in_;
 static Scroll list;
 static bool pulled;
 static float at_x, at_y;
+static int under = -1;                                       // the finger that asked for them is on it
+static Spring high;
 
 static const float HIGH = 50;
 
@@ -323,8 +325,14 @@ const char *choices_subject(void) { return title; }
 // ---- drawing
 
 static float head(void) { return *art ? 76 : 50; }
-static float tall(void) { return fminf(head() + count * HIGH + 10, on.h * .72f); }
-static float end(void) { return fmaxf(0, head() + count * HIGH + 10 - tall()); }
+static float all_of_it(void) { return fminf(head() + count * HIGH + 10, on.h * .72f); }
+static float tall(void) { return on.wide || high.at <= 0 ? all_of_it() : high.at; }   // another list is another height: it grows into it
+static float end(void) { return fmaxf(0, head() + count * HIGH + 10 - all_of_it()); }
+int choices_under(int n) {
+  int was = under;
+  under = n;
+  return was;
+}
 
 void choices_draw(void) {
   float q = clampf(in_.at, 0, 1);
@@ -354,7 +362,7 @@ void choices_draw(void) {
     const Choice *c = choices + i;
     Rect r = {x + 6, m - HIGH / 2 + 1, w - 12, HIGH - 2};
     Color ink = c->red ? RED : WHITE;
-    float in = hand(H_CHOICE, i);
+    float in = i == under ? 1 : hand(H_CHOICE, i);
     if (in > 0) az_fill(r, 12, fade(WHITE, .13f * a * in));
     else if (over(r)) az_fill(r, 12, fade(WHITE, .08f * a));
     az_icon(c->icon, x + 34, m, 16, fade(ink, (c->ticked || c->what != DO_SORTED ? .9f : .3f) * a));
@@ -366,6 +374,9 @@ void choices_draw(void) {
 
 bool choices_step(float dt) {
   bool moving = pulled ? false : az_spring(&in_, dt, .32f, in_.to > 0 && !on.wide ? .08f : 0);
+  high.to = all_of_it();
+  if (in_.at < .1f || high.at <= 0) high = (Spring){high.to, high.to, 0};
+  moving |= az_spring(&high, dt, .30f, 0);
   moving |= scroll_step(&list, end(), dt);
   return moving;
 }
@@ -381,12 +392,16 @@ void choices_drag(float dy, float speed) {
   in_.speed = 0;
 }
 Scroll *choices_scroll(void) { return &list; }
-void choices_drop(float speed) {
-  if (pulled && (in_.at < .75f || speed > 400)) in_.to = 0;
+void choices_drop(float speed, bool gone) {
+  if (!gone && pulled && (in_.at < .75f || speed > 400)) {
+    in_.to = 0;
+    in_.speed = -clampf(speed / tall(), 0, 8);
+  }
   pulled = false;
 }
 void choices_reset(void) {
   in_ = (Spring){};
   pulled = false;
+  under = -1;
 }
 void choices_wheel(AzWheel how, float dy) { scroll_wheel(&list, how, dy, end()); }

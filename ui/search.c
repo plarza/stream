@@ -41,6 +41,8 @@ void search_begin(const char *q) {
   bool was = search_on();
   in_.to = 1;
   if (!was) {
+    *query = 0;
+    filter = STREAM_FIND_ALL;
     list = (Scroll){};
     keyed = -1;
   }
@@ -52,9 +54,7 @@ void search_begin(const char *q) {
 }
 void search_end(void) {
   az_type_end();
-  in_.to = 0;
-  *query = 0;
-  filter = STREAM_FIND_ALL;
+  in_.to = 0;                                                 // what it has stays until it is out of sight
 }
 
 void search_typed(const char *text) {
@@ -227,9 +227,10 @@ static void draw_chips(float alpha) {
     float w = az_text_width(names[i], t) + 26;
     Rect r = {x, y, w, 32};
     if (i == now) az_fill(r, 16, fade(WHITE, .16f * alpha));
-    else if (over(r)) az_fill(r, 16, fade(WHITE, .07f * alpha));
+    float in = hand(H_SHORTCUT, i);
+    if (i != now && (over(r) || in > 0)) az_fill(r, 16, fade(WHITE, fmaxf(over(r) ? .07f : 0, .13f * in) * alpha));
     az_text(x + 13, y + 21, names[i], t);
-    if (alpha > .9f) az_hot(r, H_SHORTCUT, i, names[i]);
+    if (alpha > .9f) az_hot((Rect){r.x - 2, r.y - 5, r.w + 4, 42}, H_SHORTCUT, i, names[i]);
     x += w + 4;
   }
   chips_end = fmaxf(0, x + chips.at + 12 - column_left() - column_width());
@@ -342,7 +343,7 @@ static void draw_rows(float alpha) {
       right -= az_text(right, m + 5, when, at_right(numbers(type(13, 430, .42f * alpha)))) + 12;
     } else if (in_recent()) {
       Rect away = {right - 26, m - 18, 40, 36};
-      az_icon(AZ_CLEAR, right - 6, m, 11, fade(WHITE, (over(away) ? .9f : .40f) * alpha));
+      az_icon(AZ_CLEAR, right - 6, m, 11 * (1 - .2f * hand(H_FORGET, i)), fade(WHITE, (over(away) || pressed(H_FORGET, i) ? .9f : .40f) * alpha));
       right -= 34;
     } else if (it.kind != STREAM_TRACK) {
       az_icon(AZ_RIGHT, right - 4, m, 11, fade(WHITE, .30f * alpha));
@@ -361,7 +362,7 @@ static void draw_rows(float alpha) {
     if (heard) dancing(right - 8, m, fade(name.color, alpha), p->status == STREAM_PLAYING);
     if (alpha <= .9f) continue;
     az_hot((Rect){left, y, w, h}, H_FOUND, i, kept(it.title));
-    if (in_recent()) az_hot((Rect){left + w - 46, m - 18, 40, 36}, H_FORGET, i, "Forget");
+    if (in_recent()) az_hot((Rect){left + w - 50, m - 22, 48, 44}, H_FORGET, i, "Forget");
   }
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, alpha);
   stream_release(p);
@@ -376,8 +377,8 @@ static void draw_rows(float alpha) {
   if (in_recent() && n) {
     Rect all = {left + w - 74, y0 + below(0), 60, 32};
     az_text(left + 16, all.y + 22, "Recent searches", type(14, 600, .55f * alpha));
-    az_text(left + w - 20, all.y + 22, "Clear", at_right(type(14, 600, (over(all) ? 1 : .7f) * alpha)));
-    if (alpha > .9f) az_hot(all, H_FORGET_ALL, 0, "Clear");
+    az_text(left + w - 20, all.y + 22, "Clear", at_right(type(14, 600, mix(over(all) ? 1 : .7f, .4f, hand(H_FORGET_ALL, 0)) * alpha)));
+    if (alpha > .9f) az_hot((Rect){all.x - 10, all.y - 6, all.w + 20, 44}, H_FORGET_ALL, 0, "Clear");
   }
   const StreamResults *r = *query ? (const StreamResults *)found : NULL;
   if (r && r->problem_count) {                                // a service that couldn't answer says why, rather than seeming to have nothing
@@ -419,6 +420,8 @@ void head_draw(float alpha) {
   Rect r = {on.wide ? on.page / 2 - w / 2 : 16, y, w, h};
   bool typing = az_typing_is("search");
   az_panel(r, h / 2, alpha);
+  float in = typing ? 0 : hand(H_SEARCH, 0);
+  if (in > 0) az_fill(r, h / 2, fade(WHITE, .07f * in * alpha));
   float m = y + h / 2, x = r.x + h * .5f;
   az_icon(AZ_SEARCH, x + 2, m, on.wide ? 13 : 16, fade(WHITE, (typing ? .95f : .60f) * alpha));
   TextStyle t = type(on.wide ? 14.5f : 16.5f, 480, (*query ? 1 : .46f) * alpha);
@@ -428,17 +431,18 @@ void head_draw(float alpha) {
   if (typing) az_field(tx, foot, query, within(t, r.w - 80));
   if (alpha > .5f) az_hot(r, H_SEARCH, 0, "Search");
   if (search_on()) {
-    az_icon(AZ_CLEAR, r.x + r.w - h / 2, m, 12, fade(WHITE, .62f * alpha));
+    az_icon(AZ_CLEAR, r.x + r.w - h / 2, m, 12 * (1 - .16f * hand(H_CLEAR, 0)), fade(WHITE, .62f * alpha));
     if (alpha > .5f) az_hot((Rect){r.x + r.w - h, r.y, h, h}, H_CLEAR, 0, "Close search");
   }
-  Rect me = {on.page - 16 - h, y, h, h};
+  float small = 2.5f * hand(H_ME, 0);
+  Rect me = {on.page - 16 - h + small, y + small, h - 2 * small, h - 2 * small};
   Cover c = cover("me", h);
-  if (c.layer >= 0) az_image(me, h / 2, c.layer, alpha * c.in);
+  if (c.layer >= 0) az_image(me, me.h / 2, c.layer, alpha * c.in);
   else {
     az_panel(me, h / 2, alpha);
     az_icon(AZ_PERSON, me.x + h / 2, m, h * .40f, fade(WHITE, .8f * alpha));
   }
-  az_stroke(me, h / 2, over(me) ? 1.5f : .5f, fade(WHITE, (over(me) ? .5f : .18f) * alpha));
+  az_stroke(me, me.h / 2, over(me) ? 1.5f : .5f, fade(WHITE, (over(me) ? .5f : .18f) * alpha));
   if (alpha > .5f) az_hot(me, H_ME, 0, "Settings");
 }
 
@@ -447,6 +451,10 @@ void head_draw(float alpha) {
 bool search_step(float dt) {
   bool moving = false;
   if (!pulled) moving |= az_spring(&in_, dt, .34f, 0);
+  if (in_.to <= 0 && in_.at < .004f && *query) {
+    *query = 0;
+    filter = STREAM_FIND_ALL;
+  }
   moving |= scroll_step(&list, end(), dt);
   return moving;
 }
@@ -462,8 +470,8 @@ void search_drag(float dy, float speed) {
   in_.speed = 0;
 }
 Scroll *search_scroll(void) { return &list; }
-void search_drop(float speed) {
-  if (pulled && (in_.at < .80f || speed > 500)) search_end();
+void search_drop(float speed, bool gone) {
+  if (!gone && pulled && (in_.at < .80f || speed > 500)) search_end();
   pulled = false;
 }
 void search_wheel(AzWheel how, float dy) { scroll_wheel(&list, how, dy, end()); }

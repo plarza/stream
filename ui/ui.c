@@ -6,12 +6,12 @@ StreamCore *core;
 UiHost host;
 
 static struct {
-  bool down, moved, held, tried, scrub, across, stopped;      // stopped: it came down on a list that was moving, and only stopped it
+  bool down, moved, held, tried, scrub, across, stopped, edge, lifts, slid;      // stopped: it came down on a list that was moving, and only stopped it
   float x0, y0, x, y, speed_x, speed_y;
   double began, last;
   AzHot on;
   uint64_t key;                                               // what that was: another may stand there by the time it is let go of
-} finger;
+} finger;                                                     // edge: it came in from the side, and has the page. lifts: it pulls the player up out of the bar. slid: held, it went on to a choice
 static char said[256];
 static double said_at = -100;
 static bool said_undo;                                         // and it can be taken back
@@ -184,7 +184,7 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   if (!covered) {
     // One of the two is under the other: only what can be seen is drawn.
     if (search_in() < .985f) {
-      wall_draw(fmaxf(away, search_in()), pages_open() && !search_on() && page_in(0) > .002f ? page_id(0) : 0);
+      wall_draw(fmaxf(away, search_in()));
     } else az_scene_skip();
     if (search_in() > .003f) search_draw(away);
     else az_scene_skip();
@@ -206,7 +206,9 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     az_scene_skip();
   }
 
-  if (!on.wide) steps_back(lowest, covered ? 0 : page_over(0));
+  float over_all = 0;                                         // one may be on its way back while the next one comes
+  for (int i = 0; i < pages_open(); i++) over_all = fmaxf(over_all, page_over(i));
+  if (!on.wide) steps_back(lowest, covered ? 0 : over_all);
 
   int drawn = 0;
   if (!player_covers)
@@ -419,6 +421,7 @@ static void act(AzHot h, float y) {
     } else if (f && f->page) open_artist(f->page->by.id, f->page->by.name);
     break;
   }
+  case H_SLEEVE: player_mode(PLAYER_COVER); break;
   case H_LINE: player_line(h.n); break;
   case H_JUMP: queue_jump(h.n); break;
   case H_TAKE_OUT: queue_take_out(h.n); break;
@@ -463,36 +466,42 @@ static void act(AzHot h, float y) {
   stream_release(p);
 }
 
+// On a phone the song is moved through by going along its line, from wherever it is: touching the line does nothing.
+static bool scrubs_across(void) { return finger.on.what == H_SCRUB && player_is_open() && !on.wide; }
+
 // A drag goes to whatever is on top.
 static void drag(float dx, float dy) {
-  if (!dy && !finger.across && !seeing_cover() && !page_is_pulled()) return scroll_slows(-finger.speed_y);   // neither up nor down yet: which of the two it is decides what the finger has
+  if (!dy && !finger.across && !finger.edge && !seeing_cover() && !page_is_pulled()) return scroll_slows(-finger.speed_y);   // neither up nor down yet: which of the two it is decides what the finger has
   if (choices_open()) {
     if (!on.wide) choices_drag(dy, finger.speed_y);
   } else if (seeing_cover()) seen_cover_turn(dx, dy);
+  else if (finger.edge) page_pull(dx, dy, finger.x0, finger.y0);
   else if (finger.across) {
     int what = finger.on.what;
     if (what == H_ROW || what == H_FOUND || what == H_JUMP) swipe_drag(finger.on, dx, what == H_JUMP || (what == H_ROW && page_feed() && page_feed()->page && page_feed()->page->yours), finger.key);
     else if (search_on_chips(finger.y0) && !pages_open() && !player_is_open()) search_chips_pull(dx);
+    else if (scrubs_across()) scrub_part(AZ_MOVE, dx / fmaxf(finger.on.r.w, 1));
     else player_pull(AZ_MOVE, dx, finger.speed_x);
   } else if (player_is_open()) player_drag(finger.x0, finger.y0, dy, finger.speed_y);
   else if (on.wide) return;                                 // a mouse scrolls with its wheel
-  else if (pages_open()) page_drag(dx, dy, finger.x0, finger.y0, finger.speed_y);
+  else if (page_is_open()) page_drag(dx, dy, finger.x0, finger.y0, finger.speed_y);
   else if (search_on()) {
     az_type_end();
     search_drag(dy, finger.speed_y);
   } else wall_drag(dy, finger.speed_y);
 }
-static void drop(bool gone) {                                 // `gone`: it was taken from us, and nothing was let go of
-  float v = finger.speed_y;
-  if (gone || on.now - finger.last > .08) v = 0;                    // it had come to rest
+static void drop(bool gone, double t) {                       // `gone`: it was taken from us, and nothing was let go of
+  bool rests = gone || t - finger.last > .08;                 // by the finger's own time: with nothing moving there are no frames to go by
+  float v = rests ? 0 : finger.speed_y, across = rests ? 0 : finger.speed_x;
   scroll_let_go(v != 0);
-  choices_drop(v);
-  player_drop(v);
-  page_drop(v);
-  search_drop(v);
-  if (!pages_open() && !player_is_open() && !search_on() && !finger.across) wall_drop();
+  choices_drop(v, gone);
+  player_drop(v, gone);
+  page_drop(across, v, gone);
+  search_drop(v, gone);
+  if (!gone && !page_is_open() && !player_is_open() && !search_on() && !finger.across) wall_drop();
   swipe_drop(gone);
-  if (player_pulls()) player_pull(gone ? AZ_GONE : AZ_UP, 0, on.now - finger.last > .08 ? 0 : finger.speed_x);
+  if (finger.across && scrubs_across()) scrub_part(gone ? AZ_GONE : AZ_UP, 0);
+  if (player_pulls()) player_pull(gone ? AZ_GONE : AZ_UP, 0, across);
 }
 
 void swiped(int what, int n, bool right) {
@@ -527,7 +536,7 @@ static Scroll *list_under(float x, float y) {
   if (choices_open()) return choices_scroll();
   if (player_is_open()) return player_scroll(x, y);
   if (on.wide || y > on.h - dock_height() || finger.on.what == H_SEARCH || finger.on.what == H_ME || finger.on.what == H_CLEAR) return NULL;
-  return pages_open() ? page_scroll() : search_on() ? search_scroll() : wall_scroll();
+  return page_is_open() ? page_scroll() : search_on() ? search_scroll() : wall_scroll();
 }
 static void touch(AzPhase phase, float x, float y, double t) {
   if (!core) return;
@@ -538,7 +547,7 @@ static void touch(AzPhase phase, float x, float y, double t) {
   if (phase == AZ_TOUCH) {
     const AzHot *h = az_hot_at(x, y);
     finger = (typeof(finger)){.down = true, .x0 = x, .y0 = y, .x = x, .y = y, .began = t, .last = t, .on = h ? *h : (AzHot){}};
-    if (finger.on.what == H_SCRUB && (player_is_open() || on.wide)) finger.scrub = true;
+    if (finger.on.what == H_SCRUB && on.wide) finger.scrub = true;
     if (finger.scrub) scrub(phase, x, finger.on);
     if (finger.on.what == H_VOLUME) volume_set(x, finger.on);
     if (finger.on.what == H_DISC) disc_touch(phase, x, y);
@@ -566,9 +575,31 @@ static void touch(AzPhase phase, float x, float y, double t) {
     if (phase >= AZ_UP) finger.down = finger.scrub = false;
     return;
   }
+  if (finger.held && choices_open() && !on.wide) {            // the finger that asked goes on to what it wants
+    finger.slid |= hypotf(x - finger.x0, y - finger.y0) > SLACK;
+    const AzHot *h = finger.slid ? az_hot_at(x, y) : NULL;
+    int n = h && h->what == H_CHOICE ? h->n : -1;
+    if (n != choices_under(n) && n >= 0) host.wish(UI_FELT, NULL);
+    if (phase < AZ_UP) return;
+    finger.down = false;
+    choices_under(-1);
+    if (phase == AZ_UP && n >= 0) act(*h, y);
+    return;
+  }
+  if (finger.lifts) {
+    finger.y = y;
+    float v = mix(finger.speed_y, dy / dt, 1 - expf(-dt * 60));
+    if (phase == AZ_MOVE) finger.speed_y = v;
+    player_lift(phase, dy, t - finger.last > .08 ? 0 : finger.speed_y);
+    finger.last = phase == AZ_MOVE ? t : finger.last;
+    if (phase >= AZ_UP) finger.down = finger.lifts = false;
+    return;
+  }
   if (!finger.moved && !finger.held && hypotf(x - finger.x0, y - finger.y0) > SLACK) {
     finger.moved = true;
-    finger.across = fabsf(x - finger.x0) > fabsf(y - finger.y0) && goes_across();
+    bool sideways = fabsf(x - finger.x0) > fabsf(y - finger.y0);
+    finger.edge = sideways && !on.wide && x > finger.x0 && finger.x0 < 24 && page_is_open() && !player_is_open() && !choices_open() && !seeing_cover();
+    finger.across = sideways && !finger.edge && goes_across();
     dx = dy = 0;                                              // it starts from here, without a jump
   }
   if (phase == AZ_MOVE) {
@@ -578,9 +609,9 @@ static void touch(AzPhase phase, float x, float y, double t) {
     if (finger.moved && !finger.held) {
       bool bar = !on.wide && !finger.across && (finger.on.what == H_BAR || finger.on.what == H_SCRUB) && !player_is_open();
       if (bar) {                                              // the bar is pulled up into the player
-        if (y < finger.y0 - 24) {
-          player_open(PLAYER_COVER);
-          finger.down = false;
+        if (y < finger.y0) {
+          finger.lifts = true;
+          player_lift(AZ_TOUCH, 0, 0);
         }
       } else drag(dx, dy);
     }
@@ -591,7 +622,7 @@ static void touch(AzPhase phase, float x, float y, double t) {
   }
   finger.down = false;
   if (finger.moved) {
-    drop(phase == AZ_GONE);
+    drop(phase == AZ_GONE, t);
     return;
   }
   scroll_let_go(false);
@@ -604,7 +635,7 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
   if (!core) return;
   if (finger.down) touch(AZ_GONE, finger.x, finger.y, finger.last);   // two fingers: the one before let go
   finger.down = false;
-  if (phase >= AZ_UP || (!pages_open() && !player_is_open() && !search_on() && !az_menu_is_open())) wall_pinch(phase, scale, x, y);
+  if (phase >= AZ_UP || (!page_is_open() && !player_is_open() && !search_on() && !az_menu_is_open())) wall_pinch(phase, scale, x, y);
 }
 
 static void wheel(AzWheel how, float dx, float dy, float x, float y) {
@@ -614,7 +645,7 @@ static void wheel(AzWheel how, float dx, float dy, float x, float y) {
   else if (seeing_cover()) return;
   else if (player_is_open() || (beside_width() > 0 && x > on.page)) player_wheel(how, dy);
   else if (search_on_chips(y) && !pages_open() && fabsf(dx) > fabsf(dy)) search_chips_pull(-dx);
-  else if (pages_open()) page_wheel(how, dy);
+  else if (page_is_open()) page_wheel(how, dy);
   else if (search_on()) search_wheel(how, dy);
   else wall_wheel(how, dy);
 }
@@ -626,7 +657,7 @@ static void pointer(float x, float y) {
 }
 static void sway(float x, float y) {
   Vec2 to = {clampf(x * 1.6f, -.5f, .5f), clampf(y * 1.2f, -.4f, .4f)};
-  if (hypotf(to.x - on.sway.x, to.y - on.sway.y) < .006f) return;
+  if (hypotf(to.x - on.sway.x, to.y - on.sway.y) < .02f || az_menu_is_open()) return;   // a hand is never quite still
   on.sway = (Vec2){mix(on.sway.x, to.x, .35f), mix(on.sway.y, to.y, .35f)};
   if (!player_is_open() || player_in() < .98f) az_wake();
 }

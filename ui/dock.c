@@ -46,6 +46,12 @@ void scrub(AzPhase phase, float x, AzHot h) {
   stream_seek(core, (uint32_t)(seek_from * 1000));
 }
 
+void scrub_part(AzPhase phase, float part) {
+  const StreamPlayer *p = stream_player(core);
+  float total = p && p->track ? p->track->duration_ms / 1000.f : 0;
+  stream_release(p);
+  scrub_by(phase, part * total);
+}
 void scrub_by(AzPhase phase, float seconds) {
   if (phase == AZ_TOUCH) return (void)(scrub_lost = false);
   const StreamPlayer *p = stream_player(core);
@@ -118,6 +124,8 @@ void dock_draw(float away) {
   az_behind(all);
   az_glass((Rect){-80, y, on.w + 160, h + 120}, 0, (Glass){.kind = GLASS_DARK});
   az_fill(all, 0, fade(RGB(0x060607), .74f));
+  float in = on.wide ? 0 : hand(H_BAR, 0);
+  if (in > 0) az_fill((Rect){0, y, on.w, h}, 0, fade(WHITE, .06f * in));
   if (away < .05f) az_hot((Rect){0, y, on.w, h}, H_BAR, 0, "Now playing");
   bool playing = p->status == STREAM_PLAYING;
 

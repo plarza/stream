@@ -24,8 +24,13 @@ bool page_is_open(void) { return staying(); }
 Feed *page_keyed(void) { return page_is_open() ? staying()->feed : NULL; }
 float page_in(int i) { return i >= deep ? 0 : on.wide || held_far(&pages[i].held) < .001f ? pages[i].in.at : fminf(pages[i].in.at, .98f); }
 float page_over(int i) { return i < deep ? clampf(pages[i].in.at, 0, 1) * (1 - held_far(&pages[i].held)) : 0; }
-StreamId page_id(int i) { return i < deep ? pages[i].it.id : 0; }
-Feed *page_feed(void) { return deep ? pages[deep - 1].feed : NULL; }
+bool page_is_out(StreamId id) {
+  for (int i = 0; i < deep; i++)
+    if (pages[i].it.id == id && pages[i].in.at > .002f) return true;
+  return false;
+}
+Feed *page_feed(void) { return page_is_open() ? staying()->feed : NULL; }
+static bool pulled;                                           // the finger has the page, not what's on it
 static void drop(Page *p);
 static Page *top(void) { return deep ? pages + deep - 1 : NULL; }
 
@@ -42,8 +47,13 @@ static StreamItem copied(const StreamItem *it, char **words) {
 
 void page_open(const StreamItem *it, Spot from) {
   az_type_end();
-  Page *t = top();
-  if (t && t->it.id == it->id && t->in.to > 0) return;
+  Page *t = staying();
+  if (t && t->it.id == it->id) return;
+  pulled = false;
+  if (deep && top()->it.id == it->id) {                       // on its way back: it turns round
+    top()->in.to = 1;
+    return;
+  }
   if (deep == DEEP) {                                         // the one opened first is let go of
     drop(pages);
     memmove(pages, pages + 1, (DEEP - 1) * sizeof *pages);
@@ -59,10 +69,12 @@ static void find_end(void) {                                  // the keyboard go
   if (az_typing_is("find")) az_type_end();
 }
 void pages_back(void) {
+  pulled = false;
   find_end();
   for (int i = deep; i--;) pages[i].in.to = 0;
 }
 void page_back(void) {
+  pulled = false;
   find_end();
   for (int i = deep; i--;)
     if (pages[i].in.to > 0) {
@@ -261,7 +273,7 @@ static float pills(const char *const *names, int n, unsigned has, int now, float
   return x;
 }
 
-static bool finding(const Page *p) { return *p->feed->find || (p == top() && az_typing_is("find")); }
+static bool finding(const Page *p) { return *p->feed->find || (p == staying() && az_typing_is("find")); }
 static bool grid_only(const Page *p) { return is_uploads(p) && p->feed->part; }
 static float band_height(const Page *p) {
   return (is_uploads(p) || finding(p) ? 48 : 0) + (is_downloaded(p) && !finding(p) ? coming_height() : 0) + (of_artist(p) && feed_count(p->feed) ? 40 : 0);
@@ -390,7 +402,8 @@ static float about(const Page *p, float x, float w, float y, float alpha, bool d
 
 static float end(const Page *p) {
   float foot = dock_height() ? dock_height() : on.foot;
-  return fmaxf(0, list_top(p) + songs_height(p) + releases_height(p) + about(p, 0, songs_width() - 40, 0, 1, false) + 28 + foot - on.h);
+  float least = finding(p) && !on.wide ? head_end(p) - on.top - 70 : 0;   // the field stays above the keyboard, however little is found
+  return fmaxf(least, list_top(p) + songs_height(p) + releases_height(p) + about(p, 0, songs_width() - 40, 0, 1, false) + 28 + foot - on.h);
 }
 
 // ---- drawing
@@ -451,7 +464,7 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   }
   float step = fminf(46, (room_ - 14) / fmaxf(n - 1, 1) - 1);
   x += 30;
-  for (int i = 0; i < n; i++) button(all[i].icon, x + i * step, y, 17, fade(WHITE, (all[i].lit ? 1 : .66f) * alpha), all[i].what, all[i].name);
+  for (int i = 0; i < n; i++) button_in(fminf(44, step), all[i].icon, x + i * step, y, 17, fade(WHITE, (all[i].lit ? 1 : .66f) * alpha), all[i].what, all[i].name);
 }
 
 void table_head(const Feed *f, float x, float y, float w, float alpha) {
@@ -675,8 +688,8 @@ void page_draw(int i) {
       Rect strip = {0, 0, on.w, on.top + 58};
       az_behind(strip);
       az_edge(strip, 14, fade(BLACK, .5f * v), 0, -1);
-      az_fill((Rect){0, 0, on.w, on.top + 30}, 0, fade(BLACK, .9f * gone));
-      az_gradient((Rect){0, on.top + 30, on.w, 28}, 0, fade(BLACK, .9f * gone), fade(BLACK, 0), 0, 1);
+      az_fill((Rect){0, 0, on.w, on.top + 30}, 0, fade(BLACK, gone));
+      az_gradient((Rect){0, on.top + 30, on.w, 28}, 0, fade(BLACK, gone), fade(BLACK, 0), 0, 1);
       az_text(on.w / 2, on.top + 22, it.title, within(in_middle(type(16, 650, gone)), on.w - 80));
       if (gone > .5f) az_hot((Rect){0, 0, on.w, on.top + 40}, H_TOP, 0, "Back to the top");   // and nothing under it is touched
     }
@@ -687,13 +700,13 @@ void page_draw(int i) {
 }
 
 void page_pill(int n) {
-  Page *p = top();
+  Page *p = staying();
   if (!p) return;
   p->feed->part = n;
   if (is_uploads(p)) p->scroll = (Scroll){};
 }
 void page_find(void) {
-  Page *p = top();
+  Page *p = staying();
   if (!p || !p->feed->songs_feed) return;
   if (grid_only(p)) p->feed->part = 0;
   az_type("find", p->feed->find, false);
@@ -729,7 +742,7 @@ void seen_cover_draw(void) {
   if (in < .002f) return;
   float size = fminf(on.w * (on.wide ? .8f : .90f), on.h * .86f), s = mix(seen.from.size, size, in), lean_x = 0, lean_y = 0;
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .96f * ease(q, 0, .8f)));
-  az_hot((Rect){0, 0, on.w, on.h}, H_COVER_AWAY, 0, "Close");
+  if (seen.in.to > 0) az_hot((Rect){0, 0, on.w, on.h}, H_COVER_AWAY, 0, "Close");
   if (on.wide && on.px >= 0) lean_x = (on.px / on.w - .5f) * .5f * q, lean_y = (on.py / on.h - .5f) * .4f * q;
   int scene = az_scene_begin(on.w, on.h, room(fmaxf(on.w, on.h) * 1.3f));
   sleeve(seen.art, (Pose){.at = {mix(seen.from.x, on.w / 2, in) - on.w / 2, on.h / 2 - mix(seen.from.y, on.h / 2, in), 0}, .yaw = seen.yaw.at + lean_x, .pitch = seen.pitch.at + lean_y}, s, 1);
@@ -751,21 +764,21 @@ static void drop(Page *p) {
 bool page_step(float dt, bool held) {
   bool moving = false;
   for (int i = 0; i < deep; i++) {
-    bool finger = held && i == deep - 1;
+    bool finger = held && pages + i == staying();
     if (on.wide && finger) continue;
     moving |= az_spring(&pages[i].in, dt, pages[i].in.to > 0 ? .44f : .38f, pages[i].in.to > 0 ? on.wide ? .08f : .10f : on.wide ? 0 : .06f);
-    if (pages[i].in.to > 0) moving |= held_step(&pages[i].held, dt, finger);   // going back it goes from where it was let go of
+    if (pages[i].in.to > 0) moving |= held_step(&pages[i].held, dt, finger);
+    else held_drift(&pages[i].held, dt);                      // going back it goes on as it was thrown
   }
   while (deep && pages[deep - 1].in.to == 0 && pages[deep - 1].in.at < .004f && !(held && on.wide)) {
     drop(pages + --deep);
     moving = true;
   }
-  Page *p = top();
+  Page *p = staying();
   if (p) moving |= scroll_step(&p->scroll, end(p), dt);
   return moving;
 }
 
-static bool pulled;
 void pages_close(void) {
   stream_shelf_close(upload_shelf);
   stream_release(upload_items);
@@ -780,8 +793,16 @@ void pages_close(void) {
   while (deep) drop(pages + --deep);
 }
 
+void page_pull(float dx, float dy, float x0, float y0) {
+  Page *p = staying();
+  if (!p) return;
+  if (!pulled) scroll_let_go(false);
+  pulled = true;
+  if (held_far(&p->held) < .0001f) p->held.fx = x0, p->held.fy = y0;
+  held_drag(&p->held, dx, dy);
+}
 void page_drag(float dx, float dy, float x0, float y0, float v) {
-  Page *p = top();
+  Page *p = staying();
   if (!p) return;
   if (!pulled && (dy < 0 || p->scroll.at > 0)) {
     scroll_catch(&p->scroll);
@@ -789,19 +810,21 @@ void page_drag(float dx, float dy, float x0, float y0, float v) {
     if (p->scroll.at >= 0) return;
     p->scroll = (Scroll){};
   }
-  pulled = true;                                              // the finger has the page, not what's on it
   p->scroll = (Scroll){};
-  if (held_far(&p->held) < .0001f) p->held.fx = x0, p->held.fy = y0;
-  held_drag(&p->held, dx, dy);
+  page_pull(dx, dy, x0, y0);
 }
-void page_drop(float v) {
-  Page *p = top();
+void page_drop(float across, float v, bool gone) {
+  Page *p = staying();
   if (p && pulled) {
-    if (v > 420 || (v > -200 && p->held.y.at > 110)) {
+    float x = p->held.x.at, sideways = x < 0 ? -across : across;   // away, whichever way it was pulled
+    bool goes = v > 420 || (sideways > 420 && fabsf(x) > 24) || (v > -200 && p->held.y.at > 110) || (sideways > -200 && fabsf(x) > 110);
+    p->held.x.speed = across;
+    p->held.y.speed = v;
+    if (goes && !gone) {
       p->in.to = 0;
-      p->in.speed = -clampf(v / on.h, 0, 5);
-    } else p->held.y.speed = v;
-    if (!p->in.to) find_end();
+      p->in.speed = -clampf(fmaxf(v, fabsf(across)) / on.h, 0, 5);
+      find_end();
+    }
   }
   pulled = false;
 }
@@ -811,15 +834,15 @@ void page_top(void) {
   s->at = fminf(s->at, on.h);
   s->speed = -s->at * 3;
 }
-Scroll *page_scroll(void) { return top() ? &top()->scroll : NULL; }
+Scroll *page_scroll(void) { return staying() ? &staying()->scroll : NULL; }
 void page_gone(StreamId id) {
   for (int i = 0; i < deep; i++)
-    if (pages[i].it.id == id) pages[i].in.to = 0;
+    if (pages[i].it.id == id) pages[i].in.to = 0, pulled = false;
   find_end();
 }
 bool page_is_pulled(void) { return pulled; }
 void page_wheel(AzWheel how, float dy) {
-  Page *p = top();
+  Page *p = staying();
   if (p) scroll_wheel(&p->scroll, how, dy, end(p));
 }
 
@@ -845,20 +868,21 @@ bool page_key(int k) {
   return true;
 }
 
-const StreamItem *page_release_item(int n) { return top() ? release(top(), n) : NULL; }
+const StreamItem *page_release_item(int n) { return staying() ? release(staying(), n) : NULL; }
 Spot page_cover_spot(void) {
-  float s = cover_size(top());
-  return (Spot){.x = left_edge() + s / 2, .y = cover_top(top()) + s / 2 - (on.wide ? 0 : top()->scroll.at), .size = s};
+  const Page *p = staying() ? staying() : top();
+  float s = cover_size(p);
+  return (Spot){.x = left_edge() + s / 2, .y = cover_top(p) + s / 2 - (on.wide ? 0 : p->scroll.at), .size = s};
 }
 const char *page_art(void) {
-  Page *p = top();
+  Page *p = staying();
   if (!p) return NULL;
   StreamItem it = p->feed->page ? p->feed->page->item : p->it;
   it.art = picture_of(p);
   return art_of(&it);
 }
 void page_release(int n) {
-  Page *p = top();
+  Page *p = staying();
   const StreamItem *it = p ? release(p, n) : NULL;
   if (!it) return;
   float size = release_size();
