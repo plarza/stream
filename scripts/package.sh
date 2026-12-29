@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds what ships from this commit, and installs or uploads nothing: package.sh mac [BUILD] the signed Mac app,
 # package.sh phone [BUILD] the signed iPhone archive, in build/ship. Without a build number it uses a timestamp.
-#   iPhone to TestFlight: scripts/testflight.sh     Mac: scripts/deploy.sh
+#   scripts/deploy.sh installs them.
 set -eu
 set -o pipefail
 cd "$(dirname "$0")/.."

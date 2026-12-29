@@ -22,14 +22,6 @@ TextStyle within(TextStyle t, float max) {
   return t;
 }
 
-void copy_text(char *to, size_t room, const char *s) {        // as much of it as there is room for, in whole letters
-  size_t n = strnlen(s, room);
-  if (n == room)
-    for (n--; n && (s[n] & 0xc0) == 0x80;) n--;
-  memmove(to, s, n);
-  to[n] = 0;
-}
-
 void clock_text(char out[16], float seconds) {
   int s = (int)fmaxf(0, seconds);
   if (s >= 3600) snprintf(out, 16, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
@@ -157,6 +149,17 @@ void cover_flat(Rect r, float radius, const char *art, float alpha, AzIcon none)
   az_stroke(r, radius, .5f, fade(WHITE, .10f * alpha));       // a black cover still has an edge
 }
 
+void line_cover(float x, float m, const char *art, float a) { cover_flat((Rect){x, m - LINE_COVER / 2, LINE_COVER, LINE_COVER}, 4, art, a, AZ_NOTE); }
+void line_words(float x, float m, float right, const char *title, const char *under, bool heard, float a) {
+  bool two = under && *under;
+  az_text(x, two ? m - 3 : m + 5.5f, title, within(type(on.wide ? 15 : 16.5f, heard ? 680 : 510, (heard ? 1 : .92f) * a), right - x));
+  if (two) az_text(x, m + 15, under, within(type(13.5f, 430, .54f * a), right - x));
+}
+void line_heard(float x, float m, float size, bool playing, float a) {
+  az_fill((Rect){x, m - size / 2, size, size}, 4, fade(BLACK, .55f * a));
+  dancing(x + size / 2, m, fade(WHITE, a), playing);
+}
+
 void cover_round(const char *art, float x, float y, float size, float alpha) { cover_flat((Rect){x - size / 2, y - size / 2, size, size}, size / 2, art, alpha, AZ_PERSON); }
 
 // ---- the real things
@@ -175,12 +178,11 @@ static Color card(StreamId id) {
 
 int sleeve(const char *art, Pose p, float size, float light) { return az_sleeve(cover(art, size), p, size, light); }
 
-// Where such a place is on the screen, seen from `distance`.
-Vec2 seen_at(int body, float x, float y, float distance) {
+// Where such a place is on the screen, of the scene that is being made.
+Vec2 seen_at(int body, float x, float y) {
   const Body *b = az_body_at(body);
   Vec3 at = {b->x.w + b->x.x * x + b->y.x * y + b->z.x * b->half.z, b->y.w + b->x.y * x + b->y.y * y + b->z.y * b->half.z, b->z.w + b->x.z * x + b->y.z * y + b->z.z * b->half.z};
-  float k = distance / (distance - at.z);
-  return (Vec2){on.w / 2 + at.x * k, on.h / 2 - at.y * k};
+  return az_project(at);
 }
 
 // Without a picture of its own a thing is a sleeve of plain card; an album's has its name printed on it, and an empty playlist's has nothing in it.

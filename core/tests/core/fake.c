@@ -439,6 +439,14 @@ static void route(Request *r) {
     w->lastfm += field(r, r->body, "sk")[0] != 0;
     return aza_add_text(&r->out, "{\"token\":\"t\",\"session\":{\"key\":\"sk\",\"name\":\"ada\"}}");
   }
+  if (is(r, "GET", "deezer/search")) return aza_add_text(&r->out, w->deezer ? w->deezer : "{\"data\":[]}");
+  if (is(r, "GET", "itunes/search")) return aza_add_text(&r->out, w->itunes ? w->itunes : "{\"results\":[]}");
+  if (is(r, "GET", "pictures/*")) {
+    r->kind = "image/jpeg";
+    aza_add(&r->out, aza_bytes("\xff\xd8\xff\xe0", 4));
+    for (int i = 0; i < 2048; i++) aza_add(&r->out, r->parts[1]);
+    return;
+  }
   if (is(r, "GET", "lyrics/get")) return put_found(r, aza_str(w->lyrics));
   if (is(r, "GET", "lyrics/search")) return aza_add_text(&r->out, "[]");
   // The page, and the script with the web player's client ID.

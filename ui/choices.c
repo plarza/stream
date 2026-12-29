@@ -59,21 +59,21 @@ static void parent_again(void) {
 static Choice *add(What what, AzIcon icon, const char *name) {
   Choice *c = choices + (count < MOST ? count++ : MOST - 1);
   *c = (Choice){.what = what, .icon = icon};
-  copy_text(c->title, sizeof c->title, name);
+  az_copy_text(c->title, sizeof c->title, name);
   return c;
 }
 
 static void to_open(Choice *c, StreamId id, const char *name, const char *picture) {
   c->id = id;
-  copy_text(c->by, sizeof c->by, name ? name : "");
-  copy_text(c->art, sizeof c->art, picture ? picture : "");
+  az_copy_text(c->by, sizeof c->by, name ? name : "");
+  az_copy_text(c->art, sizeof c->art, picture ? picture : "");
 }
 
 static void begin(const StreamItem *it) {
   char t[256], s[256], a[512];                                // `it` may be ours
-  copy_text(t, sizeof t, it->title);
-  copy_text(s, sizeof s, it->subtitle ? it->subtitle : "");
-  copy_text(a, sizeof a, it->art ? it->art : "");
+  az_copy_text(t, sizeof t, it->title);
+  az_copy_text(s, sizeof s, it->subtitle ? it->subtitle : "");
+  az_copy_text(a, sizeof a, it->art ? it->art : "");
   memcpy(title, t, sizeof t);
   memcpy(subtitle, s, sizeof s);
   memcpy(art, a, sizeof a);

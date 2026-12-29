@@ -402,6 +402,24 @@ static void window_shots(void) {
   }
 }
 
+// The edges of things, at the screen's own pixels and, with FINE=4, at so many times as many: what the first lacks of the second is aliasing.
+static void edges(void) {
+  float fine = getenv("FINE") ? atof(getenv("FINE")) : 1;
+  screen(true, 1440, 900, 2 * fine);
+  fake_play(9, 2, 63000), stream_toggle(NULL);
+  settled(@"wall");
+  app.pointer(400, 260), settled(@"hover"), app.pointer(-1, -1), run(1);
+  stream_toggle(NULL);
+  const StreamPlayer *p = stream_player(NULL);
+  open_album_of(p->track), settled(@"page"), stream_release(p);
+  app.key(27, false), run(1), look();
+  ui_player(0), settled(@"player");
+  touch_named("Moving colours"), settled(@"colours"), touch_named("Moving colours");
+  ui_player(-1), run(1), ui_show(playlist(1)), settled(@"playlist");
+  screen(false, 402, 874, 3 * fine);
+  settled(@"phone-wall");
+  ui_player(0), settled(@"phone-player");
+}
 // The records of what was pressed in a colour.
 static void records(void) {
   static const int which[] = {0, 1, 2, 11, 12, 15, 16, 17, 20, 22, 25, 27};
@@ -1037,7 +1055,7 @@ static void every_language_can_be_read(void) {
     int n = az_text_line(s, 200, t), all = (int)strlen(s);
     SO(n > 12 && n < all && (s[n] & 0xc0) != 0x80);
     char line[256];
-    copy_text(line, n + 1, s);
+    az_copy_text(line, n + 1, s);
     SO(az_text_width(line, t) <= 200);
     SO(az_text_width(s, within(t, 200)) > 120 && az_text_width(s, within(t, 200)) <= 201);
   }
@@ -1046,7 +1064,7 @@ static void every_language_can_be_read(void) {
   az_text_part(arabic[0], 0, 6, t, first);
   SO(first[1] > whole - 2 && first[0] > whole / 2);
   char cut[8];
-  copy_text(cut, 6, arabic[0]);
+  az_copy_text(cut, 6, arabic[0]);
   SO(strlen(cut) == 4);
   fake_duet("فيروز, أم كلثوم", "فيروز", "أم كلثوم");
   ui_player(0);
@@ -1603,7 +1621,7 @@ static void a_held_finger_goes_on_to_a_choice(void) {
   app.touch(AZ_TOUCH, r.x + 100, r.y + 20, now), go(.8);
   SO(az_choices_are_open());
   AzRect c = named("Play next")->r;
-  for (int i = 1; i <= 8; i++) run(1 / 60.0), app.touch(AZ_MOVE, mix(r.x + 100, c.x + 60, i / 8.f), mix(r.y + 20, c.y + 20, i / 8.f), now);
+  for (int i = 1; i <= 8; i++) run(1 / 60.0), app.touch(AZ_MOVE, mixf(r.x + 100, c.x + 60, i / 8.f), mixf(r.y + 20, c.y + 20, i / 8.f), now);
   app.touch(AZ_UP, c.x + 60, c.y + 20, now), go(.6);
   SO(!az_choices_are_open());
   SO(strstr(fake_did, "next"));
@@ -1739,6 +1757,21 @@ static void a_record_is_only_out_while_it_plays(void) {
     stream_toggle(NULL), go(2);
     SO(records_out() == 0);
     stream_toggle(NULL);
+  }
+}
+// Covers are covers: an artist's records stand as the library's do, as large, and are played from there too.
+static void every_wall_is_the_same_wall(void) {
+  for (int wide = 0; wide < 2; wide++) {
+    anew(wide, wide ? 1920 : 402, wide ? 1050 : 874), go(.5);
+    float size = nth(H_ITEM, 1).r.w;
+    const StreamPlayer *p = stream_player(NULL);
+    open_artist(p->track->artist_id, "x"), stream_release(p), go(1.5);
+    az_scroll_to(page_scroll(), 600), go(1);
+    AzRect r = nth(H_RELEASE, 1).r;
+    SO(fabsf(r.w - size) < size * .12f);
+    if (!wide) continue;
+    app.pointer(r.x + r.w / 2, r.y + r.h / 2), go(.5);
+    SO(nth(H_RELEASE_PLAY, 1).r.w > 20);
   }
 }
 static void window_(void) { anew(true, 1280, 800), go(.5); }
@@ -1946,6 +1979,7 @@ static int check(void) {
   a_song_is_heard_as_it_is_moved_through();
   a_record_is_turned_by_hand();
   a_row_is_lifted_and_carried();
+  every_wall_is_the_same_wall();
   what_moves_can_be_caught();
   a_record_is_only_out_while_it_plays();
   two_clicks_mean_one();
@@ -2147,6 +2181,9 @@ int main(int argc, char **argv) {
       out = @(argv[2]);
       if (argc > 3) window_shots();                           // the phone's and the window's side by side: run.sh starts both
       else shots(), languages();
+    } else if (argc > 2 && !strcmp(argv[1], "edges")) {
+      out = @(argv[2]);
+      edges();
     } else if (argc > 2 && !strcmp(argv[1], "records")) {
       out = @(argv[2]);
       records();

@@ -9,16 +9,7 @@
 #include <string.h>
 #include <time.h>
 
-#define PI 3.14159265f
 #define RED RGB(0xff453a)     // what can't be undone
-
-static inline float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
-static inline float mix(float a, float b, float t) { return a + (b - a) * t; }
-static inline float ease(float v, float a, float b) {   // 0 before a, 1 after b, and gently between
-  v = clampf((v - a) / (b - a), 0, 1);
-  return v * v * (3 - 2 * v);
-}
-static inline float toward(float at, float to, float dt, float speed) { return at + (to - at) * (1 - expf(-speed * dt)); }
 
 // ---- the screen, this frame
 typedef struct {
@@ -43,7 +34,6 @@ TextStyle in_middle(TextStyle t);
 TextStyle at_right(TextStyle t);
 TextStyle numbers(TextStyle t);
 TextStyle within(TextStyle t, float max);
-void copy_text(char *to, size_t room, const char *s);
 void day_text(char out[32], const char *released);             // "Today", "3 Nov"
 void clock_text(char out[16], float seconds);
 
@@ -51,6 +41,11 @@ void clock_text(char out[16], float seconds);
 typedef AzCover Cover;
 Cover cover(const char *art, float points);
 void cover_soon(const char *art, float points);               // it will be wanted
+// A line of a list, wherever that is: a cover, what it is called and whose it is, on what a mouse, a finger or the keys are on.
+enum { LINE_COVER = 44, LINE_ROUND = 12 };
+void line_cover(float x, float middle, const char *art, float alpha);
+void line_words(float x, float middle, float right, const char *title, const char *under, bool heard, float alpha);
+void line_heard(float x, float middle, float size, bool playing, float alpha);   // over its cover, while it plays
 void cover_round(const char *art, float x, float y, float size, float alpha);   // an artist
 void cover_flat(Rect r, float radius, const char *art, float alpha, AzIcon none);
 void covers_frame(void);
@@ -62,7 +57,7 @@ Room room(float distance);
 Room room_of_many(float distance);                                    // the same for a wall of them: the light is as strong on each
 int sleeve(const char *art, Pose p, float size, float light);
 typedef struct { int front; float size; } Stood;              // the body in front, and how big it is
-Vec2 seen_at(int body, float x, float y, float distance);
+Vec2 seen_at(int body, float x, float y);
 Stood stand(const StreamItem *it, Pose p, float size, float light);   // a playlist is a stack: what was added last looks out behind it
 const char *who(const StreamTrack *t);                        // who it is by; "" where nobody knows
 const char *art_of_song(const StreamTrack *t);
@@ -92,7 +87,7 @@ enum {
   H_JUMP, H_TAKE_OUT, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_CLOSE,
   H_CONNECT, H_FOLDERS, H_SONG_HELD, H_SONG_OUT, H_DONE,
   H_ROW_NEXT, H_SEE_COVER, H_PILL, H_FIND, H_FIND_END, H_BIO, H_AGAIN, H_STOP_DOWNLOADS, H_FORGET, H_FORGET_ALL, H_PROBLEM,
-  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP, H_SLEEVE, H_NEWEST, H_FIELD,
+  H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP, H_SLEEVE, H_NEWEST, H_FIELD, H_RELEASE_PLAY,
 };
 void about_to(StreamId song, bool touched);                   // it is under the mouse, or under a finger: so that it plays at once
 void button_in(float wide, AzIcon icon, float x, float y, float size, Color c, int what, const char *name);   // with no more room than that
@@ -189,6 +184,13 @@ bool shelf_is_new(int n);                                    // a release of the
 
 // ---- screens
 typedef struct { float x, y, size, yaw, pitch; } Spot;        // where a cover stands on the screen
+// ---- a wall of covers (grid.c)
+typedef struct { float x, y, w, columns, lean; int what, plays; } Grid;   // its left, its top as it is scrolled, its width; what a cover on it, and its button, are touched as
+Grid grid_in(float x, float y, float w, int what, int plays);  // as large as the library's covers are
+Spot grid_place(const Grid *g, int i);                        // where the i-th stands, flat
+Spot grid_spot(const Grid *g, int i);                         // and how it is turned there
+float grid_height(const Grid *g, int count);
+void grid_draw(const Grid *g, int count, const StreamItem *(*at)(int i), bool (*is_new)(int i), int chosen, float leaving, float alpha);
 void wall_draw(float leaving);
 bool wall_step(float dt);
 Spot wall_spot(int i);

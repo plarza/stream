@@ -119,7 +119,7 @@ static float to_actions(const Page *p) { return by_of(p) ? 84 : 66; }   // from 
 static float column(void) { return on.wide ? 44 + cover_size(&(Page){}) * 1.46f + 20 : 0; }   // past the record
 static float left_edge(void) { return SIDE + (on.wide ? 22 : 0); }
 // By itself the sleeve stands in the middle of a phone. As its record comes out it makes room for it.
-static float cover_x(const Page *p) { return on.wide || !has_record(p) ? left_edge() + cover_size(p) / 2 : mix(on.w / 2, left_edge() + cover_size(p) / 2, p->comes.at); }
+static float cover_x(const Page *p) { return on.wide || !has_record(p) ? left_edge() + cover_size(p) / 2 : mixf(on.w / 2, left_edge() + cover_size(p) / 2, p->comes.at); }
 static float text_width(void) { return (on.wide ? column() - 44 : on.w) - SIDE * 2; }
 static float title_size(const char *s) {   // a long name is set smaller, so that it still fits on two lines
   float size = on.wide ? 32 : 30;
@@ -152,8 +152,7 @@ static float notes(const Page *p, float x, float y, float alpha, bool draw) {
     snprintf(line, sizeof line, "Downloading %u of %u%s%s", now, page->can_download, *left ? ", " : "", left);
     if (draw) {
       az_text(x, at + 13, line, within(quiet, w));
-      az_fill((Rect){x, at + 24, w, 3}, 1.5f, fade(WHITE, .14f * alpha));
-      az_fill((Rect){x, at + 24, fmaxf(3, w * clampf((page->downloaded + part) / page->can_download, 0, 1)), 3}, 1.5f, fade(WHITE, .9f * alpha));
+      az_progress((Rect){x, at + 24, w, 4}, (page->downloaded + part) / page->can_download, fade(WHITE, .92f * alpha));
     }
     stream_release(d);
     at += 42;
@@ -255,15 +254,13 @@ static void draw_coming(float x, float w, float y, float alpha) {
   if (d->seconds_left) time_left(left, d->seconds_left);
   if (wide + az_text_width(left, type(13, 450, 1)) + 76 < w) az_text(x + w - 60, y + 20, left, at_right(type(13, 450, .6f * alpha)));
   az_link(x + w, y + 20, "Stop", at_right(type(14, 600, .85f * alpha)), H_STOP_DOWNLOADS, 0);
-  az_fill((Rect){x, y + 36, w, 4}, 2, fade(WHITE, .14f * alpha));
-  az_fill((Rect){x, y + 36, fmaxf(4, w * clampf((d->done + d->progress) / d->total, 0, 1)), 4}, 2, fade(WHITE, .92f * alpha));
+  az_progress((Rect){x, y + 36, w, 4}, (d->done + d->progress) / d->total, fade(WHITE, .92f * alpha));
   const StreamRows *rows = stream_songs(coming_songs);
   for (uint32_t i = 0; rows && i < rows->count && i < COMING; i++) {
     const StreamTrack *t = rows->rows[i].track;
     float m = y + 72 + i * 52, a = t->id == d->current ? alpha : .5f * alpha;
-    cover_flat((Rect){x, m - 20, 40, 40}, 4, art_of_song(t), a, AZ_NOTE);
-    az_text(x + 54, m - 2, t->title, within(type(15, 520, a), w - 120));
-    az_text(x + 54, m + 15, who(t), within(type(13, 430, .6f * a), w - 120));
+    line_cover(x, m, art_of_song(t), a);
+    line_words(x + 58, m, x + w, t->title, who(t), false, a);
   }
   int more = (int)d->queued_count + (d->current != 0) - COMING;
   if (more > 0) {
@@ -276,21 +273,6 @@ static void draw_coming(float x, float w, float y, float alpha) {
 
 static const char *const PARTS[] = {"Songs", "Albums", "Artists"}, *const RELEASES[] = {"All", "Albums", "Singles", "EPs"};
 static int pill_of(StreamReleaseKind k) { return k == STREAM_RELEASE_SINGLE ? 2 : k == STREAM_RELEASE_EP ? 3 : 1; }
-
-static float pills(const char *const *names, int n, unsigned has, int now, float x, float y, float alpha) {
-  for (int i = 0; i < n; i++) {
-    if (!(has >> i & 1)) continue;
-    TextStyle t = type(14, 560, (i == now ? 1 : .55f) * alpha);
-    float w = az_text_width(names[i], t) + 26;
-    Rect r = {x, y, w, 32};
-    float in = fmaxf(az_over(r) ? .07f : 0, .10f * az_press(H_PILL, i));
-    if (i == now || in > 0) az_fill(r, 16, fade(WHITE, ((i == now ? .16f : 0) + in) * alpha));
-    az_text(x + 13, y + 21, names[i], t);
-    if (alpha > .9f) az_hot(r, H_PILL, i, names[i]);
-    x += w + 4;
-  }
-  return x;
-}
 
 static bool finding(const Page *p) { return *p->feed->find || (p == staying() && az_typing_is("find")); }
 // What an artist brought out in the last weeks stands over their songs.
@@ -310,32 +292,24 @@ static float band_height(const Page *p) {
 }
 static void draw_band(const Page *p, float x, float w, float y, float alpha) {
   if (is_uploads(p)) {
-    pills(PARTS, 3, 7, p->feed->part, x - 6, y + 4, alpha);
+    az_chips(x - 6, y + 4, PARTS, 3, 7, p->feed->part, alpha, H_PILL);
     if (finding(p)) x += 250, w -= 250;
   }
   if (finding(p) && w > 60) {
-    bool typing = az_typing_is("find");
     Rect r = {x, y + 3, fminf(w, 420), 36};
     az_fill(r, 18, fade(WHITE, .10f * alpha));
-    az_icon(AZ_SEARCH, x + 19, y + 21, 13, fade(WHITE, .6f * alpha));
-    if (!typing || !*p->feed->find) az_text(x + 35, y + 26.5f, *p->feed->find ? p->feed->find : "Find", within(type(15, 480, (*p->feed->find ? 1 : .45f) * alpha), r.w - 76));
-    if (typing) az_field(x + 35, y + 26.5f, p->feed->find, within(type(15, 480, alpha), r.w - 76));
-    az_icon(AZ_CLEAR, r.x + r.w - 19, y + 21, 11 * (1 - .2f * az_press(H_FIND_END, 0)), fade(WHITE, (az_under_mouse(H_FIND_END, 0) ? 1 : .6f) * alpha));
-    az_hot(r, H_FIND, 0, "Find");
-    az_hot((Rect){r.x + r.w - 44, r.y - 4, 44, 44}, H_FIND_END, 0, "Close");
+    az_find_field(r, "find", p->feed->find, "Find", alpha, H_FIND, H_FIND_END, "Close");
   } else if (is_downloaded(p)) draw_coming(x, w, y + 4, alpha);
   const StreamRelease *new_ = newest(p);
   if (new_) {
     static const char *const kinds_[] = {"Album", "Single", "EP", "Compilation"};
     char when[32], line[64];
     Rect r = {x - 10, y + 2, w + 20, NEWEST - 14};
-    float in = az_press(H_NEWEST, 0);
-    if (in > 0 || az_over(r)) az_fill(r, 14, fade(WHITE, fmaxf(az_over(r) ? .06f : 0, .11f * in) * alpha));
+    az_ground(r, LINE_ROUND, H_NEWEST, 0, false, alpha);
     cover_flat((Rect){x, y + 9, 56, 56}, 4, art_of(&new_->item), alpha, AZ_DISC);
     day_text(when, new_->date);
     snprintf(line, sizeof line, "%s  ·  %s", when, kinds_[new_->kind]);
-    az_text(x + 70, y + 34, new_->item.title, within(type(16.5f, 600, alpha), w - 110));
-    az_text(x + 70, y + 53, line, within(type(13.5f, 430, .56f * alpha), w - 110));
+    line_words(x + 70, y + 37, x + w - 24, new_->item.title, line, false, alpha);
     az_icon(AZ_RIGHT, x + w - 6, y + 37, 11, fade(WHITE, .3f * alpha));
     if (alpha > .9f) az_hot(r, H_NEWEST, 0, kept(new_->item.title));
     y += NEWEST;
@@ -345,12 +319,6 @@ static void draw_band(const Page *p, float x, float w, float y, float alpha) {
 
 // ---- covers under its songs: an artist's records, the albums your files make up
 
-static int release_columns(void) { return on.wide ? (int)clampf((on.page - column()) / 190, 2, 8) : 2; }
-static float release_size(void) {
-  float w = on.wide ? on.page - column() - 48 : on.w - SIDE * 2, gap = 16;
-  int n = release_columns();
-  return (w - gap * (n - 1)) / n;
-}
 static int releases(const Page *p) {
   const StreamPage *page = p->feed->page;
   if (grid_only(p)) return (int)uploads_of(p->feed->part).count;
@@ -373,11 +341,15 @@ static unsigned kinds(const Page *p) {
   for (uint32_t i = 0; page && i < page->release_count; i++) has |= 1u << pill_of(page->releases[i].kind);
   return has;
 }
-static float releases_top(const Page *p) { return grid_only(p) ? 8 : __builtin_popcount(kinds(p)) > 2 ? 94 : 54; }
+static float releases_top(const Page *p) { return grid_only(p) ? 0 : __builtin_popcount(kinds(p)) > 2 ? 88 : 48; }
+static Grid releases_at(const Page *p, float y) {            // y: where the part of the page begins that they are in
+  float side = on.wide ? 20 : 16, x = on.wide ? column() : 0;
+  return grid_in(x + side, y + releases_top(p), (on.wide ? on.page : on.w) - x - side * 2, H_RELEASE, H_RELEASE_PLAY);
+}
 static float releases_height(const Page *p) {
-  int n = releases(p), c = release_columns();
-  bool any = grid_only(p) ? n : p->feed->page && p->feed->page->release_count;
-  return any ? releases_top(p) + (n + c - 1) / c * (release_size() + 58) : 0;
+  bool any = grid_only(p) ? releases(p) : p->feed->page && p->feed->page->release_count;
+  Grid g = releases_at(p, 0);
+  return any ? releases_top(p) + grid_height(&g, releases(p)) : 0;
 }
 
 static float songs_width(void) { return on.wide ? on.page - column() - 24 : on.w; }
@@ -466,16 +438,8 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   bool playing;
   plays_from(f->id, &playing);
   Rect play = {x, y - 22, 104, 44};
-  if (f->editing) {
-    az_fill(play, 22, fade(WHITE, (.94f - .24f * az_press(H_DONE, 0) + (az_over(play) ? .06f : 0)) * alpha));
-    az_text(x + 52, y + 5.5f, "Done", in_middle((TextStyle){.size = 15.5f, .weight = 640, .color = fade(BLACK, alpha)}));
-    if (alpha > .5f) az_hot(play, H_DONE, 0, "Done");
-    return;
-  }
-  az_fill(play, 22, fade(WHITE, (.94f - .24f * az_press(H_PLAY, 0) + (az_over(play) ? .06f : 0)) * alpha));
-  az_icon(playing ? AZ_PAUSE : AZ_PLAY, x + 28, y, 15, fade(BLACK, alpha));
-  az_text(x + 43, y + 5.5f, playing ? "Pause" : "Play", (TextStyle){.size = 15.5f, .weight = 640, .color = fade(BLACK, alpha)});
-  if (alpha > .5f) az_hot(play, H_PLAY, 0, playing ? "Pause" : "Play");
+  if (f->editing) return az_pill(play, AZ_NONE, "Done", true, alpha, H_DONE, 0);
+  az_pill(play, playing ? AZ_PAUSE : AZ_PLAY, playing ? "Pause" : "Play", true, alpha, H_PLAY, 0);
   const StreamPage *p = f->page;
   struct { AzIcon icon; int what; const char *name; bool lit; } all[8];
   int n = 0;
@@ -500,11 +464,8 @@ void head_actions(Feed *f, float x, float y, float alpha) {
   x += 104;
   if (saves && artist) {                                      // a word: what it does isn't to be guessed
     const char *name = p->saved ? "Following" : "Follow";
-    float wide = az_text_width(name, type(15.5f, 620, 1)) + 40;
-    Rect r = {x + 10, y - 22, wide, 44};
-    az_fill(r, 22, fade(WHITE, (p->saved ? .10f + .08f * az_over(r) : .18f + .08f * az_over(r) + .10f * az_press(H_SAVE, 0)) * alpha));
-    az_text(r.x + wide / 2, y + 5.5f, name, in_middle(type(15.5f, 620, (p->saved ? .72f : 1) * alpha)));
-    if (alpha > .5f) az_hot(r, H_SAVE, 0, name);
+    float wide = az_pill_wide(name, AZ_NONE);
+    az_pill((Rect){x + 10, y - 22, wide, 44}, AZ_NONE, name, false, (p->saved ? .8f : 1) * alpha, H_SAVE, 0);
     x += wide + 10;
     room_ -= wide + 10;
   }
@@ -544,7 +505,7 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
     from.size = size;
   }
   float shown = from.size;
-  float x = mix(from.x, cover_x(p), in), y = mix(from.y, cover_top(p) + size / 2 + up, in), s = mix(shown, size, in);
+  float x = mixf(from.x, cover_x(p), in), y = mixf(from.y, cover_top(p) + size / 2 + up, in), s = mixf(shown, size, in);
   if (y + s < -40) {
     az_scene_skip();
     return;
@@ -558,14 +519,14 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
     return;
   }
   // The camera comes to stand in front of the two of them, so that they turn as one thing does.
-  Room r = room(mix(on.wide ? fmaxf(on.w, on.h) * 1.05f : size * 3.4f, size * 3.4f, q));
+  Room r = room(mixf(on.wide ? fmaxf(on.w, on.h) * 1.05f : size * 3.4f, size * 3.4f, q));
   r.before = (Vec2){(x + s * .24f * p->comes.at - on.w / 2) * (on.wide ? q : 1), (on.h / 2 - y) * (on.wide ? q : 1)};
   r.dark = .5f;
   int scene = az_scene_begin(on.w, on.h, r);
   Rect here_ = {x - s / 2, y - s / 2, s, s};
-  float out = p->comes.at, turned = has_record(p) ? mix(.14f, .46f, out) * q : 0;
+  float out = p->comes.at, turned = has_record(p) ? mixf(.14f, .46f, out) * q : 0;
   x -= s * (1 - cosf(turned)) * .62f * (on.wide ? 1 : out);   // turned, its left edge still stands where the words begin
-  Pose pose = {.at = {x - on.w / 2, on.h / 2 - y, (on.wide ? 90 * sinf(q * PI) : 0) - s * .12f * az_sprung(H_SEE_COVER, 0)}, .yaw = mix(from.yaw, has_record(p) ? -mix(.14f, .46f, out) : -.10f, in), .pitch = mix(from.pitch, 0, in)};
+  Pose pose = {.at = {x - on.w / 2, on.h / 2 - y, (on.wide ? 90 * sinf(q * PI) : 0) - s * .12f * az_sprung(H_SEE_COVER, 0)}, .yaw = mixf(from.yaw, has_record(p) ? -mixf(.14f, .46f, out) : -.10f, in), .pitch = mixf(from.pitch, 0, in)};
   if (on.wide && in > .98f && az_over(here_)) {                  // it leans after the mouse here too
     pose.yaw += clampf((on.px - x) / s, -.6f, .6f) * .22f;
     pose.pitch += clampf((on.py - y) / s, -.6f, .6f) * .22f;
@@ -582,40 +543,15 @@ static void draw_cover(const Page *p, const StreamItem *it, float in, float up) 
   if (in > .98f) az_hot(here_, H_SEE_COVER, 0, "See the cover");
 }
 
+static const Page *showing;
+static const StreamItem *shown_release(int i) { return release(showing, i); }
 static void draw_releases(const Page *p, float x, float y0, float alpha) {
-  int n = releases(p), c = release_columns();
-  if (!releases_height(p) || y0 > on.h) {
-    az_scene_skip();
-    return;
-  }
-  float size = release_size(), step = size + 58, top_ = releases_top(p);
-  int scene = az_scene_begin(on.w, on.h, room_of_many(on.wide ? on.w * 1.05f : 1300));
-  int first = (int)clampf((-y0 - top_) / step, 0, n) * c;
-  for (int i = first; i < n; i++) {
-    float cx = x + size / 2 + i % c * (size + 16), cy = y0 + top_ + i / c * step + size / 2;
-    if (cy - size / 2 > on.h) break;
-    bool lit = az_over((Rect){cx - size / 2, cy - size / 2, size, size}) || i == p->chosen - 1;
-    float back = az_sprung(H_RELEASE, i) * (on.wide ? 30 : 84) + (lit && on.wide ? -20 : 0);
-    Pose q = {.at = {cx - on.w / 2, on.h / 2 - cy, -back}, .yaw = lit && on.px >= 0 ? clampf((on.px - cx) / size, -.5f, .5f) * .4f : 0, .pitch = lit && on.px >= 0 ? clampf((on.py - cy) / size, -.5f, .5f) * .4f : 0};
-    if (release(p, i)->kind != STREAM_ARTIST) stand(release(p, i), q, size, 1);
-  }
-  az_scene_end();
-  az_scene_image((Rect){0, 0, on.w, on.h}, scene, alpha);
-  for (int i = first; i < n; i++) {
-    float cy = y0 + top_ + i / c * step + size / 2;
-    if (cy - size / 2 > on.h) break;
-    if (release(p, i)->kind == STREAM_ARTIST) cover_round(release(p, i)->art, x + size / 2 + i % c * (size + 16), cy, size, alpha);
-  }
+  if (!releases_height(p) || y0 > on.h) return az_scene_skip();
+  Grid g = releases_at(p, y0);
+  showing = p;
+  grid_draw(&g, releases(p), shown_release, NULL, p->chosen - 1, 0, alpha);
   if (!grid_only(p)) az_text(x, y0 + 36, "Albums", display(19, alpha));
-  if (top_ > 90) pills(RELEASES, 4, kinds(p), p->feed->part, x - 6, y0 + 50, alpha);
-  for (int i = first; i < n; i++) {
-    float left = x + i % c * (size + 16), y = y0 + top_ + i / c * step + size;
-    if (y - size > on.h) break;
-    const StreamItem *it = release(p, i);
-    az_text(left, y + 22, it->title, within(type(15, i == p->chosen - 1 ? 720 : 560, .95f * alpha), size));
-    az_text(left, y + 39, it->subtitle, within(type(13, 430, .48f * alpha), size));
-    if (alpha > .9f) az_hot((Rect){left, y - size, size, step - 10}, H_RELEASE, i, kept(it->title));
-  }
+  if (releases_top(p) > 60) az_chips(x - 6, y0 + 50, RELEASES, 4, kinds(p), p->feed->part, alpha, H_PILL);
 }
 
 static void draw_songs(const Page *p, float x, float w, float y0, float from, float foot, float alpha) {
@@ -643,11 +579,8 @@ static void draw_nothing(const Page *p, float x, float w, float y, float alpha) 
   az_text(m, y + 60, what, within(in_middle(type(16.5f, 500, .55f * alpha)), w - 40));
   if (!lost) return;
   const char *name = f->no_spotify ? "Connect Spotify" : "Try again";
-  float wide = az_text_width(name, type(15.5f, 620, 1)) + 44;
-  Rect r = {m - wide / 2, y + 84, wide, 42};
-  az_fill(r, 21, fade(WHITE, (az_over(r) ? .22f : .14f) * alpha));
-  az_text(m, y + 110.5f, name, in_middle(type(15.5f, 620, alpha)));
-  if (alpha > .9f) az_hot(r, f->no_spotify ? H_CONNECT : H_AGAIN, 0, name);
+  float wide = az_pill_wide(name, AZ_NONE);
+  az_pill((Rect){m - wide / 2, y + 84, wide, 44}, AZ_NONE, name, false, alpha, f->no_spotify ? H_CONNECT : H_AGAIN, 0);
 }
 
 // An artist's wide photo is the better one. Without any: the first song's.
@@ -734,7 +667,7 @@ static void page_draw_there(int i) {
     bool stays = !of_artist(p) && !is_downloaded(p);
     float head = stays ? 60 + band_height(p) + (table ? 26 : 0) : 60;
     if (stays) draw_band(p, x + side, w - side * 2, 60, v);
-    az_clip((Rect){x, head, w + 24, foot - head});
+    az_clip_soft((Rect){x, head, w + 24, foot - head}, p->scroll.at);
     if (!stays) draw_band(p, x + side, w - side * 2, 60 + up, v);
     draw_songs(p, x, w, y0, head, foot, v);
     draw_releases(p, x + side, below, v);
@@ -812,12 +745,12 @@ void seen_cover_draw(void) {
   float in = seen.in.at, q = clampf(in, 0, 1), there = az_still ? q : 1;
   if (in < .002f) return;
   if (az_still) in = 1;
-  float size = fminf(on.w * (on.wide ? .8f : .90f), on.h * .86f), s = mix(seen.from.size, size, in), lean_x = 0, lean_y = 0;
+  float size = fminf(on.w * (on.wide ? .8f : .90f), on.h * .86f), s = mixf(seen.from.size, size, in), lean_x = 0, lean_y = 0;
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .96f * ease(q, 0, .8f)));
   if (seen.in.to > 0) az_cover(true);
   if (on.wide && on.px >= 0) lean_x = (on.px / on.w - .5f) * .5f * q, lean_y = (on.py / on.h - .5f) * .4f * q;
   int scene = az_scene_begin(on.w, on.h, room(fmaxf(on.w, on.h) * 1.3f));
-  sleeve(seen.art, (Pose){.at = {mix(seen.from.x, on.w / 2, in) - on.w / 2, on.h / 2 - mix(seen.from.y, on.h / 2, in), 0}, .yaw = seen.yaw.at + lean_x, .pitch = seen.pitch.at + lean_y}, s, 1);
+  sleeve(seen.art, (Pose){.at = {mixf(seen.from.x, on.w / 2, in) - on.w / 2, on.h / 2 - mixf(seen.from.y, on.h / 2, in), 0}, .yaw = seen.yaw.at + lean_x, .pitch = seen.pitch.at + lean_y}, s, 1);
   az_scene_end();
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, there);
 }
@@ -885,7 +818,8 @@ bool page_key(int k) {
   if (p && p->scroll.by_hand > p->chosen_at) p->chosen = 0;
   if (p) p->chosen_at = on.now;
   if (!p || (k != 'u' && k != 'd' && k != 'l' && k != 'r' && k != '\n')) return false;
-  int records = on.wide ? releases(p) : 0, c = release_columns();
+  Grid g = releases_at(p, list_top(p) + songs_height(p));
+  int records = on.wide ? releases(p) : 0, c = (int)g.columns;
   if (p->chosen > records) p->chosen = 0;
   if (records && (p->chosen || !n || grid_only(p) || (k == 'd' && p->feed->picked_n && p->feed->anchor == n - 1))) {   // the records under the songs
     int now = p->chosen - 1;
@@ -903,8 +837,8 @@ bool page_key(int k) {
       if (to < 0 || to >= records) return true;
       p->chosen = to + 1;
       picked_clear(p->feed);
-      float size = release_size(), y = list_top(p) + songs_height(p) + releases_top(p) + to / c * (size + 58);
-      az_scroll_show(&p->scroll, y - 20, y + size + 60);
+      Spot at = grid_place(&g, to);
+      az_scroll_show(&p->scroll, at.y - at.size / 2 - 24, at.y + at.size / 2 + 48);
       az_mouse_away();
       return true;
     }
@@ -948,8 +882,6 @@ void page_release(int n) {
   Page *p = staying();
   const StreamItem *it = p ? release(p, n) : NULL;
   if (!it) return;
-  float size = release_size();
-  int c = release_columns();
-  float x = (on.wide ? column() + 20 : SIDE) + size / 2 + n % c * (size + 16), y0 = list_top(p) - p->scroll.at + songs_height(p);
-  page_open(it, (Spot){.x = x, .y = y0 + releases_top(p) + n / c * (size + 58) + size / 2, .size = size});
+  Grid g = releases_at(p, list_top(p) - p->scroll.at + songs_height(p));
+  page_open(it, grid_spot(&g, n));
 }

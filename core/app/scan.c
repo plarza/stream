@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 
-#define SCAN_VERSION "6"  // raised when what's read from a file changes, so that every file is read again
 enum { AT_ONCE = 256 };   // files read before they're written to the library
 
 struct StreamScan {
@@ -416,6 +415,7 @@ static void look_through(StreamCore *core, const StreamTexts *folders, Known *kn
     hash_all(core);
     stream_publish_songs(core);
     stream_send_soon(core);
+    stream_covers_ahead(core);
   }
   free(new.items);
   free(gone.items);

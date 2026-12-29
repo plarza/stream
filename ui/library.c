@@ -72,7 +72,7 @@ void sort_feed(Feed *f, StreamSort s) {
 }
 void feed_find(Feed *f, const char *words) {
   if (!strcmp(f->find, words)) return;
-  copy_text(f->find, sizeof f->find, words);
+  az_copy_text(f->find, sizeof f->find, words);
   f->editing = false;
   picked_clear(f);
   stream_songs_reorder(f->songs_feed, feed_order(f));
@@ -381,7 +381,7 @@ uint64_t thing_key(int what, int n) {
     stream_release(p);
     return id;
   }
-  if (what == H_RELEASE) {
+  if (what == H_RELEASE || what == H_RELEASE_PLAY) {
     const StreamItem *it = page_release_item(n);
     return it ? it->id : 0;
   }
@@ -462,8 +462,7 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   stream_release(p);
   if (alpha > .9f) az_hot(r, H_ROW, i, t->title);
   bool picked = row_picked(f, i);
-  float in = az_press(H_ROW, i);
-  if (picked || az_over(r) || in > 0) az_fill((Rect){r.x + 4, r.y + 2, r.w - 8, r.h - 4}, 12, fade(WHITE, (picked ? .14f : fmaxf(az_over(r) ? .06f : 0, .11f * in)) * alpha));
+  az_ground((Rect){r.x + 4, r.y + 1, r.w - 8, r.h - 2}, LINE_ROUND, H_ROW, i, picked, alpha);
   float x = r.x + 20, w = r.w - 40, y = r.y;
   char when[32], left[40], long_[32], line[96];
   day_text(when, e->released);
@@ -474,8 +473,7 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   if (playing) dancing(x + 7, y + 20, fade(WHITE, alpha), true);
   float lx = playing ? x + 24 : x, wide = az_text(lx, y + 24, line, type(12.5f, 480, .50f * alpha));
   if (begun) {
-    az_fill((Rect){lx + wide + 12, y + 18, 48, 3}, 1.5f, fade(WHITE, .18f * alpha));
-    az_fill((Rect){lx + wide + 12, y + 18, 48 * clampf(e->resume_ms / fmaxf(t->duration_ms, 1), .04f, 1), 3}, 1.5f, fade(WHITE, .85f * alpha));
+    az_progress((Rect){lx + wide + 12, y + 18, 48, 3}, e->resume_ms / fmaxf(t->duration_ms, 1), fade(WHITE, .85f * alpha));
   }
   TextStyle name = type(16, heard_ ? 660 : 580, alpha);
   name.color = fade(WHITE, (e->played && !heard_ ? .55f : 1) * alpha);
@@ -504,11 +502,9 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   bool heard = p && p->track && p->track->id == t->id, playing = heard && p->status == STREAM_PLAYING;
   stream_release(p);
   bool lit = row_lit(i) && az_over(r), down = az_pressed(H_ROW, i);
-  float in = az_press(H_ROW, i);
   if ((lit && on.wide) || down) about_to(t->id, down);
-  if (row_picked(f, i)) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, h / 2, fade(WHITE, .17f * alpha));
-  else if (lit || in > 0) az_fill((Rect){x + 4, r.y + 1, w - 8, h - 2}, 10, fade(WHITE, fmaxf(lit ? .065f : 0, .11f * in) * alpha));
-  float left = x + 20, right = x + w - 20, title = heard ? 680 : 480;
+  az_ground((Rect){x + 4, r.y + 1, w - 8, h - 2}, LINE_ROUND, H_ROW, i, row_picked(f, i), alpha);
+  float left = x + 20, right = x + w - 20, title = heard ? 680 : 510;
   char text[24];
 
   // What is on the left: its number, or its cover.
@@ -523,10 +519,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   } else {
     float s = look == ROW_TABLE ? 32 : 44;
     cover_flat((Rect){left, mid - s / 2, s, s}, 4, art_of_song(t), alpha, AZ_NOTE);
-    if (heard) {
-      az_fill((Rect){left, mid - s / 2, s, s}, 4, fade(BLACK, .55f * alpha));
-      dancing(left + s / 2, mid, fade(WHITE, alpha), playing);
-    }
+    if (heard) line_heard(left, mid, s, playing, alpha);
     left += s + 14;
   }
 
@@ -552,8 +545,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
     for (int d = 0; d < 3; d++) az_fill((Rect){right - 16 + d * 6, mid - 1.5f, 3, 3}, 1.5f, fade(WHITE, .34f * alpha));
     right -= 28;
   } else if (coming > 0) {
-    az_fill((Rect){right - 18, mid - 1.5f, 18, 3}, 1.5f, fade(WHITE, .18f * alpha));
-    az_fill((Rect){right - 18, mid - 1.5f, 18 * clampf(coming, 0, 1), 3}, 1.5f, fade(WHITE, .9f * alpha));
+    az_progress((Rect){right - 18, mid - 1.5f, 18, 3}, coming, fade(WHITE, .9f * alpha));
     right -= 28;
   } else if (t->downloaded) {
     az_icon(AZ_SAVED, right - 6, mid, 12, fade(WHITE, .34f * alpha));
@@ -562,7 +554,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
 
   // Its name, and whose it is.
   TextStyle name = type(on.wide ? 15 : 16.5f, title, alpha);
-  name.color = fade(WHITE, (heard ? 1 : .88f) * alpha);
+  name.color = fade(WHITE, (heard ? 1 : .92f) * alpha);
   const char *owner = f->page && f->page->item.kind == STREAM_ALBUM ? f->page->by.name : "";
   bool guest = look == ROW_NUMBER && owner && *owner && strcmp(owner, t->artist);
   if (look == ROW_TABLE) {
@@ -571,8 +563,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
     az_text(left + a, mid + 5, who(t), within(type(14, 430, .56f * alpha), b - 16));
     az_text(left + a + b, mid + 5, t->album, within(type(14, 430, .56f * alpha), right - left - a - b - 8));
   } else if (look == ROW_COVER || (guest && !on.wide)) {
-    az_text(left, mid - 3, t->title, within(name, right - left));
-    az_text(left, mid + 15, look == ROW_NUMBER ? guests(t->artist, owner) : who(t), within(type(13.5f, 430, .52f * alpha), right - left));
+    line_words(left, mid, right, t->title, look == ROW_NUMBER ? guests(t->artist, owner) : who(t), heard, alpha);
   } else {
     float wide = az_text(left, mid + 5.5f, t->title, within(name, right - left));
     if (guest && right - left - wide > 90) az_text(left + wide + 10, mid + 5.5f, guests(t->artist, owner), within(type(13.5f, 420, .40f * alpha), right - left - wide - 10));

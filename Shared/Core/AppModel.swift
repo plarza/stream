@@ -511,7 +511,7 @@ private nonisolated enum Listening {
         var names: [(String, String)] = []
         if AppModel.isTesting {
             // Tests never reach a service: nothing listens here, unless the test brings its own.
-            names = ["spotify-ap", "soundcloud", "soundcloud-api", "lyrics", "lastfm", "old-node"].map { ($0, "http://127.0.0.1:9") }
+            names = ["spotify-ap", "soundcloud", "soundcloud-api", "lyrics", "lastfm", "old-node", "deezer", "itunes"].map { ($0, "http://127.0.0.1:9") }
             names.append(("spotify-accounts", AppModel.argument("-spotifyAccounts") ?? "http://127.0.0.1:9"))
             names.append(("spotify", AppModel.argument("-spotifyApi") ?? "http://127.0.0.1:9"))
         }

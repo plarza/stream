@@ -159,7 +159,7 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
     glow[i] = arriving ? i == now : toward(glow[i], i == now, dt, 12);
     if (fabsf(glow[i] - (i == now)) > .01f) on.moving = true;
     float edge = ease(top, r.y - size * .2f, r.y + size * 1.8f) * (1 - ease(top, r.y + r.h - size * 2.4f, r.y + r.h));
-    float a = l->sync == STREAM_UNSYNCED ? .92f : mix(i < now ? .26f : .36f, 1, glow[i]);
+    float a = l->sync == STREAM_UNSYNCED ? .92f : mixf(i < now ? .26f : .36f, 1, glow[i]);
     if (l->sync != STREAM_UNSYNCED && (az_under_mouse(H_LINE, i) || az_pressed(H_LINE, i) || az_chosen(H_LINE, i))) a = fmaxf(a, .72f);
     const char *text = *l->lines[i].text ? l->lines[i].text : "♪";
     look.color = fade(WHITE, a * edge * alpha);
@@ -250,7 +250,7 @@ static void draw_queue(Rect r, float alpha) {
     stream_release(q);
     return;
   }
-  az_clip((Rect){r.x - 18, r.y, r.w + 36, r.h});
+  az_clip_soft((Rect){r.x - 18, r.y, r.w + 36, r.h}, queue_.at);
   int a_ = (int)q->up_next_count, b_ = (int)q->context_count;
   if (a_) queue_head(r, r.y - queue_.at, "Added by you", true, alpha);
   if (b_) {
@@ -269,15 +269,12 @@ static void draw_queue(Rect r, float alpha) {
     float edge = 1 - ease(mid, r.y + r.h - 70, r.y + r.h), a = alpha * edge;
     Rect row = {r.x - 16, mid - QUEUED / 2 + 1, r.w + 32, QUEUED - 2};
     bool lit = az_over(row) || i == queue_keyed;
-    float in = az_press(H_JUMP, i);
     if (carried_) az_carry_plate(&grip, row, a);
-    else if (lit || in > 0) az_fill(row, 12, fade(WHITE, (lit ? .08f : .11f * in) * a));
+    else az_ground(row, LINE_ROUND, H_JUMP, i, i == queue_keyed, a);
     float dx = swipe_draw(H_JUMP, i, row);
-    cover_flat((Rect){r.x + dx, mid - 22, 44, 44}, 4, art_of_song(t), a, AZ_NOTE);
+    line_cover(r.x + dx, mid, art_of_song(t), a);
     bool out = !on.wide || lit;                               // under a mouse only the row it is on offers anything
-    float room_ = r.w - 58 - (out ? 44 : 50);
-    az_text(r.x + dx + 58, mid - 3, t->title, within(type(on.wide ? 15 : 16, 520, .96f * a), room_));
-    az_text(r.x + dx + 58, mid + 15, who(t), within(type(13.5f, 430, .54f * a), room_));
+    line_words(r.x + dx + 58, mid, r.x + dx + r.w - (out ? 44 : 50), t->title, who(t), false, a);
     if (!out) {
       char long_[16];
       clock_text(long_, t->duration_ms / 1000.f);
@@ -333,14 +330,14 @@ static void progress(const StreamTrack *t, float x, float y, float w, float alph
   grown.to = scrubbing() || az_pressed(H_SCRUB, 0) || (on.wide && az_over((Rect){x, y - 14, w, 28}));
   grown.at = toward(grown.at, grown.to, 1 / 120.f, 16);
   if (fabsf(grown.at - grown.to) > .01f) on.moving = true;
-  float come, thick = mix(5, 10, grown.at);
+  float come, thick = mixf(5, 10, grown.at);
   int strip = strip_of(t, &come);
   char left[16], right[20];
   clock_text(left, now);
   *right = '-';
   clock_text(right + 1, total - now);
   if (strip >= 0) {                                           // the song itself, standing on its line; in the hand it stands up
-    float high = below ? mix(26, 52, grown.at) : mix(22, 40, grown.at);
+    float high = below ? mixf(26, 52, grown.at) : mixf(22, 40, grown.at);
     az_wave((Rect){x, y - high / 2, w, high}, strip, at, come, 5, scrubbing() ? grown.at : 0, fade(ink, alpha), fade(WHITE, .26f * alpha));
   } else {
     az_fill((Rect){x, y - thick / 2, w, thick}, thick / 2, fade(WHITE, .20f * alpha));
@@ -348,7 +345,7 @@ static void progress(const StreamTrack *t, float x, float y, float w, float alph
     az_fill((Rect){x, y - thick / 2, w, thick}, thick / 2, fade(ink, alpha));
     az_unclip();
   }
-  float ty = below ? y + mix(28, 38, grown.at) : y + 4.5f, a = mix(.50f, .95f, grown.at) * alpha;
+  float ty = below ? y + mixf(28, 38, grown.at) : y + 4.5f, a = mixf(.50f, .95f, grown.at) * alpha;
   az_text(below ? x : x - 14, ty, left, below ? numbers(type(12.5f, 520, a)) : at_right(numbers(type(12.5f, 520, a))));
   az_text(below ? x + w : x + w + 14, ty, right, below ? at_right(numbers(type(12.5f, 520, a))) : numbers(type(12.5f, 520, a)));
   if (alpha > .9f) az_hot((Rect){x, y - 22, w, 44}, H_SCRUB, 0, "Position");
@@ -407,12 +404,12 @@ static void sounds_like(const StreamTrack *t, float x, float y, bool middle, flo
 static void things(const StreamPlayer *p, Spot to, float out, float yaw, float floor) {
   const StreamTrack *t = p->track;
   const char *art = art_of_song(t);
-  float in = in_.at, q = clampf(in, 0, 1), s = on.wide ? 50 : 48, list = on.wide ? ease(side.at, 0, 1) : 0, apart = on.wide ? on.w * mix(.8f, .5f, list) : on.w;
+  float in = in_.at, q = clampf(in, 0, 1), s = on.wide ? 50 : 48, list = on.wide ? ease(side.at, 0, 1) : 0, apart = on.wide ? on.w * mixf(.8f, .5f, list) : on.w;
   float gone = fminf(fabsf(pull.at), 1);                      // with a list beside it, one goes into the dark before it is there
   Spot from = {.x = (on.wide ? 20 : 14) + s / 2, .y = on.h - dock_height() + (on.wide ? 39 : 36), .size = s};
-  float size = mix(from.size, to.size, in), x = mix(from.x, to.x, in) - on.w / 2 + pull.at * apart * q, y = on.h / 2 - mix(from.y, to.y, in);
+  float size = mixf(from.size, to.size, in), x = mixf(from.x, to.x, in) - on.w / 2 + pull.at * apart * q, y = on.h / 2 - mixf(from.y, to.y, in);
   float slide = out * comes.at * ease(in, .55f, 1.02f) + .05f * taken;   // under the hand it comes out a little further
-  Room r = room(mix(1500, to.size * 3.4f, q));
+  Room r = room(mixf(1500, to.size * 3.4f, q));
   r.before = (Vec2){(x + size * .5f * slide) * q, y * q};     // in front of the jacket and its record, which turn as one thing does
   r.dark = floor > 0 ? .8f * q : .3f;
   int scene = az_scene_begin(on.w, on.h, r);
@@ -436,7 +433,7 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
   else if (fabsf(pull.at) < .999f) az_wall_shadow(front, slide, size * .20f, .80f * ease(in, .3f, 1) * (1 - ease(gone, 0, .5f)));
   az_scene_end();
   bool cut = list > 0 && gone > .001f;
-  if (cut) az_clip((Rect){0, 0, on.w * mix(1, .574f, list), on.h});
+  if (cut) az_clip((Rect){0, 0, on.w * mixf(1, .574f, list), on.h});
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
   if (cut) az_unclip();
   disc_size = slide > .1f && fabsf(pull.at) < .001f ? size * .957f * cosf(yaw) : 0;
@@ -537,8 +534,8 @@ static void draw_phone(const StreamPlayer *p, float dt) {
 
   // By itself the sleeve stands in the middle, and all but faces you. As its record comes out it makes room for it, and turns.
   float c_ = comes.at, alone = fminf(on.w * .74f, low - on.top - 74);
-  large.x = mix(m, large.x, c_), large.size = mix(alone, large.size, c_);
-  things(p, (Spot){.x = mix(large.x, small.x, z), .y = mix(large.y, small.y, z), .size = mix(large.size, small.size, z)}, mix(.40f, .24f, z), mix(-.14f, -.44f, mix(c_, 1, z)), 0);
+  large.x = mixf(m, large.x, c_), large.size = mixf(alone, large.size, c_);
+  things(p, (Spot){.x = mixf(large.x, small.x, z), .y = mixf(large.y, small.y, z), .size = mixf(large.size, small.size, z)}, mixf(.40f, .24f, z), mixf(-.14f, -.44f, mixf(c_, 1, z)), 0);
   if (v > .9f && z < .1f && disc_size > 0) az_hot((Rect){disc_from, disc_at.y - disc_size / 2, disc_at.x + disc_size / 2 - disc_from, disc_size}, H_DISC, 0, "Record");
 }
 
@@ -553,7 +550,7 @@ static void draw_window(const StreamPlayer *p, float dt) {
     az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .15f * dark), fade(BLACK, .72f * dark), 0, 1);
   }
   float size = fminf(fminf(on.h * .58f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
-  things(p, (Spot){.x = m - size * .22f * comes.at - on.w * .205f * z, .y = cy, .size = size}, .48f, mix(-.16f, -.50f, comes.at), !lit);
+  things(p, (Spot){.x = m - size * .22f * comes.at - on.w * .205f * z, .y = cy, .size = size}, .48f, mixf(-.16f, -.50f, comes.at), !lit);
   if (v > .9f) az_hot((Rect){m - size * (.5f + .22f * comes.at) - on.w * .205f * z, cy - size / 2, size * (1 + .45f * comes.at), size}, H_COVER, 0, "Album");
   if (v > .9f && disc_size > 0) az_hot((Rect){disc_from, disc_at.y - disc_size / 2, disc_at.x + disc_size / 2 - disc_from, disc_size}, H_DISC, 0, "Record");
   Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 204};
@@ -562,8 +559,8 @@ static void draw_window(const StreamPlayer *p, float dt) {
   else draw_queue(r, a);
 
   float y = on.h - 158 + slide, under = m - on.w * .205f * z;   // its name goes with it
-  az_crawl(under, y, on.w * mix(.7f, .46f, z), t->title, in_middle(display(on.w > 1500 ? 36 : 29, v)));
-  names(t, under, y + 28, on.w * mix(.6f, .44f, z), in_middle(type(17, 480, .62f * v)));
+  az_crawl(under, y, on.w * mixf(.7f, .46f, z), t->title, in_middle(display(on.w > 1500 ? 36 : 29, v)));
+  names(t, under, y + 28, on.w * mixf(.6f, .44f, z), in_middle(type(17, 480, .62f * v)));
   float w = fminf(720, on.w - 240);
   progress(t, m - w / 2, y + 62, w, v, false, WHITE);
   float cy2 = y + 112;

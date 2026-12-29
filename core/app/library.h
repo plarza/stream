@@ -105,6 +105,7 @@ bool stream_library_with_isrc(StreamLibrary *lib, AzaArena *arena, const char *i
 // A file in a Spotify playlist, by what its id says: yours, or 0.
 StreamId stream_library_file_like(StreamLibrary *lib, AzaStr artist, AzaStr album, AzaStr title);
 
+bool stream_is_only_a_face(const char *art);  // whoever put an upload there, in place of a cover (covers.c)
 void stream_db_streamed(AzaDb *db, const StreamStreamed *row);
 void stream_library_streamed(StreamLibrary *lib, const StreamStreamed *rows, size_t count);
 StreamStreamed stream_as_streamed(const StreamTrack *track);  // as a service would describe it, from how another device had it

@@ -289,6 +289,8 @@ uint64_t stream_lyrics_generation(const StreamSinging *singing);
 void stream_alike(StreamCore *core, const StreamLast *last, bool all, StreamIds *out);  // what goes with those songs, from what is here (alike.c)
 struct Verses *stream_verses(StreamCore *core);  // the words of all songs that are known
 void stream_lyrics_ahead(StreamCore *core);
+#define SCAN_VERSION "7"  // raised when what's read from a file changes, so that every file is read again
+void stream_covers_ahead(StreamCore *core);  // for songs that have none (covers.c)
 void stream_look_for_lyrics(StreamCore *core, const StreamTrack *track);
 void stream_lyrics_go_on(StreamCore *core);  // the network may be back
 
@@ -348,6 +350,7 @@ struct StreamCore {
   _Atomic uint32_t lastfm_turn;  // another once its page is closed, or opened again
   _Atomic bool on_battery;
   _Atomic bool metered;  // the network costs money or is meant to be spared
+  _Atomic bool covering;  // covers are being looked for
   _Atomic bool ahead;    // pages are being fetched before they're opened
   _Atomic uint64_t autoplay_after;  // the entry autoplay last looked for others after
   _Atomic uint64_t refreshed;  // when the services were last asked for the library, in ticks

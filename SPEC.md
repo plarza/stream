@@ -177,7 +177,9 @@ entry, and written empty when deleted. Each one can also be kept on Spotify and 
 
 - **Mac:** watched folders (FSEvents), linked in place and never copied. Formats: FLAC, ALAC,
   AAC/M4A, MP3, Ogg Vorbis, Opus, WAV, AIFF. Tags read with `lofty`. Artwork comes from
-  embedded images or `cover.jpg`/`folder.jpg`.
+  embedded images or `cover.jpg`/`folder.jpg`. A song without one, and an upload that shows only who put it
+  there, gets the cover of the same song from Deezer, iTunes or SoundCloud (no key, no account), only where
+  title, artist and length are the song's. A file's is kept with it and goes to your other devices.
 - **iPhone:** has no music folders. It plays the Mac's files from your account (below):
   streamed while they play, or downloaded from an album or playlist to play offline.
 - The library is **merged but not deduplicated**: Spotify and local versions show as separate
@@ -294,7 +296,7 @@ No tabs, sidebars or menus of sections. No text that only explains or fills a ga
 
 | | |
 |---|---|
-| Library | The same wall as on iPhone. The cover under the mouse comes forward, leans after it, says its name and can be played; a pinch, or the window's width, sets how many there are |
+| Library | The same wall as on iPhone. The cover under the mouse comes forward, leans after it, says its name and can be played, here and wherever else covers stand: an artist's records and the albums of your files are the same wall (`ui/grid.c`); a pinch, or the window's width, sets how many there are |
 | Page | Its cover on the left, its songs on the right, Esc goes back. Nothing is dragged down. ⇧ and ⌘ pick songs, to copy, cut, paste, delete or right-click together |
 | Player | The cover and its record alone on the floor, or in colours that move with the music |
 | Beside | Lyrics or the queue next to any page, from the bar |

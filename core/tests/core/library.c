@@ -79,6 +79,48 @@ static void files_that_come_change_and_go_are_followed(void) {
   device_free(d);
 }
 
+static bool has_cover(Device *d, const char *album, bool wait) {
+  uint64_t since = aza_ticks_ms();
+  for (;;) {
+    if (item_named(d, STREAM_UPLOADED_ALBUMS, album).art) return true;
+    if (!wait || late(since, 8)) return false;
+    pump(d);
+    aza_sleep(NULL, 8);
+  }
+}
+
+// A file with no picture in it or beside it gets the one of its song, and only of that. The picture itself is kept.
+static void a_song_without_a_cover_finds_its_own(void) {
+  World *w = world_new();
+  static const char FOUND[] = "{\"data\":[{\"title\":\"Kettle\",\"duration\":%d,\"artist\":{\"name\":\"%s\"},\"album\":{\"cover_xl\":\"%s/pictures/kettle\"}}]}";
+  AzaArena arena = {0};
+  Device *d = device_new((Setup){.world = w});
+  aza_make_folders(in_dir(d, "music"), NULL);
+  copy_song(d, "Music/Ada Field - Morning Light/03 Kettle.mp3", "music/c.mp3");
+  w->deezer = (char *)aza_put_format(&arena, FOUND, 6, "Somebody Else", w->url).at;   // the same name, another's song
+  stream_set_music_folders(d->core, (const char *[]){in_dir(d, "music")}, 1);
+  SONGS(d, UPLOADS, "Kettle");
+  uint64_t since = aza_ticks_ms();
+  while (!world_requests(w, "/sc-api/search/tracks") && !late(since, 8)) aza_sleep(NULL, 8);
+  aza_sleep(NULL, 100);
+  CHECK(!has_cover(d, "Morning Light", false));
+  // Nobody had it: it isn't asked for again at once.
+  size_t asked = world_requests(w, "/deezer/");
+  CHECK_INT(asked, 1);
+  device_free(d);
+
+  d = device_new((Setup){.world = w});
+  aza_make_folders(in_dir(d, "music"), NULL);
+  copy_song(d, "Music/Ada Field - Morning Light/03 Kettle.mp3", "music/c.mp3");
+  w->deezer = (char *)aza_put_format(&arena, FOUND, 6, "Ada Field", w->url).at;
+  stream_set_music_folders(d->core, (const char *[]){in_dir(d, "music")}, 1);
+  CHECK(has_cover(d, "Morning Light", true));
+  const char *art = item_named(d, STREAM_UPLOADED_ALBUMS, "Morning Light").art;
+  CHECK(art && strlen(art) == 64);                            // by its hash: it is here
+  device_free(d);
+  aza_arena_free(&arena);
+}
+
 static const StreamResults *results_of(Device *d, StreamSearch *search, const char *query, StreamFilter filter, bool finished) {
   uint64_t asked = stream_search_for(search, query, filter);
   uint64_t since = aza_ticks_ms();
@@ -484,7 +526,7 @@ static void a_saved_album_never_opened_is_there_without_asking(void) {
 }
 
 #define LIBRARY_TESTS                                                                                                                                     \
-  TEST(scanning_fills_every_section), TEST(files_that_come_change_and_go_are_followed), TEST(a_new_song_is_found_at_once), TEST(songs_sort_and_filter_as_asked), \
+  TEST(scanning_fills_every_section), TEST(files_that_come_change_and_go_are_followed), TEST(a_song_without_a_cover_finds_its_own), TEST(a_new_song_is_found_at_once), TEST(songs_sort_and_filter_as_asked), \
       TEST(a_list_on_screen_hears_of_a_change_and_only_of_that), TEST(albums_and_artists_are_what_you_saved_and_your_files_keep_their_own),               \
       TEST(a_change_a_service_refuses_is_taken_back), TEST(an_album_opens_with_what_is_known_then_whole_and_not_again),                                   \
       TEST(a_playlist_spotify_keeps_to_itself_comes_over_the_session), TEST(an_artists_page_opens_with_what_it_said_last), TEST(pins_show_on_home_in_order), \

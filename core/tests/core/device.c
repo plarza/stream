@@ -306,11 +306,11 @@ void wait_for(Device *d, Got *got, const char *what) {
 
 static void open_core(Device *d) {
   static const char *const places[][2] = {{"spotify-accounts", "/spotify-accounts"}, {"spotify", "/spotify"}, {"soundcloud", "/sc-web"}, {"soundcloud-api", "/sc-api"},
-                                          {"lyrics", "/lyrics"},                     {"lastfm", "/lastfm"},   {"old-node", "/node"}};
-  StreamInstead instead[7];
+                                          {"lyrics", "/lyrics"},                     {"lastfm", "/lastfm"},   {"old-node", "/node"},   {"deezer", "/deezer"},   {"itunes", "/itunes"}};
+  StreamInstead instead[9];
   AzaArena arena = {0};
   // Without a stand-in nothing listens: what reaches for the network fails fast.
-  for (int i = 0; i < 7; i++) instead[i] = (StreamInstead){places[i][0], aza_put_format(&arena, "%s%s", d->world ? d->world->url : "http://127.0.0.1:9", places[i][1]).at};
+  for (int i = 0; i < 9; i++) instead[i] = (StreamInstead){places[i][0], aza_put_format(&arena, "%s%s", d->world ? d->world->url : "http://127.0.0.1:9", places[i][1]).at};
   if (d->old_node) instead[6].address = d->old_node;
   StreamConfig config = {
       .data = aza_put_format(&arena, "%s/data", d->dir).at,
@@ -318,7 +318,7 @@ static void open_core(Device *d) {
       .old_music = aza_put_format(&arena, "%s/Documents/Music", d->dir).at,
       .phone = d->phone,
       .instead = instead,
-      .instead_count = 7,
+      .instead_count = 9,
   };
   StreamListener listener = {.context = d, .secret = secret, .set_secret = keep_secret, .message = message, .open_url = open_url};
   Got got = {0};

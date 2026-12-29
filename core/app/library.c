@@ -644,18 +644,18 @@ void stream_db_streamed(AzaDb *db, const StreamStreamed *t) {
           "INSERT INTO tracks (id, source, title, artist, artist_id, artists, album, album_id, track_no, disc_no, ms, quality, good, art, isrc, added, k_title, k_artist, k_album)\n"
           "         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)\n"
           "         ON CONFLICT (id) DO UPDATE SET title = excluded.title, artist = excluded.artist, artist_id = coalesce(excluded.artist_id, artist_id),\n"
-          "            artists = coalesce(excluded.artists, artists), ms = excluded.ms, art = coalesce(excluded.art, art), isrc = coalesce(excluded.isrc, isrc),\n"
+          "            artists = coalesce(excluded.artists, artists), ms = excluded.ms, art = CASE WHEN ?20 THEN coalesce(art, excluded.art) ELSE coalesce(excluded.art, art) END, isrc = coalesce(excluded.isrc, isrc),\n"
           "            album = coalesce(nullif(excluded.album, ''), album), k_album = coalesce(nullif(excluded.k_album, ''), k_album),\n"
           "            album_id = coalesce(excluded.album_id, album_id), track_no = coalesce(nullif(excluded.track_no, 0), track_no),\n"
           "            disc_no = coalesce(nullif(excluded.disc_no, 0), disc_no), k_title = excluded.k_title, k_artist = excluded.k_artist\n"
           "         WHERE (title, artist, ms) IS NOT (excluded.title, excluded.artist, excluded.ms) OR (excluded.artist_id IS NOT NULL AND artist_id IS NOT excluded.artist_id)\n"
-          "            OR (excluded.art IS NOT NULL AND art IS NOT excluded.art) OR (excluded.isrc IS NOT NULL AND isrc IS NOT excluded.isrc)\n"
+          "            OR (excluded.art IS NOT NULL AND art IS NOT excluded.art AND NOT (?20 AND art IS NOT NULL)) OR (excluded.isrc IS NOT NULL AND isrc IS NOT excluded.isrc)\n"
           "            OR (excluded.artists IS NOT NULL AND artists IS NOT excluded.artists) OR (excluded.album <> '' AND album <> excluded.album)\n"
           "            OR (excluded.album_id IS NOT NULL AND album_id IS NOT excluded.album_id) OR (excluded.track_no > 0 AND track_no <> excluded.track_no)",
           v_id(t->id), v_int(source), v_text(t->title), v_text(t->artist), v_id(t->artist_id), v_str(credits_json(&arena, t->artists, t->artist_count)), v_text(t->album),
           v_id(t->album_id), v_int(t->track_number), v_int(t->disc_number), v_int(t->duration_ms), v_text(quality), v_int(stream_quality(aza_str(quality))), v_text(t->art),
           v_text(t->isrc), v_int(stream_now()), v_text(stream_sorting(&arena, aza_str(t->title))), v_text(stream_sorting(&arena, aza_str(t->artist))),
-          v_text(stream_sorting(&arena, aza_str(t->album))));
+          v_text(stream_sorting(&arena, aza_str(t->album))), v_int(stream_is_only_a_face(t->art)));   // a cover that was found stays over that
   aza_arena_free(&arena);
 }
 

@@ -145,11 +145,11 @@ void dock_draw(float away) {
   bool playing = p->status == STREAM_PLAYING;
 
   // The edge.
-  float total = fmaxf(t->duration_ms / 1000.f, 1), at = clampf(song_at() / total, 0, 1), thick = mix(2, 5, grown.at);
+  float total = fmaxf(t->duration_ms / 1000.f, 1), at = clampf(song_at() / total, 0, 1), thick = mixf(2, 5, grown.at);
   float come = 0;
   int strip = grown.at > .01f ? strip_of(t, &come) : -1;      // under the mouse the song stands up on it
   if (strip >= 0 && come > 0) {
-    float up = grown.at * come, high = mix(thick, 44, up);
+    float up = grown.at * come, high = mixf(thick, 44, up);
     az_gradient((Rect){0, y - 46, on.w, 46}, 0, fade(BLACK, 0), fade(BLACK, .82f * up), 0, 1);
     az_wave((Rect){0, y - high / 2, on.w, high}, strip, at, up, 2, hand.on ? 1 : 0, WHITE, fade(WHITE, .30f));
   } else {

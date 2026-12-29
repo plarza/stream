@@ -41,6 +41,7 @@ typedef struct {
   bool offline;                   // nothing answers: the connection is closed
   size_t lastfm;                  // calls that aren't a sign-in
   char *lyrics;                   // LRCLIB's one song
+  char *deezer, *itunes;          // what either finds, whatever it is asked
   StreamTexts requests;           // "GET /sc-api/search/tracks"
 } World;
 

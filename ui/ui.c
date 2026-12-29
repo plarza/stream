@@ -88,8 +88,8 @@ void ui_pasted(const char *text) {
 
 // Nothing yet: where music can come from.
 static void draw_empty(float a) {
-  az_pill((Rect){on.page / 2 - 96, on.h / 2 - 54, 192, 48}, "Connect Spotify", true, a, H_CONNECT, 0);
-  if (on.wide) az_pill((Rect){on.page / 2 - 104, on.h / 2 + 8, 208, 48}, "Add a music folder", false, a, H_FOLDERS, 0);
+  az_pill((Rect){on.page / 2 - 96, on.h / 2 - 54, 192, 48}, AZ_NONE, "Connect Spotify", true, a, H_CONNECT, 0);
+  if (on.wide) az_pill((Rect){on.page / 2 - 104, on.h / 2 + 8, 208, 48}, AZ_NONE, "Add a music folder", false, a, H_FOLDERS, 0);
 }
 
 // With the mouse, what it carries: one cover, and how many there are.
@@ -231,7 +231,8 @@ static bool hold(AzHot h) {
   case H_ITEM:
   case H_ITEM_PLAY: it = h.n < n ? all + h.n : NULL; break;
   case H_FOUND: it = search_item(h.n); break;
-  case H_RELEASE: it = page_release_item(h.n); break;
+  case H_RELEASE:
+  case H_RELEASE_PLAY: it = page_release_item(h.n); break;
   case H_SEE_COVER: it = f && f->page ? &f->page->item : NULL; break;
   case H_BAR:
   case H_COVER:
@@ -265,6 +266,11 @@ static void play_feed(Feed *f, bool shuffled) {
 }
 
 
+static void play_cover(const StreamItem *it) {                // from the button on it
+  if (it && plays_from(it->id, NULL)) stream_toggle(core);
+  else if (it) stream_play_item(core, it->id, false, answered, NULL);
+}
+
 static void act(AzHot h, float x, float y) {
   (void)x;
   if (!core) return;
@@ -283,11 +289,8 @@ static void act(AzHot h, float x, float y) {
     if (all[h.n].kind == STREAM_TRACK) stream_play_item(core, all[h.n].id, false, answered, NULL);
     else page_open(all + h.n, wall_spot(h.n));
     break;
-  case H_ITEM_PLAY:
-    if (h.n >= n) break;
-    if (plays_from(all[h.n].id, NULL)) stream_toggle(core);
-    else stream_play_item(core, all[h.n].id, false, answered, NULL);
-    break;
+  case H_ITEM_PLAY: play_cover(h.n < n ? all + h.n : NULL); break;
+  case H_RELEASE_PLAY: play_cover(page_release_item(h.n)); break;
   case H_FOUND: search_open(h.n); break;
   case H_RELEASE: page_release(h.n); break;
   case H_NEWEST: page_newest(h.r.y + h.r.h / 2); break;
@@ -433,8 +436,8 @@ static bool lift_load(const AzHand *hand) {
     load.songs.ids = load.ids;
   }
   if (load.songs.kind == STREAM_THESE && load.songs.count > 1) snprintf(load.title, sizeof load.title, "%u songs", load.songs.count);
-  else copy_text(load.title, sizeof load.title, t ? t->title : it->title);
-  copy_text(load.art, sizeof load.art, t ? art_of_song(t) : art_of(it));
+  else az_copy_text(load.title, sizeof load.title, t ? t->title : it->title);
+  az_copy_text(load.art, sizeof load.art, t ? art_of_song(t) : art_of(it));
   load.own = t && load.songs.count == 1 && song_can_move(f);
   if (load.own) song_hand(f, hand, hand->y0);
   return true;
@@ -543,13 +546,13 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
 }
 static void pointer(float x, float y) {
   if (x >= 0) wall_pointed();
-  if (x >= 0 && on.w > 0) on.sway = (Vec2){(x / on.w - .5f) * .5f, (.5f - y / on.h) * .3f};   // the light leans after the pointer
+  (void)y;
 }
 static void sway(float x, float y) {
   if (az_still) return;
   Vec2 to = {clampf(x * 1.6f, -.5f, .5f), clampf(y * 1.2f, -.4f, .4f)};
   if (hypotf(to.x - on.sway.x, to.y - on.sway.y) < .02f || az_menu_is_open()) return;   // a hand is never quite still
-  on.sway = (Vec2){mix(on.sway.x, to.x, .35f), mix(on.sway.y, to.y, .35f)};
+  on.sway = (Vec2){mixf(on.sway.x, to.x, .35f), mixf(on.sway.y, to.y, .35f)};
   if (!player_is_open() || player_in() < .98f) az_wake();
 }
 

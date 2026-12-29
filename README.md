@@ -18,8 +18,7 @@ Spotify needs Premium and your own Spotify developer app.
 ```sh
 ./deps.sh
 xcodegen generate && open Stream.xcodeproj
-scripts/deploy.sh                          # this Mac
-scripts/testflight.sh                      # iPhone build to TestFlight: only when Aiden asks for it
+scripts/deploy.sh                          # onto this Mac and the iPhone; `mac` or `phone`: only there
 ```
 
 For Spotify, make an app at developer.spotify.com with the redirect URI
