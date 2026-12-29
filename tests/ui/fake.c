@@ -359,7 +359,7 @@ uint64_t stream_search_for(StreamSearch *s, const char *q, StreamFilter f) {
   s->items[n++] = playlist_items[9];
   s->r = (StreamResults){.asked = ++s->n, .finished = true, .items = {*q == 'z' ? 0 : n, s->items}};
   if (strchr(q, ' ')) {                                       // words of a song, not its name
-    static const StreamFoundLine l[] = {{"This is the line that somebody remembers of it", 4000, {{12, 16}, {27, 46}}, 2}, {"and here it goes on for so very long that nobody would see where the line is", -1, {{67, 71}}, 1}, {"Line by line", 0, {{0, 4}, {8, 12}}, 2}};
+    static const StreamFoundLine l[] = {{"This is the line that somebody remembers of it", 4000, {{8, 11}, {12, 16}}, 2}, {"and here it goes on for so very long that nobody would see where the line is", -1, {{65, 68}, {69, 73}}, 2}, {"Line by line", 0, {{0, 4}, {8, 12}}, 2}};
     static const StreamFoundLine *lines[24];
     for (int i = 0; i < 3; i++) s->items[i] = stream_item_of(tracks + first_of[4 + i * 3] + i), lines[i] = l + i;
     s->r.lines = lines;
@@ -416,7 +416,12 @@ void stream_set_app_preference(StreamCore *c, const char *k, const char *j) {
 void stream_set_volume(StreamCore *c, float v) {}
 void stream_watch(StreamCore *c, bool on) {}
 void stream_heard(const StreamCore *c, float out[STREAM_HEARD]) {
-  for (int i = 0; i < STREAM_HEARD; i++) out[i] = .3f * __builtin_sinf(i * .01f) + .2f * __builtin_sinf(i * .11f + (float)fake_now) + (rand() % 100 - 50) * .002f;
+  // Something with a beat: a drum twice a second, a hat eight times, and a chord that comes and goes.
+  for (int i = 0; i < STREAM_HEARD; i++) {
+    double t = fake_now - (STREAM_HEARD - i) / 48000.0, beat = fmod(t, .5), hat = fmod(t + .0625, .125), turn = 2 * 3.14159265358979 * t;
+    out[i] = (float)(.7 * exp(-beat * 9) * sin(turn * (52 + 60 * exp(-beat * 40))) + .10 * exp(-hat * 60) * (rand() % 200 - 100) / 100 +
+                     (.5 + .5 * sin(t * 1.7)) * (.10 * sin(turn * 220) + .08 * sin(turn * 330) + .07 * sin(turn * 554)) + (.5 + .5 * sin(t * 2.9)) * .06 * sin(turn * 2217));
+  }
 }
 void stream_queue_clear(StreamCore *c) { queued_n = queued_n > 3 ? queued_n - 3 : 0; }
 void stream_back(StreamCore *c) { skip(-1); }

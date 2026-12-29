@@ -165,7 +165,7 @@ float swipe_draw(int what, int n, Rect r);                    // gives back how 
 
 // ---- what is heard
 enum { HEARD_BANDS = 48 };
-typedef struct { float band[HEARD_BANDS], energy, kick, flow; } Heard;
+typedef struct { float band[HEARD_BANDS], energy, kick, flow, voice[AZ_VOICES][AZ_AGO], since; } Heard;   // voice: from the bass up, what each was at every moment lately
 const Heard *hear(void);                                      // keeps it coming, for as long as it is asked
 void hear_step(float dt, bool playing);
 

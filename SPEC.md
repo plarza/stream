@@ -298,7 +298,7 @@ No tabs, sidebars or menus of sections. No text that only explains or fills a ga
 |---|---|
 | Library | The same wall as on iPhone. The cover under the mouse comes forward, leans after it, says its name and can be played, here and wherever else covers stand: an artist's records and the albums of your files are the same wall (`ui/grid.c`); a pinch, or the window's width, sets how many there are |
 | Page | Its cover on the left, its songs on the right, Esc goes back. Nothing is dragged down. ⇧ and ⌘ pick songs, to copy, cut, paste, delete or right-click together |
-| Player | The cover and its record alone on the floor, or in colours that move with the music |
+| Player | The cover and its record on a polished floor that shows them as they are; with Moving colours, in the cover's own colours, and the music goes out from behind them to both sides as strands: four voices from the bass up, each as wide as it was loud then |
 | Beside | Lyrics or the queue next to any page, from the bar |
 | Bar | Also volume, AirPlay and the artists' names |
 | Menu bar | What plays, its place and its buttons; closing the window keeps music playing |

@@ -87,7 +87,7 @@ interface_build() {
 }
 interface() {
   if fresh $T/.interface ui tests/ui core/stream_core.h deps.lock; then
-    budget 64 "interface" $T/interface.log tests/ui/run.sh check || { rm -f $T/.interface; tail -20 $T/interface.log; return 1; }
+    budget 64 "interface" $T/interface.log sh -c 'tests/ui/run.sh check && tests/ui/run.sh whole' || { rm -f $T/.interface; tail -20 $T/interface.log; return 1; }
     touch $T/.interface
   else echo "· the interface is as it was when it passed"; fi
 }

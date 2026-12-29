@@ -152,7 +152,7 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
   static double looked;
   arriving |= on.now - looked > .25;
   looked = on.now;
-  az_clip(r);
+  az_clip_soft(r, words.at - words.from);
   for (int i = 0; i < lines_n; i++) {
     float top = r.y + size + line_y[i] - words.at, high = line_y[i + 1] - line_y[i];
     if (top + high < r.y || top - size > r.y + r.h) continue;
@@ -173,7 +173,7 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
     az_text(r.x, r.y + size + line_y[lines_n] + 12 - words.at, from, type(13, 450, .45f * alpha));
   }
   az_unclip();
-  if (alpha > .9f) az_scroll_area(&words, r, words_end);
+  if (alpha > .9f) az_scroll_area(&words, (Rect){r.x, r.y, r.w + 22, r.h}, words_end);
   stream_release(l);
 }
 
@@ -411,7 +411,7 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
   float slide = out * comes.at * ease(in, .55f, 1.02f) + .05f * taken;   // under the hand it comes out a little further
   Room r = room(mixf(1500, to.size * 3.4f, q));
   r.before = (Vec2){(x + size * .5f * slide) * q, y * q};     // in front of the jacket and its record, which turn as one thing does
-  r.dark = floor > 0 ? .8f * q : .3f;
+  r.dark = floor > 0 ? (floor < 1 ? .4f : .8f) * q : .3f;
   int scene = az_scene_begin(on.w, on.h, r);
   float lean = on.wide && on.px >= 0 && in > .9f ? clampf(on.px / on.w - .5f, -.5f, .5f) * .18f : 0;
   static Spring near;                                         // under the mouse it comes a little nearer
@@ -420,16 +420,20 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
   int front = sleeve(art, (Pose){.at = {x, y, 60 * sinf(q * PI) + size * .04f * near.at - size * .10f * az_sprung(H_COVER, 0)}, .yaw = (yaw + lean) * in}, size, 1 - list * ease(gone, .1f, .9f));
   float cut_in;
   int strip = strip_of(t, &cut_in);
-  if (slide > .002f) record(front, &(Disc){t->album_id, art, *t->album ? t->album : t->title, who(t), 12, strip + 1}, slide, turn);
+  int black = slide <= .002f ? -1 : record(front, &(Disc){t->album_id, art, *t->album ? t->album : t->title, who(t), 12, strip + 1}, slide, turn);
+  int other_ = -1, its_black = -1;
   if (fabsf(pull.at) > .001f) {
     const StreamTrack *other = pull.at > 0 ? p->before : p->after;
     if (other) {
       const char *its = art_of_song(other);
-      int b = sleeve(its, (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1 - list * ease(1 - gone, .1f, .9f));
-      if (goes.at > .004f) record(b, &(Disc){other->album_id, its, *other->album ? other->album : other->title, who(other), 12, 0}, out * goes.at, turn);
+      other_ = sleeve(its, (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1 - list * ease(1 - gone, .1f, .9f));
+      if (goes.at > .004f) its_black = record(other_, &(Disc){other->album_id, its, *other->album ? other->album : other->title, who(other), 12, 0}, out * goes.at, turn);
     }
   }
-  if (floor > 0) az_mirror_all(front, y - size / 2 - 2, size * .42f, .36f * q);
+  if (floor > 0) {
+    az_floor(front, black, y - size / 2 - .5f, size * .62f, .40f * q);
+    if (other_ >= 0) az_floor(other_, its_black, y - size / 2 - .5f, size * .62f, .40f * q);
+  }
   else if (fabsf(pull.at) < .999f) az_wall_shadow(front, slide, size * .20f, .80f * ease(in, .3f, 1) * (1 - ease(gone, 0, .5f)));
   az_scene_end();
   bool cut = list > 0 && gone > .001f;
@@ -451,7 +455,10 @@ static void draw_colours(const StreamPlayer *p, Cover c, float dark, Color how) 
   for (int i = 0; i < HEARD_BANDS; i++) loud[i / 12] += h->band[i] / 12;
   loud[4] = h->kick;
   az_wash((Rect){0, 0, on.w, on.h}, c.layer, c.color, fmodf(h->flow * .25f, 2 * PI), fade(how, dark * c.in), 0, loud);
-  if (p->status == STREAM_PLAYING) on.slow = true;
+  float left = 0;                                             // what was sounded last goes out to the end
+  for (int k = 0; k < AZ_VOICES; k++)
+    for (int i = 0; i < AZ_AGO; i++) left = fmaxf(left, h->voice[k][i]);
+  if (p->status == STREAM_PLAYING || left > .01f) on.slow = true;
 }
 
 static void feet(float x0, float x1, float y, float size, float v) {   // the row under the controls
@@ -485,6 +492,10 @@ static void draw_phone(const StreamPlayer *p, float dt) {
   }
   draw_colours(p, c, dark * changed, (Color){tone, tone, tone, 1});
   az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .10f * dark), fade(BLACK, .62f * dark), 0, 1);
+  if (colours()) {                                            // and the music itself, between the sleeve and its name
+    const Heard *h = hear();
+    az_radiate((Rect){0, low - 142, on.w, 168}, h->voice[0], h->since, c.layer, c.color, 84, 44, 0, 168, 0, .9f * v * c.in * (1 - ease(side.at, 0, .35f)));
+  }
   if (v > .9f && z < .1f) az_hot((Rect){20, on.top + 24, on.w - 40, low - on.top - 60}, H_COVER, 0, "Album");
   if (v > .9f && z > .9f) az_hot((Rect){20, on.top + 19, 86, 74}, H_SLEEVE, 0, "Cover");
 
@@ -545,12 +556,18 @@ static void draw_window(const StreamPlayer *p, float dt) {
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
   Cover c = cover(art_of_song(t), 0);
   bool lit = colours();
-  if (lit) {
-    draw_colours(p, c, dark, RGB(0x8c8c8c));
-    az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .15f * dark), fade(BLACK, .72f * dark), 0, 1);
+  float size = fminf(fminf(on.h * .58f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f, floor = cy + size * .47f, mid = m - on.w * .205f * z;
+  if (lit) {                                                  // a stage: light behind the record, a floor that gives it back, and the music going out over it
+    const Heard *h = hear();
+    draw_colours(p, c, dark, RGB(0xa8a8a8));
+    float high = fmaxf(c.color.r, fmaxf(c.color.g, c.color.b)), k = .80f / fmaxf(high, .2f), wide = size * (1.9f + .25f * h->energy);
+    Color light = {fminf(c.color.r * k, 1), fminf(c.color.g * k, 1), fminf(c.color.b * k, 1), (.20f + .16f * h->energy + .08f * h->kick) * dark * c.in};
+    az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .62f * dark), fade(BLACK, .10f * dark), 0, 1);
+    az_shadow((Rect){mid - wide / 2, cy - wide * .38f, wide, wide * .76f}, wide * .38f, size * .75f, light);
+    az_gradient((Rect){0, floor, on.w, on.h - floor}, 0, fade(BLACK, 0), fade(BLACK, .96f * dark), 0, 1);   // the wall goes over into the floor without a line, as in a studio
+    az_radiate((Rect){0, 0, on.w, on.h}, h->voice[0], h->since, c.layer, c.color, floor - size * .36f, size * .40f, size * .16f, floor, .40f, dark * c.in * ease(in, .5f, 1));
   }
-  float size = fminf(fminf(on.h * .58f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
-  things(p, (Spot){.x = m - size * .22f * comes.at - on.w * .205f * z, .y = cy, .size = size}, .48f, mixf(-.16f, -.50f, comes.at), !lit);
+  things(p, (Spot){.x = m - size * .22f * comes.at - on.w * .205f * z, .y = cy, .size = size}, .48f, mixf(-.16f, -.50f, comes.at), lit ? .45f : 1);
   if (v > .9f) az_hot((Rect){m - size * (.5f + .22f * comes.at) - on.w * .205f * z, cy - size / 2, size * (1 + .45f * comes.at), size}, H_COVER, 0, "Album");
   if (v > .9f && disc_size > 0) az_hot((Rect){disc_from, disc_at.y - disc_size / 2, disc_at.x + disc_size / 2 - disc_from, disc_size}, H_DISC, 0, "Record");
   Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 204};

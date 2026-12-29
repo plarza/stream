@@ -34,7 +34,22 @@ static bool picture(const char *art, int layer) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ picture_now(a.UTF8String, layer); });
   return false;
 }
+static bool framed;                                           // every cover has a bright frame round it, so that a part that is missing is seen
+static CGImageRef a_frame(int n) CF_RETURNS_RETAINED {
+  CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef c = CGBitmapContextCreate(NULL, n, n, 8, 0, rgb, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+  CGContextSetRGBFillColor(c, 1, 0, 1, 1), CGContextFillRect(c, CGRectMake(0, 0, n, n));
+  CGContextSetRGBFillColor(c, 0, .5, 0, 1), CGContextFillRect(c, CGRectInset(CGRectMake(0, 0, n, n), n * .08, n * .08));
+  CGImageRef i = CGBitmapContextCreateImage(c);
+  CGContextRelease(c), CGColorSpaceRelease(rgb);
+  return i;
+}
 static void put(const char *art, int layer, NSString *keep, void (^there)(Color)) {
+  if (framed && strcmp(art, "me") && strncmp(art, "label", 5) && strncmp(art, "press", 5)) {
+    CGImageRef i = a_frame(layer >= AZ_FULL ? AZ_GREAT : layer >= AZ_SMALL ? AZ_THUMB : AZ_COVER);
+    az_gpu_picture(gpu, layer, i, nil, there);
+    return CGImageRelease(i);
+  }
   if (az_gpu_kept(gpu, layer, keep, there)) return;
   CGImageRef image = az_printed(@(art), layer >= AZ_FULL ? AZ_GREAT : layer >= AZ_SMALL ? AZ_THUMB : AZ_COVER);
   if (!image) {
@@ -218,6 +233,8 @@ static void shots(void) {
   run(.16);
   save(@"p14-player-opening");
   settled(@"p15-player");
+  for (int i = 0; i < 240; i++) run(1 / 120.0), look();
+  save(@"p15-player-heard");
   {                                                           // moved through, and the finger is still there
     look();
     int n;
@@ -355,7 +372,8 @@ static void window_shots(void) {
   ui_player(0);
   settled(@"m20-player");
   touch_named("Moving colours");
-  settled(@"m21-player-colours");
+  for (int i = 0; i < 240; i++) run(1 / 120.0), look();   // until the music has gone out to the edges
+  save(@"m21-player-colours");
   touch_named("Moving colours");
   ui_player(1);
   settled(@"m22-lyrics");
@@ -400,6 +418,94 @@ static void window_shots(void) {
     app.key(27, false);
     run(1);
   }
+}
+
+// ---- all of every cover is there. Whatever stands in a scene, whatever is drawn round it: a sleeve's frame is seen on all four sides of it, at every
+// moment of what it does. A sharper picture can't say that, for it lacks the same.
+static int pieces, missing_;
+static void whole(NSString *where, float top, float foot, bool stickers) {
+  static id<MTLTexture> t;
+  if (!t || t.width != (int)(W * K) || t.height != (int)(H * K)) t = target(MTLStorageModeShared);
+  az_scenes_gone();                                           // each is drawn again, so that it is known where all of it stands
+  AzOut o = frame();
+  id<MTLCommandBuffer> cb = [queue commandBuffer];
+  az_gpu_draw(gpu, cb, o, t);
+  [cb commit], [cb waitUntilCompleted];
+  Vec4 on_it[16] = {};
+  for (int i = 0; i < o.cmd_count; i++)
+    for (uint32_t k = 0; o.cmds[i].op == OP_SHAPES && k < o.cmds[i].b; k++)
+      if (o.cmds[i].c < 16 && o.shapes[o.cmds[i].a + k].id[0] == 5 && o.shapes[o.cmds[i].a + k].c0.a > .98f) on_it[o.cmds[i].c] = o.shapes[o.cmds[i].a + k].rect;
+  uint32_t number = 0;
+  const Frame *f = NULL;
+  int before = missing_;
+  for (int i = 0; i < o.cmd_count; i++) {
+    Cmd c = o.cmds[i];
+    if (c.op == OP_SCENE) number = c.a, f = (const Frame *)(o.frames + c.d * AZ_FRAME_STRIDE);
+    if (c.op != OP_BOXES || !f || number >= 16 || on_it[number].z <= 0) continue;
+    for (uint32_t n = 0; n < c.b; n++) {
+      const Body *b = o.bodies + c.a + n;
+      if (b->id[2] & 3 || b->id[3] != 0xffffffff || b->side.a < 1) continue;   // a reflection, one without a picture yet, or one behind another
+      static const float at[8][2] = {{-.96f, -.96f}, {-.97f, 0}, {-.96f, .96f}, {0, .97f}, {0, -.97f}, {.96f, -.96f}, {.97f, 0}, {.96f, .96f}};
+      for (int k = 0; k < (stickers ? 7 : 8); k++) {
+        float x = at[k][0] * b->half.x, y = at[k][1] * b->half.y, z = b->half.z;
+        float w[3] = {b->x.w + b->x.x * x + b->y.x * y + b->z.x * z, b->y.w + b->x.y * x + b->y.y * y + b->z.y * z, b->z.w + b->x.z * x + b->y.z * y + b->z.z * z}, q[4];
+        for (int j = 0; j < 4; j++) q[j] = f->vp[j] * w[0] + f->vp[4 + j] * w[1] + f->vp[8 + j] * w[2] + f->vp[12 + j];
+        Vec4 r = on_it[number];
+        float px = r.x + q[0] / q[3] * r.z, py = r.y - q[1] / q[3] * r.w;
+        if (px < 2 || px > W * K - 3 || py < top * K || py > foot * K) continue;
+        uint8_t c4[4];
+        [t getBytes:c4 bytesPerRow:4 fromRegion:MTLRegionMake2D((int)px, (int)py, 1, 1) mipmapLevel:0];
+        pieces++;
+        if (c4[2] - c4[1] > 40 && c4[0] - c4[1] > 40) continue;
+        if (missing_++ - before < 3) printf("%s: a cover's %s is missing at %.0f, %.0f: it is %02x%02x%02x there\n", where.UTF8String, (const char *[]){"lower left", "left side", "upper left", "top", "foot", "lower right", "right side", "upper right"}[k], px / K, py / K, c4[2], c4[1], c4[0]);
+      }
+    }
+  }
+}
+static void whole_while(NSString *where, double seconds, float top, float foot) {
+  for (double t = 0; t < seconds; t += 1 / 30.0) run(1 / 30.0), whole(where, top, foot, false);
+}
+static int covers_are_whole(void) {
+  framed = true;
+  static const float windows[][2] = {{1440, 900}, {1920, 1080}, {720, 520}, {1000, 1300}};
+  for (int i = 0; i < 4; i++) {
+    float w = windows[i][0], h = windows[i][1];
+    screen(true, w, h, 2);
+    fake_play(9, 2, 63000), look(), run(1.5), look();
+    whole(@"the wall", 90, h - 80, true);
+    for (int k = 0; k < 6; k++) app.pointer(w * (.1f + .15f * k), h * .4f), run(.4), whole(@"the wall under the mouse", 90, h - 80, true);
+    app.pointer(-1, -1), run(.5);
+    ui_show(playlist(1)), look(), run(1.5), look(), whole(@"a playlist", 0, h - 80, false);
+    app.key(27, false), run(1), look();
+    const StreamPlayer *p = stream_player(NULL);
+    open_album_of(p->track), stream_release(p), look(), run(.4), whole_while(@"an album that plays, opening", 1.2, 0, h - 80);
+    look();
+    for (int k = 0; k < 9; k++) app.pointer(60 + 40 * k, 100 + 30 * k), run(.1), whole(@"an album under the mouse", 0, h - 80, false);
+    app.pointer(-1, -1);
+    stream_toggle(NULL), whole_while(@"an album as it stops", 1, 0, h - 80), stream_toggle(NULL);
+    app.key(27, false), run(1), look();
+    for (int colours_ = 0; colours_ < 2; colours_++) {
+      ui_player(0), look(), run(.4), whole_while(@"the player, opening", 1, 0, h - 170);
+      for (int k = 0; k < 6; k++) app.pointer(w * k / 5, 200), run(.1), whole(@"the player under the mouse", 0, h - 170, false);
+      app.pointer(-1, -1);
+      stream_toggle(NULL), whole_while(@"the player as it stops", 1, 0, h - 170), stream_toggle(NULL), run(1);
+      ui_player(1), whole_while(@"the player with words", 1, 0, h - 170), ui_player(0), run(1), look();
+      touch_named("Moving colours"), run(.5), whole(@"the player in colours", 0, h - 170, false);
+      ui_player(-1), run(1);
+    }
+  }
+  screen(false, 402, 874, 3);
+  fake_play(22, 4, 75000), look(), run(1.5), look();
+  whole(@"a phone's wall", 120, 760, true);
+  app.pinch(AZ_TOUCH, 1, 200, 400), app.pinch(AZ_UP, 3.2f, 200, 400), run(1.5), look(), whole(@"one to a row", 120, 760, true);
+  const StreamPlayer *p = stream_player(NULL);
+  open_album_of(p->track), stream_release(p), look(), run(.8), whole_while(@"a phone's album", 1.2, 60, 760), app.key(27, false), run(1), look();
+  ui_player(0), look(), run(.4), whole_while(@"a phone's player", 1.2, 20, 600);
+  stream_toggle(NULL), whole_while(@"a phone's player as it stops", 1, 20, 600), stream_toggle(NULL), run(1);
+  ui_player(1), whole_while(@"a phone's words", 1, 20, 200), ui_player(0), run(1);
+  stream_next(NULL), whole_while(@"the next song", 1.5, 20, 600);
+  printf("covers: %d places looked at, %d missing\n", pieces, missing_);
+  return missing_ > 0 || pieces < 1024;
 }
 
 // The edges of things, at the screen's own pixels and, with FINE=4, at so many times as many: what the first lacks of the second is aliasing.
@@ -2159,6 +2265,7 @@ int main(int argc, char **argv) {
     queue = [dev newCommandQueue];
     az_pictures_open([NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"build/ui-covers"], 1 << 30);
     gpu = az_gpu(dev, [engine stringByAppendingPathComponent:@"build"], (AzRoom){4, 64, 128});
+    if (argc > 1 && !strcmp(argv[1], "whole")) return covers_are_whole();
     if (argc > 2 && !strcmp(argv[1], "films")) {
       out = @(argv[2]);
       argc > 3 ? record_films() : films();

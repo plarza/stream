@@ -504,7 +504,7 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   bool lit = row_lit(i) && az_over(r), down = az_pressed(H_ROW, i);
   if ((lit && on.wide) || down) about_to(t->id, down);
   az_ground((Rect){x + 4, r.y + 1, w - 8, h - 2}, LINE_ROUND, H_ROW, i, row_picked(f, i), alpha);
-  float left = x + 20, right = x + w - 20, title = heard ? 680 : 510;
+  float side = on.wide ? 20 : 22, left = x + side, right = x + w - side, title = heard ? 680 : 510;
   char text[24];
 
   // What is on the left: its number, or its cover.

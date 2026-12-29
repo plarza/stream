@@ -42,6 +42,7 @@ void hear_step(float dt, bool playing) {
   frame_no++;
   bool on_ = playing && wanted + 8 > frame_no && frame_no > 8;
   if (on_ != watching) stream_watch(core, watching = on_);
+  if (wanted + 8 < frame_no) memset(heard.voice, 0, sizeof heard.voice);   // nobody saw it go out
   if (dt <= 0 || wanted + 8 < frame_no) return;
   static float peak = -30, ceiling = .4f, slow, all[STREAM_HEARD], re[N], im[N];
   float bands[HEARD_BANDS] = {}, bass = 0, loud = 0;
@@ -65,6 +66,24 @@ void hear_step(float dt, bool playing) {
     }
   }
   for (int b = 0; b < HEARD_BANDS; b++) heard.band[b] = follow(heard.band[b], bands[b], 28, 7, dt);
+  // Four voices, and how loud each was at every hundred-and-twenty-eighth of a second: that is what goes out from the record.
+  static float at[AZ_VOICES], now[AZ_VOICES];
+  float then = floorf(heard.since);
+  heard.since += dt * 128;
+  int steps = (int)(floorf(heard.since) - then);
+  if (heard.since >= 4096) heard.since -= 4096;
+  if (steps > 16) steps = 16;
+  float was[AZ_VOICES];
+  memcpy(was, now, sizeof now);
+  for (int k = 0; k < AZ_VOICES; k++) {
+    enum { EACH = HEARD_BANDS / AZ_VOICES };
+    float sum = 0, most = 0;
+    for (int b = k * EACH; b < (k + 1) * EACH; b++) sum += bands[b] / EACH, most = fmaxf(most, bands[b]);
+    at[k] = follow(at[k], powf(sum * .6f + most * .4f, 2), 40, 6, dt);   // what is loud stands out, and what is quiet lies flat
+    now[k] = toward(now[k], at[k], dt, 24);                   // and it swells, it doesn't jump
+    if (steps) memmove(heard.voice[k] + steps, heard.voice[k], (AZ_AGO - steps) * sizeof(float));
+    for (int i = 0; i < steps; i++) heard.voice[k][i] = mixf(now[k], was[k], (float)i / steps);
+  }
   ceiling = fmaxf(loud, fmaxf(ceiling - .06f * dt, .25f));
   heard.energy = follow(heard.energy, on_ ? fminf(loud / ceiling, 1) : 0, 8, 2.5f, dt);
   slow = toward(slow, bass, dt, 4);

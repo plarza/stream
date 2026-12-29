@@ -135,7 +135,9 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   if (!covered) {
     // One of the two is under the other: only what can be seen is drawn.
     if (search_in() < .985f) {
+      az_clip((Rect){0, 1, on.w, on.h});                      // its first row is black, or it would stand as a line at the top when all this steps back
       wall_draw(fmaxf(away, search_in()));
+      az_unclip();
     } else az_scene_skip();
     if (search_in() > .003f) search_draw(away);
     else az_scene_skip();

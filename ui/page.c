@@ -182,7 +182,8 @@ static float notes(const Page *p, float x, float y, float alpha, bool draw) {
     float high = az_paragraph(0, 0, w, page->description, t, 19, false), most = p->feed->all ? high : fminf(high, 57);
     if (draw) {
       az_clip((Rect){x, at, w + 4, most + 4});
-      az_paragraph(x, at + 14, w, page->description, t, 19, true);
+      if (most < high) az_paragraph_short(x, at + 14, w, page->description, t, 19, 3);
+      else az_paragraph(x, at + 14, w, page->description, t, 19, true);
       az_unclip();
       if (high > 57) az_text(x, at + most + 18, p->feed->all ? "Less" : "More", type(13.5f, 620, (az_under_mouse(H_BIO, 0) ? 1 : .8f - .4f * az_press(H_BIO, 0)) * alpha));
       if (high > 57 && alpha > .9f) az_hot((Rect){x, at, w, most + 24}, H_BIO, 0, p->feed->all ? "Less" : "More");
@@ -292,7 +293,7 @@ static float band_height(const Page *p) {
 }
 static void draw_band(const Page *p, float x, float w, float y, float alpha) {
   if (is_uploads(p)) {
-    az_chips(x - 6, y + 4, PARTS, 3, 7, p->feed->part, alpha, H_PILL);
+    az_chips(x, y + 4, PARTS, 3, 7, p->feed->part, alpha, H_PILL);
     if (finding(p)) x += 250, w -= 250;
   }
   if (finding(p) && w > 60) {
@@ -379,7 +380,8 @@ static float about(const Page *p, float x, float w, float y, float alpha, bool d
     float high = az_paragraph(0, 0, w, a->biography, t, 22, false), most = p->feed->all ? high : fminf(high, 88);
     if (draw) {
       az_clip((Rect){x, at, w + 4, most + 4});
-      az_paragraph(x, at + 16, w, a->biography, t, 22, true);
+      if (most < high) az_paragraph_short(x, at + 16, w, a->biography, t, 22, 4);
+      else az_paragraph(x, at + 16, w, a->biography, t, 22, true);
       az_unclip();
       if (high > 88) az_text(x, at + most + 20, p->feed->all ? "Less" : "More", type(14, 620, (az_under_mouse(H_BIO, 0) ? 1 : .8f - .4f * az_press(H_BIO, 0)) * alpha));
       if (high > 88 && alpha > .9f) az_hot((Rect){x, at, w, most + 28}, H_BIO, 0, p->feed->all ? "Less" : "More");
@@ -551,7 +553,7 @@ static void draw_releases(const Page *p, float x, float y0, float alpha) {
   showing = p;
   grid_draw(&g, releases(p), shown_release, NULL, p->chosen - 1, 0, alpha);
   if (!grid_only(p)) az_text(x, y0 + 36, "Albums", display(19, alpha));
-  if (releases_top(p) > 60) az_chips(x - 6, y0 + 50, RELEASES, 4, kinds(p), p->feed->part, alpha, H_PILL);
+  if (releases_top(p) > 60) az_chips(x, y0 + 50, RELEASES, 4, kinds(p), p->feed->part, alpha, H_PILL);
 }
 
 static void draw_songs(const Page *p, float x, float w, float y0, float from, float foot, float alpha) {
