@@ -36,133 +36,6 @@ void clock_text(char out[16], float seconds) {
   else snprintf(out, 16, "%d:%02d", s / 60, s % 60);
 }
 
-// The next line of `*at`. A word longer than the line is cut short. Gives back how many bytes of it that is.
-static int next_line(const char **at, char line[512], float w, TextStyle t) {
-  const char *s = *at;
-  while (*s == ' ') s++;
-  int n = az_text_line(s, w, t);
-  memcpy(line, s, n);
-  line[n] = 0;
-  s += n;
-  if (*s == '\n') s++;
-  *at = s;
-  return n;
-}
-float paragraph(float x, float y, float w, const char *s, TextStyle t, float step, bool draw) {
-  char line[512];
-  float at = 0;
-  t.max = 0;
-  while (*s) {
-    next_line(&s, line, w, t);
-    if (draw) az_text(x, y + at, line, within(t, w));
-    at += step;
-  }
-  return fmaxf(at, step);
-}
-// The same, `lit` of it (0 to 1, by its letters) at full strength over what is still to be sung. The light has a soft front.
-void paragraph_lit(float x, float y, float w, const char *s, TextStyle t, float step, float lit) {
-  char line[512];
-  const char *from = s;
-  float at = 0, bytes = lit * strlen(s);
-  Color full = t.color;
-  while (*s) {
-    int n = next_line(&s, line, w, t), upto = (int)(s - from), begins = upto - n;
-    t.color = fade(full, .42f);
-    az_text(x, y + at, line, t);
-    float in = bytes - begins;
-    if (in > 0) {
-      // What is sung already, and of the letter that is being sung as much as is due, each from the side it is read from.
-      float wide = az_text_width(line, t);
-      AzSpan lit_[33] = {{0, wide, false}};
-      int k = (int)in, spans = 1;
-      if (in < n) {
-        while (k && (line[k] & 0xc0) == 0x80) k--;
-        int z = k + 1;
-        while ((line[z] & 0xc0) == 0x80) z++;
-        spans = k ? az_text_spans(line, 0, k, t, lit_, 32) : 0;
-        AzSpan now;
-        if (az_text_spans(line, k, z, t, &now, 1)) {
-          float part = (now.to - now.from) * (in - k) / (z - k);
-          if (now.right) now.from = now.to - part;
-          else now.to = now.from + part;
-          bool joins = false;                                 // most often it goes on from what stands beside it
-          for (int i = 0; i < spans && !joins; i++) {
-            if (now.right != lit_[i].right || fabsf(now.right ? lit_[i].from - now.to : now.from - lit_[i].to) > 1) continue;
-            if (now.right) lit_[i].from = now.from;
-            else lit_[i].to = now.to;
-            AzSpan last_ = lit_[i];
-            lit_[i] = lit_[spans - 1];
-            lit_[spans - 1] = last_;
-            joins = true;
-          }
-          if (!joins) lit_[spans++] = now;
-        }
-      }
-      t.color = fade(full, .30f);
-      for (int j = 0; j < spans; j++)
-        for (int i = 0; i < 4; i++) {                         // four thin steps make the front soft
-          AzSpan a = lit_[j];
-          float soft = in < n && j == spans - 1 ? (1.5f - i) * t.size * .12f : 0;
-          if (a.right) a.from -= soft;
-          else a.to += soft;
-          if (a.from < 1) a.from -= 4;                        // a letter may lean out of the line
-          if (a.to > wide - 1) a.to += 4;
-          if (a.to <= a.from) continue;
-          az_clip((Rect){x + a.from, y + at - t.size * 1.2f, a.to - a.from, t.size * 1.7f});
-          az_text(x, y + at, line, t);
-          az_unclip();
-        }
-    }
-    at += step;
-  }
-}
-
-// A line too long for its place rests, goes by once, and rests again.
-float crawl(float x, float y, float w, const char *s, TextStyle t) {
-  t.max = 0;
-  float wide = az_text_width(s, t);
-  if (wide <= w + 1) return az_text(x, y, s, t);
-  static struct { StreamId of; double from; uint32_t seen; } all[8];
-  StreamId id = stream_id(s);
-  int at = 0;
-  for (int i = 0; i < 8; i++) {
-    if (all[i].of == id) {
-      at = i;
-      break;
-    }
-    if (all[i].seen < all[at].seen) at = i;
-  }
-  if (all[at].of != id || on.now - all[at].from > 3600) all[at].of = id, all[at].from = on.now;
-  all[at].seen = (uint32_t)on.now;
-  // Once after it came, and then only under the mouse: a line that never rests would keep the whole screen awake.
-  bool middle = t.flags & TEXT_CENTER;
-  float gap = 40, rest = 4, go = (wide + gap) / 32, long_ = (float)(on.now - all[at].from), now = fmodf(long_, rest + go);
-  if (az_over((Rect){middle ? x - w / 2 : x, y - t.size * 1.2f, w, t.size * 1.7f})) {
-    if (long_ >= rest + go) all[at].from = on.now - rest + .3;
-  } else if (long_ >= rest + go) return az_text(x, y, s, within(t, w));
-  float by = now < rest ? 0 : (now - rest) * 32;
-  if (by > 0) on.slow = true;
-  else az_wake_in(rest - now);
-  t.flags &= ~(TEXT_CENTER | TEXT_RIGHT);
-  if (middle) x -= w / 2;
-  az_clip((Rect){x, y - t.size * 1.2f, w, t.size * 1.7f});
-  // Its ends are soft, in thin steps.
-  enum { STEPS = 8 };
-  float soft = 14;
-  Color full = t.color;
-  az_unclip();
-  for (int k = -STEPS; k <= STEPS; k++) {
-    float from = k < 0 ? x + (k + STEPS) * soft / STEPS : k ? x + w - soft + (k - 1) * soft / STEPS : x + soft, wide_ = k ? soft / STEPS : w - 2 * soft, part = k < 0 ? (k + STEPS + .5f) / STEPS : k ? 1 - (k - .5f) / STEPS : 1;
-    if (k < 0 && by <= 0) part = 1;
-    t.color = fade(full, part);
-    az_clip((Rect){from, y - t.size * 1.2f, wide_, t.size * 1.7f});
-    az_text(x - by, y, s, t);
-    az_text(x - by + wide + gap, y, s, t);
-    az_unclip();
-  }
-  return w;
-}
-
 // ---- covers
 
 // Three sizes of each, by how many pixels it is seen at. The next smaller one stands in for a large one that is on its way.
@@ -289,6 +162,7 @@ void cover_round(const char *art, float x, float y, float size, float alpha) { c
 // ---- the real things
 
 Room room(float distance) { return (Room){.distance = distance, .light = 1, .sway = on.sway}; }
+Room room_of_many(float distance) { return (Room){.distance = distance, .light = 1, .dark = .7f, .lamps = 4, .sway = {on.sway.x * 2, on.sway.y * 2}}; }
 
 // What has no picture is a sleeve of plain coloured card: not a cover that hasn't come.
 static Color card(StreamId id) {
@@ -299,30 +173,12 @@ static Color card(StreamId id) {
   return RGB(c);
 }
 
-static int bodies;
-int next_body(void) { return bodies; }
-
-// Two sheets of card, folded: about a hundredth as thick as it is wide.
-static float card_thick(float size) { return fmaxf(1.8f, size * .014f); }
-
-int sleeve(const char *art, Pose p, float size, float light) {
-  Cover c = cover(art, size);
-  float thick = card_thick(size);
-  Color side = {c.color.r * .86f, c.color.g * .86f, c.color.b * .86f, c.in};
-  int b = az_body(SLEEVE, p, (Vec3){size / 2, size / 2, thick / 2}, fminf(thick * .32f, size * .005f), side, c.layer);
-  az_body_at(b)->shade.x = light;
-  bodies = b + 1;
-  return b;
-}
-
-static Vec3 beside(const Body *b, float x, float y, float z) {   // a place told from a thing's own axes
-  return (Vec3){b->x.w + b->x.x * x + b->y.x * y + b->z.x * z, b->y.w + b->x.y * x + b->y.y * y + b->z.y * z, b->z.w + b->x.z * x + b->y.z * y + b->z.z * z};
-}
+int sleeve(const char *art, Pose p, float size, float light) { return az_sleeve(cover(art, size), p, size, light); }
 
 // Where such a place is on the screen, seen from `distance`.
 Vec2 seen_at(int body, float x, float y, float distance) {
   const Body *b = az_body_at(body);
-  Vec3 at = beside(b, x, y, b->half.z);
+  Vec3 at = {b->x.w + b->x.x * x + b->y.x * y + b->z.x * b->half.z, b->y.w + b->x.y * x + b->y.y * y + b->z.y * b->half.z, b->z.w + b->x.z * x + b->y.z * y + b->z.z * b->half.z};
   float k = distance / (distance - at.z);
   return (Vec2){on.w / 2 + at.x * k, on.h / 2 - at.y * k};
 }
@@ -357,55 +213,24 @@ Stood stand(const StreamItem *it, Pose p, float size, float light) {
   int front = sleeve(art, p, size, light), last = front;
   if (it->kind != STREAM_PLAYLIST) return (Stood){front, size};
   const char *const *behind = newest_in(it->id);
-  Body body = *az_body_at(front);
-  float step = size * .036f, apart = card_thick(size) + size * .016f;
   int back = 0;
   for (int i = 0; behind[i] && back < 3; i++) {
     if (!strcmp(behind[i], art)) continue;
     back++;
-    float k = 1 - .035f * back, lean = (stream_id(behind[i]) & 1 ? 1 : -1) * .006f * back;
-    Pose q = {beside(&body, (stream_id(behind[i]) & 2 ? 1 : -1) * size * .004f, step * back + size * (1 - k) / 2, -apart * back), p.yaw, p.pitch, p.roll + lean};
-    int b = sleeve(behind[i], q, size * k, light * (1 - .10f * back));
-    az_behind_body(b, last);
-    last = b;
+    last = az_sleeve_behind(front, last, back, cover(behind[i], size), size, light, (stream_id(behind[i]) & 1 ? 1 : -1) * .006f * back);
   }
   return (Stood){front, size};
 }
 
 // Out of the middle of its sleeve, between the two sheets of card, by `out` of its width.
 int record(int front, const Disc *d, float out, float turn) {
-  Body j = *az_body_at(front);
-  float size = j.half.x * 2, wide = size * .957f, share = d->songs > 18 ? 18 : d->songs;
+  float wide = az_body_at(front)->half.x * 2;
   const Pressing *made = pressing_of(d->album);
-  const char *label = label_of(d, made);
-  Cover c = cover(label, wide * .33f);
-  Color base = label_color(d, made);
-  int b = az_body(RECORD, (Pose){.at = beside(&j, size * out, 0, 0)}, (Vec3){wide / 2, wide / 2, fminf(j.half.z * .42f, 1.2f)}, fminf(j.half.z * .3f, .8f), (Color){base.r, base.g, base.b, c.in}, c.layer);
-  Body *r = az_body_at(b);
-  float x = r->x.w, y = r->y.w, z = r->z.w;
-  r->x = j.x, r->y = j.y, r->z = j.z;                         // it lies as the sleeve does
-  r->x.w = x, r->y.w = y, r->z.w = z;
-  r->turn = (Vec4){cosf(turn), sinf(turn), 0, 0};
-  r->id[2] |= LABEL;
-  if (made) {
-    az_vinyl(b, made->how, made->one, made->two, made->three);
-    if (made->how == VINYL_PICTURE) {
-      Cover whole = cover(d->art, wide);
-      if (whole.layer >= 0) r->id[1] = whole.layer, r->id[2] &= ~(uint32_t)BLANK, r->side.a = whole.in;
-    }
-  }
-  if (d->strip) az_grooves(b, d->strip - 1);                  // of one song: there is nothing between it and another
-  int n = d->strip ? 0 : (int)share / 2;                      // a side's worth
-  for (int i = 0; i < n - 1 && i < 8; i++) r->gaps[i] = (i + 1.f) / n + .018f * sinf(i * 5.f + d->songs);
-  az_behind_body(b, front);
-  bodies = b + 1;
-  return b;
-}
-
-void mirror_from(int first, float floor, float reach, float strength) {
-  int end = bodies;
-  for (int b = first; b < end; b++) az_mirror(b, floor, reach, strength);
-  bodies = end + (end - first);
+  AzDisc is = {.label = cover(label_of(d, made), wide * .33f), .picture = {.layer = -1}, .songs = d->songs, .strip = d->strip};
+  is.label.color = label_color(d, made);
+  if (made) is.how = made->how, is.one = made->one, is.two = made->two, is.three = made->three;
+  if (made && made->how == VINYL_PICTURE) is.picture = cover(d->art, wide);
+  return az_record(front, &is, out, turn);
 }
 
 // ---- a song from end to end
@@ -445,107 +270,11 @@ void button_in(float wide, AzIcon icon, float x, float y, float size, Color c, i
   Rect r = {x - wide / 2, y - 22, wide, 44};
   if (on.wide && !az_over(r)) c.a *= .86f;
   if (what != H_TOGGLE) return az_button(r, icon, size, c, what, name);
-  play_or_pause(icon == AZ_PAUSE, x, y, size * (az_over(r) ? 1.08f : 1) * (1 - .16f * az_press(what, 0)), c);
+  az_play_or_pause(icon == AZ_PAUSE, x, y, size * (az_over(r) ? 1.08f : 1) * (1 - .16f * az_sprung(what, 0)), c);
   if (c.a <= .3f) return;
   az_hot(r, what, 0, name);
   if (az_over(r)) az_tip(r, name);
 }
-// One goes as the other comes, a little further than it ends.
-void play_or_pause(bool playing, float x, float y, float size, Color c) {
-  static bool was;
-  static double at = -9;
-  static double seen;
-  if (was != playing) {
-    was = playing;
-    at = on.now - seen > .5 ? -9 : on.now;
-  }
-  seen = on.now;
-  float t = clampf((float)(on.now - at) / .26f, 0, 1), k = t - 1, back = 1 + 2.7f * k * k * k + 1.7f * k * k;
-  if (t < 1) {
-    az_icon(playing ? AZ_PLAY : AZ_PAUSE, x, y, size * (1 - .6f * ease(t, 0, .6f)), fade(c, 1 - ease(t, 0, .45f)));
-    on.moving = true;
-  }
-  az_icon(playing ? AZ_PAUSE : AZ_PLAY, x, y, size * (.4f + .6f * back), fade(c, ease(t, .1f, .6f)));
-}
-float turns(Turning *t, StreamId is, const char *a, const char *b) {
-  if (t->is != is) {
-    memcpy(t->was, t->now, sizeof t->was);
-    copy_text(t->now[0], sizeof t->now[0], a);
-    copy_text(t->now[1], sizeof t->now[1], b);
-    t->at = t->is && on.now - t->seen < .25 ? on.now : -9;     // what nobody saw change has changed
-    t->is = is;
-  }
-  t->seen = on.now;
-  float k = clampf((float)(on.now - t->at) / .30f, 0, 1);
-  if (k < 1) on.moving = true;
-  return k;
-}
-
-float changes(Changing *c, const char *art) {
-  if (strncmp(c->now, art, sizeof c->now - 1)) {
-    c->at = *c->now && on.now - c->seen < .25 ? on.now : -9;
-    memcpy(c->was, c->now, sizeof c->was);
-    copy_text(c->now, sizeof c->now, art);
-  }
-  c->seen = on.now;
-  float k = ease((float)(on.now - c->at), 0, .5f);
-  if (k < 1) on.moving = true;
-  return k;
-}
-
-// ---- cards
-
-static const float CORNER = 46;                               // about as round as the screen's own
-void held_drag(Held *h, float dx, float dy) {
-  h->x.at += dx;
-  h->y.at += h->y.at < 0 && dy < 0 ? dy * .3f : dy;
-  h->x.speed = h->y.speed = 0;
-}
-void held_drift(Held *h, float dt) {
-  float left = expf(-6 * dt);
-  h->x.at += h->x.speed * (1 - left) / 6;
-  h->y.at += h->y.speed * (1 - left) / 6;
-  h->x.speed *= left;
-  h->y.speed *= left;
-}
-bool held_step(Held *h, float dt, bool finger) {
-  if (finger) return false;                                   // each touch wakes the screen by itself
-  bool moving = az_spring(&h->x, dt, .42f, .12f);
-  return az_spring(&h->y, dt, .42f, .12f) || moving;
-}
-float held_far(const Held *h) { return clampf(hypotf(h->x.at * .5f, fmaxf(h->y.at, 0)) / (on.h * .7f), 0, 1); }
-Card card_of(const Held *h, Rect from, float round, Vec2 on_it, Vec2 there, float scale, float in) {
-  // Where the finger has it: smaller the further it is pulled, and still under it.
-  float far = held_far(h), k = 1 - .40f * far, x = h->fx + h->x.at - k * h->fx, y = h->fy + h->y.at - k * h->fy;
-  float s = mix(scale, k, in), wide = powf(fmaxf(in, 0), 1.4f);   // it closes round what it came from a little before it is there
-  Vec2 at = {mix(there.x, k * on_it.x + x, in), mix(there.y, k * on_it.y + y, in)};
-  Rect cut = {mix(from.x, x, wide), mix(from.y, y, wide), mix(from.w, on.w * k, wide), mix(from.h, on.h * k, wide)};
-  float off = clampf(fmaxf((1 - in) * 8, far * 24), 0, 1);
-  return (Card){cut, mix(round, CORNER * off, clampf(wide, 0, 1)), s, off, {at.x - s * on_it.x, at.y - s * on_it.y}};
-}
-void card_shade(const Card *c, float a) {
-  if (c->off > .01f) az_shadow((Rect){c->cut.x, c->cut.y + 12, c->cut.w, c->cut.h}, c->round, 34, fade(BLACK, .7f * c->off * a));
-}
-// Its rim catches a little light: black on black is still a thing.
-void card_end(int begun, const Card *c, float a) {
-  if (c->off <= .01f && fabsf(c->scale - 1) < .001f) return az_card_keep(begun);   // it fills the screen: there is nothing to cut
-  az_card_end(begun, c->cut, c->round, c->scale, c->move);
-  if (c->off > .01f) az_stroke(c->cut, c->round, .75f, fade(WHITE, .20f * c->off * a));
-}
-// The first half goes into the dark. True: there is nothing else to draw.
-bool fades(float in) {
-  in = clampf(in, 0, 1);
-  az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, in < .5f ? in * 2 : (1 - in) * 2));
-  return in < .5f;
-}
-void steps_back(int begun, float by) {
-  if (by < .001f) return az_card_keep(begun);
-  az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .52f * by));
-  float k = 1 - .07f * by;
-  Rect to = {on.w * (1 - k) / 2, on.h * (1 - k) / 2, on.w * k, on.h * k};
-  az_card_end(begun, to, CORNER * clampf(by * 6, 0, 1), k, (Vec2){to.x, to.y});
-}
-
 static char labels[2][1 << 16];
 static size_t label_at;
 int hot_text;

@@ -52,7 +52,7 @@ static void return_does_what_is_chosen(void) {
 }
 static void a_song_that_goes_from_under_a_resting_finger_is_not_played(void) {
   phone(); ui_player(2), go(1.5); AzRect r = nth(H_JUMP, 4).r; *fake_did = 0;
-  app.touch(AZ_TOUCH, r.x + 60, r.y + 25, now), go(.1); stream_next(NULL), go(.6);
+  app.touch(AZ_TOUCH, r.x + 60, r.y + 25, now), go(.1); queue_take_out(0), go(.6);
   AzScroll *q = player_scroll(); float at = q->at; *fake_did = 0;
   moves(r.x + 60, r.y + 25, 0, -8, 12); float to = q->at; app.touch(AZ_UP, r.x + 60, r.y + 25 - 96, now), go(.5); SO(!strstr(fake_did, "jump")); SO(to > at + 40);
 }

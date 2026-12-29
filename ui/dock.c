@@ -117,8 +117,8 @@ bool dock_step(float dt) {
   if (hand.on && still_has(&total)) hold(total);
   grown.to = hand.on && !player_is_open();
   if (on.wide && dock_height() > 0) grown.to = grown.to || (on.py > on.h - dock_height() - 10 && on.py < on.h - dock_height() + 12);
-  bool moving = az_spring(&here, dt, .45f, .05f);
-  moving |= az_spring(&grown, dt, .24f, 0);
+  bool moving = az_moves(&here, dt, AZ_FEEL_SHEET);
+  moving |= az_moves(&grown, dt, AZ_FEEL_QUICK);
   // The line moves by half a pixel at most between two of these; nothing else wakes the screen for it.
   if (playing && !player_is_open()) az_wake_in(.25f);
   return moving || hand.on;
@@ -174,23 +174,23 @@ void dock_draw(float away) {
     const StreamTrack *u = k < 0 ? p->before : k > 0 ? p->after : t;
     float dx = (pulled + k) * go;
     if (!u || (k && fabsf(pulled) < .001f) || fabsf(dx) >= go) continue;
-    static Changing picture;
-    float come = k || on.wide || fabsf(pulled) > .02f ? 1 : changes(&picture, art_of_song(u));
+    static AzChanging picture;
+    float come = k || on.wide || fabsf(pulled) > .02f ? 1 : az_changes(&picture, art_of_song(u));
     if (come < 1 && (az_still || player_in() < .002f)) cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, picture.was, 1, AZ_NOTE);
     if (on.wide || k || (az_still || player_in() < .002f)) cover_flat((Rect){left + dx, m - s / 2, s, s}, 5, art_of_song(u), come, AZ_NOTE);   // or it is on its way to the player
     if (!k && !on.wide) {                                     // another song takes this one's place
-      static Turning name;
-      float now = turns(&name, u->id, u->title, who(u)), gone = 1 - ease(now, 0, .5f), come = ease(now, .3f, 1);
+      static AzTurning name;
+      float now = az_turns(&name, u->id, u->title, who(u)), gone = 1 - ease(now, 0, .5f), come = ease(now, .3f, 1);
       if (fabsf(pulled) > .02f) gone = 0, come = 1;
       if (gone > .004f) {
         az_text(x + dx, *name.was[1] ? m - 2 : m + 5, name.was[0], within(type(16, 640, gone), w));
         az_text(x + dx, m + 16, name.was[1], within(type(13.5f, 430, .56f * gone), w));
       }
-      crawl(x + dx, *who(u) ? m - 2 : m + 5, w, u->title, type(16, 640, come));
+      az_crawl(x + dx, *who(u) ? m - 2 : m + 5, w, u->title, type(16, 640, come));
       az_text(x + dx, m + 16, who(u), within(type(13.5f, 430, .56f * come), w));
       continue;
     }
-    crawl(x + dx, *who(u) ? m - 2 : m + 5, w, u->title, type(on.wide ? 15 : 16, 640, 1));
+    az_crawl(x + dx, *who(u) ? m - 2 : m + 5, w, u->title, type(on.wide ? 15 : 16, 640, 1));
     if (on.wide && away < .05f) names(u, x, m + 16, w, type(13.5f, 430, .56f));
     else az_text(x + dx, m + 16, who(u), within(type(13.5f, 430, .56f), w));
   }

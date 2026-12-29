@@ -15,11 +15,11 @@ static struct { StreamId *ids; StreamList songs; char title[128], art[256]; bool
 static void undone(void *context, const StreamAnswer *a) {
   (void)context;
   say(a->error == STREAM_OK ? a->text : a->message);
-  host.wish(UI_FELT, a->error == STREAM_OK ? "done" : "no");
+  az_felt(a->error == STREAM_OK ? AZ_DONE : AZ_NO);
 }
 void answered(void *context, const StreamAnswer *a) {
   (void)context;
-  if (a->error != STREAM_OK) say(a->message), host.wish(UI_FELT, "no");
+  if (a->error != STREAM_OK) say(a->message), az_felt(AZ_NO);
 }
 
 void open_thing(const StreamItem *it) {
@@ -160,14 +160,14 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
 
   float over_all = 0;                                         // one may be on its way back while the next one comes
   for (int i = 0; i < pages_open(); i++) over_all = fmaxf(over_all, page_over(i));
-  if (!on.wide) steps_back(lowest, covered ? 0 : over_all);
+  if (!on.wide) az_steps_back(lowest, on.w, on.h, covered ? 0 : over_all);
 
   int drawn = 0;
   if (!player_covers)
     for (int i = from; i < pages_open() && drawn < 2; i++, drawn++) {
       int under = on.wide ? 0 : az_card_begin();
       page_draw(i);
-      if (!on.wide) steps_back(under, page_over(i + 1));
+      if (!on.wide) az_steps_back(under, on.w, on.h, page_over(i + 1));
     }
   for (; drawn < 2; drawn++) {
     az_scene_skip();
@@ -177,7 +177,7 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     if (beside_width() > 0) beside_draw();
     dock_draw(on.wide ? ease(player, 0, .3f) : 0);
   }
-  if (!on.wide) steps_back(all, player_covers || player <= .002f ? 0 : player_over());
+  if (!on.wide) az_steps_back(all, on.w, on.h, player_covers || player <= .002f ? 0 : player_over());
   if (player > .002f) player_draw();
   seen_cover_draw();
   draw_load();
@@ -204,6 +204,7 @@ static bool step(float dt, double now) {
   moving |= player_step(dt);
   moving |= seen_cover_step(dt);
   moving |= swipe_step(dt);
+  moving |= song_step(dt);
   const StreamPlayer *p = stream_player(core);
   hear_step(dt, p && p->status == STREAM_PLAYING);
   stream_release(p);
@@ -240,7 +241,7 @@ static bool hold(AzHot h) {
   default: stream_release(p); return false;
   }
   if (it) choices_for_item(it);
-  host.wish(UI_FELT, "grab");
+  az_felt(AZ_GRAB);
   stream_release(p);
   return true;
 }
@@ -299,7 +300,7 @@ static void act(AzHot h, float x, float y) {
     if (!f) break;
     stream_play_next(core, picked_songs(f, h.n), answered, NULL);
     say("Plays next");
-    host.wish(UI_FELT, "done");
+    az_felt(AZ_DONE);
     break;
   case H_SEE_COVER:
     if (f) see_cover(page_art(), page_cover_spot());
@@ -393,7 +394,7 @@ static void act(AzHot h, float x, float y) {
   default: az_type_end();
   }
   static const bool felt[] = {[H_ROW] = 1, [H_TOGGLE] = 1, [H_NEXT] = 1, [H_PREVIOUS] = 1, [H_PLAY] = 1, [H_PLAY_SHUFFLED] = 1, [H_SHUFFLE] = 1, [H_REPEAT] = 1, [H_SAVE] = 1};
-  if (h.what < (int)sizeof felt && felt[h.what]) host.wish(UI_FELT, NULL);
+  if (h.what < (int)sizeof felt && felt[h.what]) az_felt(AZ_TICK);
   stream_release(p);
 }
 
@@ -410,7 +411,7 @@ void swiped(int what, int n, bool right) {
   else if (what == H_ROW && f) stream_play_next(core, picked_songs(f, n), answered, NULL);
   else if (it && it->kind == STREAM_TRACK) stream_play_next(core, stream_these(&it->id, 1), answered, NULL);
   say("Plays next");
-  host.wish(UI_FELT, "done");
+  az_felt(AZ_DONE);
 }
 
 // ---- what follows the hand, where that isn't a list
@@ -435,7 +436,7 @@ static bool lift_load(const AzHand *hand) {
   else copy_text(load.title, sizeof load.title, t ? t->title : it->title);
   copy_text(load.art, sizeof load.art, t ? art_of_song(t) : art_of(it));
   load.own = t && load.songs.count == 1 && song_can_move(f);
-  if (load.own) song_grip(f, AZ_TOUCH, h.n, hand->y0, h.r.h);
+  if (load.own) song_hand(f, hand, hand->y0);
   return true;
 }
 static void drop_load(const AzHand *hand) {
@@ -467,9 +468,12 @@ static void carry(const AzHand *h) {
   load.x = h->x;
   load.y = h->y;
   bool out = h->x > on.page;
-  if (load.own && !out) song_grip(open_feed(), AZ_MOVE, h->on.n, h->y, h->on.r.h);
   bool moved = load.own && song_goes_to() >= 0 && song_goes_to() != h->on.n;
-  if (load.own) song_grip(open_feed(), h->phase == AZ_UP && out ? AZ_GONE : h->phase, h->on.n, out ? h->y0 : h->y, h->on.r.h);
+  if (load.own) {
+    AzHand own = *h;
+    if (out && h->phase == AZ_UP) own.phase = AZ_GONE;
+    song_hand(open_feed(), &own, out ? h->y0 : h->y);
+  }
   if (h->phase == AZ_UP && !(moved && !out)) drop_load(h);
 }
 
@@ -482,25 +486,22 @@ static void take_disc(const AzHand *h) {
   bool moved = disc_touch(h->phase, h->x, h->y);
   if (h->phase == AZ_UP && !moved) act(h->on, h->x, h->y);
 }
-static void take_queued(const AzHand *h) { queue_grip(h->phase, h->on.n, h->y); }
-static void take_song(const AzHand *h) { song_grip(open_feed(), h->phase, h->on.n, h->y, h->on.r.h); }
+static void take_queued(const AzHand *h) { queue_hand(h); }
+static void take_song(const AzHand *h) { song_hand(open_feed(), h, h->y); }
 static void take_page(const AzHand *h) {
-  if (h->phase < AZ_UP) page_pull(h->dx, h->dy, h->x0, h->y0);
-  else page_drop(h->speed.x, h->speed.y, h->phase == AZ_GONE);
+  page_hand(h);
 }
-static void take_player(const AzHand *h) { player_hand(h->phase, h->dy, h->speed.y); }
-static void take_bar(const AzHand *h) { player_lift(h->phase, h->dy, h->speed.y); }
+static void take_player(const AzHand *h) { player_hand(h); }
 static void take_playing(const AzHand *h) {
   if (h->phase != AZ_TOUCH) player_pull(h->phase, h->dx, h->speed.x);
 }
-static void take_search(const AzHand *h) { search_hand(h->phase, h->dy, h->speed.y); }
+static void take_search(const AzHand *h) { search_hand(h); }
 static void take_cover(const AzHand *h) {
   if (h->phase == AZ_MOVE) seen_cover_turn(h->dx, h->dy);
 }
 static void take_row(const AzHand *h) {
   int what = h->on.what;
-  if (h->phase == AZ_MOVE) swipe_drag(h->on, h->dx, what == H_JUMP || (what == H_ROW && page_feed() && page_feed()->page && page_feed()->page->yours), h->which);
-  if (h->phase >= AZ_UP) swipe_drop(h->phase == AZ_GONE);
+  swipe_hand(h, what == H_JUMP || (what == H_ROW && page_feed() && page_feed()->page && page_feed()->page->yours));
 }
 
 static AzGrab grab(const AzHand *h) {
@@ -508,12 +509,14 @@ static AzGrab grab(const AzHand *h) {
   if (!core) return NULL;
   if (h->way == AZ_AT_ONCE) {
     if (what == H_DISC) return take_disc;
-    if (what == H_GRIP) return take_queued;
-    if (what == H_SONG_GRIP) return take_song;
     if (what == H_VOLUME) return take_volume;
     return what == H_SCRUB && on.wide ? take_scrub : NULL;
   }
   if (seeing_cover()) return take_cover;
+  if (h->way == AZ_LIFTS || h->way == AZ_CARRIED) {           // a row that was rested on comes along, and with a mouse any that is pulled
+    if (what == H_JUMP) return take_queued;
+    if (what == H_SONG_HELD) return take_song;
+  }
   if (h->way == AZ_CARRIED) return what == H_ROW || what == H_ITEM || what == H_FOUND || what == H_RELEASE ? carry : NULL;
   bool player = player_is_open(), page = page_is_open();
   if (h->way == AZ_RIGHTWARD && h->x0 < 24 && page && !player) return take_page;   // in from the side: back
@@ -523,7 +526,7 @@ static AzGrab grab(const AzHand *h) {
     if (what == H_SCRUB && player) return take_scrub_across;
     return what == H_COVER || what == H_BAR || what == H_SCRUB ? take_playing : NULL;
   }
-  if (h->way == AZ_UPWARD && !player && (what == H_BAR || what == H_SCRUB)) return take_bar;
+  if (h->way == AZ_UPWARD && !player && (what == H_BAR || what == H_SCRUB)) return take_player;
   if (h->way != AZ_PULLED) return NULL;
   return player ? take_player : what == H_BAR || what == H_SCRUB ? NULL : page ? take_page : search_on() ? take_search : NULL;
 }
@@ -605,7 +608,7 @@ static bool key(int k, bool command) {
 }
 // Two clicks on these are one: what the first opened is not to be touched by the second.
 static bool once(int what) { return what == H_ITEM || what == H_ROW || what == H_RELEASE || what == H_NEWEST || what == H_FOUND || what == H_JUMP || what == H_COVER || what == H_DISC; }
-static void felt(void) { host.wish(UI_FELT, NULL); }
+static void felt(AzFelt what) { host.wish(UI_FELT, what == AZ_GRAB ? "grab" : what == AZ_DONE ? "done" : what == AZ_NO ? "no" : NULL); }
 
 static void typed(const char *id, const char *text, bool done) {
   if (!core) return;
@@ -662,7 +665,8 @@ AzApp ui_open(StreamCore *c, UiHost h, bool wide) {
   host = h;
   on.wide = wide;
   az_on_text = typed;
-  return az_stage((AzStage){.wide = wide, .step = step, .draw = draw, .layers = layers, .act = act, .hold = hold, .grab = grab, .wheel = wheel, .which = thing_key, .once = once, .key = key, .pinch = pinch, .pointer = pointer, .felt = felt, .forgot = covers_forget, .sway = sway, .value = value, .nudge = nudge});
+  az_feels_it = felt;
+  return az_stage((AzStage){.wide = wide, .step = step, .draw = draw, .layers = layers, .act = act, .hold = hold, .grab = grab, .wheel = wheel, .which = thing_key, .once = once, .key = key, .pinch = pinch, .pointer = pointer, .forgot = covers_forget, .sway = sway, .value = value, .nudge = nudge});
 }
 // The library is closed: nothing of it is held or shown any more, and nothing is drawn until there is another.
 void ui_close(void) {
@@ -679,7 +683,7 @@ void ui_close(void) {
   dock_reset();
   az_stage_reset();
   load.on = false;
-  swipe = (struct Swipe){.n = -1};
+  swipe = (AzSwipe){};
   core = NULL;
 }
 void ui_say(const char *text) { say(text); }

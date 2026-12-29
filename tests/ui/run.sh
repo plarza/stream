@@ -16,4 +16,5 @@ for j in $jobs; do wait $j; done
 if [ "$1" = build ]; then exec "$0" built; fi   # and the one without the sanitizers
 [ "$1" = built ] && exit 0
 if [ "$1" = robot ]; then for i in 0 1 2 3 4 5 6; do $B/main robot "${2:-256}" $i > $B/robot.$i & jobs_="$jobs_ $!"; done; bad=0; for j in $jobs_; do wait $j || bad=1; done; cat $B/robot.?; exit $bad; fi
+if [ "$1" = shots ]; then $B/main shots "$2" & $B/main shots "$2" window; wait $!; exit; fi
 exec $B/main "$@"

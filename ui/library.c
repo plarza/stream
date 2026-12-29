@@ -88,7 +88,8 @@ static void feed_close(Feed *f) {
   *f = (Feed){};
 }
 
-static struct { StreamId list; uint64_t key; int n, to; float y, from, h, scrolled; bool on; } carried;   // a song on its way to another place in its playlist
+static AzCarry carried;                                       // a song on its way to another place in its playlist
+static StreamId carried_in;
 static void pick(Feed *f, int i, bool on_);
 static int place_of(const StreamRows *rows, uint64_t key, int near) {
   if (rows && near >= 0 && near < (int)rows->count && rows->rows[near].key == key) return near;   // most often nothing moved
@@ -122,11 +123,7 @@ static void rows_moved(Feed *f, const StreamRows *was) {
   for (int i = 0; i < n; i++) pick(f, places[i], true);
   free(places);
   f->anchor = anchor;
-  if (!carried.on || carried.list != f->id) return;
-  int was_at = carried.n;
-  carried.n = place_of(f->rows, carried.key, carried.n);
-  carried.from += (carried.n - was_at) * carried.h;             // it stays under the finger
-  if (carried.n < 0) carried.on = false;
+  if (carried.on && carried_in == f->id) song_step(0);          // it stays under the finger
 }
 
 static void feed_look(Feed *f) {
@@ -372,9 +369,7 @@ bool edit_key(Feed *f, int key) {
 
 // ---- a row pulled to the side, on a phone
 
-struct Swipe swipe = {.n = -1};
-static Spring pulled = {};
-static const float FAR = 76;
+AzSwipe swipe;
 uint64_t shelf_key(int n);
 // Which song a row is. When it is another all at once, because the list changed, the finger has nothing on it any more.
 uint64_t thing_key(int what, int n) {
@@ -390,49 +385,20 @@ uint64_t thing_key(int what, int n) {
     const StreamItem *it = page_release_item(n);
     return it ? it->id : 0;
   }
-  Feed *f = what == H_ROW || what == H_ROW_MORE || what == H_ROW_NEXT || what == H_SONG_OUT ? page_feed() : NULL;
+  Feed *f = what == H_ROW || what == H_ROW_MORE || what == H_ROW_NEXT || what == H_SONG_OUT || what == H_SONG_HELD ? page_feed() : NULL;
   if (f && f->rows) return n < (int)f->rows->count ? f->rows->rows[n].key : 0;
   const StreamItem *it = what == H_FOUND || what == H_FORGET ? search_item(n) : NULL;
   const StreamTrack *t = f ? feed_track(f, n) : NULL;
   return it ? it->id : t ? t->id : 0;
 }
-static bool swipe_lost(void) {
-  if (!swipe.lost && thing_key(swipe.what, swipe.n) != swipe.key) swipe.lost = true, swipe.at = 0;
-  return swipe.lost;
+static uint64_t swiped_key(void) { return thing_key(swipe.what, swipe.n); }
+void swipe_hand(const AzHand *h, bool out) {
+  az_swipe_hand(&swipe, h, h->phase == AZ_TOUCH ? h->which : swiped_key(), out, true);
+  int what = swipe.what, n = swipe.n, way = az_swiped(&swipe, h);
+  if (way) swiped(what, n, way > 0);
 }
-void swipe_drag(AzHot h, float dx, bool out, uint64_t touched) {
-  if (swipe.n != h.n || swipe.what != h.what) swipe = (struct Swipe){.what = h.what, .n = h.n, .out = out, .key = touched};
-  if (swipe_lost()) return;
-  bool was = fabsf(swipe.at) > FAR;
-  swipe.at += dx * (was && swipe.at * dx > 0 ? .4f : 1);
-  if (!out) swipe.at = fmaxf(swipe.at, 0);
-  if (was != (fabsf(swipe.at) > FAR)) host.wish(UI_FELT, NULL);
-  pulled = (Spring){swipe.at, 0, 0};
-}
-void swipe_drop(bool gone) {
-  if (swipe.n < 0 || swipe.what < 0) return;
-  if (!swipe_lost() && !gone && fabsf(swipe.at) > FAR) swiped(swipe.what, swipe.n, swipe.at > 0);
-  pulled = (Spring){swipe.at, 0, 0};
-  swipe.what = -swipe.what;                                   // let go
-}
-bool swipe_step(float dt) {
-  if (swipe.n >= 0 && swipe.what > 0) swipe_lost();
-  if (swipe.n < 0 || swipe.what > 0) return swipe.n >= 0;
-  bool moving = az_spring(&pulled, dt, .30f, 0);
-  swipe.at = pulled.at;
-  if (!moving) swipe = (struct Swipe){.n = -1};
-  return moving;
-}
-float swipe_draw(int what, int n, Rect r) {
-  if (swipe.n != n || abs(swipe.what) != what || fabsf(swipe.at) < .5f) return 0;
-  bool far = fabsf(swipe.at) > FAR, next = swipe.at > 0;
-  Color c = next ? WHITE : RED;
-  Rect box = {next ? r.x + 6 : r.x + r.w + swipe.at + 6, r.y + 3, fabsf(swipe.at) - 12, r.h - 6};
-  if (box.w < 4) return swipe.at;
-  az_fill(box, fminf(14, box.w / 2), fade(c, far ? 1 : .22f));
-  if (box.w > 34) az_icon(next ? AZ_FIRST : AZ_CLEAR, box.x + box.w / 2, r.y + r.h / 2, 18, far && next ? BLACK : WHITE);
-  return swipe.at;
-}
+bool swipe_step(float dt) { return az_swipe_step(&swipe, dt, swipe.what ? swiped_key() : 0); }
+float swipe_draw(int what, int n, Rect r) { return az_swipe_row(&swipe, what, n, r, (AzSide){AZ_CLEAR, RED, WHITE}, (AzSide){AZ_FIRST, WHITE, BLACK}); }
 
 // On an album only who else is on a song needs saying.
 static const char *guests(const char *all, const char *owner) {
@@ -442,24 +408,30 @@ static const char *guests(const char *all, const char *owner) {
 }
 
 // A song that is carried to another place in its playlist. The others make way.
-int song_in_hand(const Feed *f) { return carried.on && carried.list == f->id && carried.n < feed_count((Feed *)f) ? carried.n : -1; }
+int song_in_hand(const Feed *f) { return carried.on && carried_in == f->id && carried.n < feed_count((Feed *)f) ? carried.n : -1; }
 // Songs of a playlist of yours, in their own order, all of them.
 bool song_can_move(const Feed *f) { return f && f->page && f->page->yours && f->rows && f->sort == STREAM_OWN_ORDER && !f->reversed && !*f->find; }
-int song_goes_to(void) { return carried.on ? carried.to : -1; }
-static float carried_to(Feed *f) {                             // how far it is from where it stood
-  float gone = carried.y - carried.from + (page_scroll() ? page_scroll()->at - carried.scrolled : 0);   // the list may be scrolled under it
-  if (f && carried.h > 0) carried.to = (int)clampf(carried.n + roundf(gone / carried.h), 0, feed_count(f) - 1);
-  return gone;
-}
-void song_grip(Feed *f, AzPhase phase, int n, float y, float high) {
-  if (phase == AZ_TOUCH && f) carried = (typeof(carried)){.list = f->id, .key = f->rows && n < (int)f->rows->count ? f->rows->rows[n].key : 0, .n = n, .to = n, .y = y, .from = y, .h = high, .scrolled = page_scroll() ? page_scroll()->at : 0, .on = true};
-  carried.y = y;
-  carried_to(f);
-  if (phase < AZ_UP || !carried.on) return;
-  carried.on = false;
-  if (phase != AZ_UP || !f || f->id != carried.list || !f->rows || carried.to == carried.n) return;
+int song_goes_to(void) { return carried.on && !carried.down ? carried.to : -1; }
+static const StreamRows *carried_rows;
+static uint64_t song_key(int i) { return carried_rows && i < (int)carried_rows->count ? carried_rows->rows[i].key : 0; }
+void song_hand(Feed *f, const AzHand *h, float y) {
+  if (!f || !f->rows) return;
+  int n = h->on.n;
+  AzHand there = *h;
+  there.y = y;
+  if (h->phase == AZ_TOUCH) carried_in = f->id;
+  if (f->id != carried_in) return;
+  az_carry_hand(&carried, &there, n, (int)f->rows->count, n < (int)f->rows->count ? f->rows->rows[n].key : 0, h->on.r.h, page_scroll());
+  if (!az_carry_done(&carried, &there)) return;
   int count = (int)f->rows->count, before = carried.to > carried.n ? carried.to + 1 : carried.to;
   if (carried.n < count) stream_move_song(core, f->id, f->rows->rows[carried.n].key, before < count ? f->rows->rows[before].key : 0);
+}
+bool song_step(float dt) {
+  if (!carried.on) return false;
+  Feed *f = page_feed();
+  if (!f || f->id != carried_in) return carried = (AzCarry){}, false;
+  carried_rows = f->rows;
+  return az_carry_step(&carried, dt, f->rows ? (int)f->rows->count : 0, song_key, page_scroll(), on.wide ? 60 : on.top + 60, on.h - dock_height());
 }
 
 void day_text(char out[32], const char *released) {     // "Today", "3 Nov", "3 Nov 2024"; sometimes only a year or a month is known
@@ -509,7 +481,7 @@ static void episode_row(Feed *f, int i, Rect r, float alpha) {
   name.color = fade(WHITE, (e->played && !heard_ ? .55f : 1) * alpha);
   az_text(x, y + 47, t->title, within(name, w));
   az_clip((Rect){r.x, y + 52, r.w, 42});
-  paragraph(x, y + 68, w, e->description, type(13.5f, 420, .50f * alpha), 18, true);
+  az_paragraph(x, y + 68, w, e->description, type(13.5f, 420, .50f * alpha), 18, true);
   az_unclip();
 }
 
@@ -521,16 +493,10 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   Rect r = {x, mid - h / 2, w, h};
   if (!t) return;
   bool editing = f->editing && f->rows;
-  if (carried.on && carried.list == f->id) {
-    carried.h = h;
-    float gone = carried_to(f);
-    int to = carried.to;
-    if (i == carried.n) mid += gone;
-    else if (i > carried.n && i <= to) mid -= h;
-    else if (i < carried.n && i >= to) mid += h;
+  if (carried.on && carried_in == f->id) {                     // one is carried, and the others make way
+    mid += az_carry_row(&carried, i);
     r.y = mid - h / 2;
-    if (i == carried.n) az_fill((Rect){x + 4, r.y, w - 8, h}, 12, (Color){.20f, .20f, .22f, alpha});
-    on.moving = true;
+    if (az_carries(&carried, i)) az_carry_plate(&carried, (Rect){x + 6, r.y, w - 12, h}, alpha);
   }
   if (!editing && alpha > .9f) az_hot(r, H_ROW, i, t->title);
   x += swipe_draw(H_ROW, i, r);
@@ -567,11 +533,10 @@ void song_row(Feed *f, int i, float x, float w, float mid, float alpha, RowLook 
   // What is on the right: how long it is, and whether it is on this device.
   clock_text(text, t->duration_ms / 1000.f);
   if (editing) {
-    az_icon(AZ_GRIP, right - 6, mid, 15, fade(WHITE, (az_under_mouse(H_SONG_GRIP, i) ? .9f : .5f) * alpha));
-    az_icon(AZ_CLEAR, right - 46, mid, 11 * (1 - .2f * az_press(H_SONG_OUT, i)), fade(WHITE, (az_under_mouse(H_SONG_OUT, i) ? .9f : .5f) * alpha));
-    az_hot((Rect){right - 24, r.y, 44, h}, H_SONG_GRIP, i, "Move");
-    az_hot((Rect){right - 66, r.y, 40, h}, H_SONG_OUT, i, "Remove from playlist");
-    right -= 24;
+    az_icon(AZ_CLEAR, right - 6, mid, 11 * (1 - .2f * az_sprung(H_SONG_OUT, i)), fade(WHITE, (az_under_mouse(H_SONG_OUT, i) ? .9f : .5f) * alpha));
+    if (alpha > .9f) az_hot(r, H_SONG_HELD, i, t->title);     // rested on, it comes along
+    az_hot((Rect){right - 28, r.y, 48, h}, H_SONG_OUT, i, "Remove from playlist");
+    right += 16;
   } else if (on.wide && lit) {
     Rect more = {right - 34, mid - 16, 40, 32};
     az_icon(AZ_MORE, right - 12, mid, 15, fade(WHITE, (az_over(more) ? 1 : .6f) * alpha));
@@ -774,6 +739,6 @@ void library_close(void) {
   home = NULL;
   home_at = 0;
   count = 0;
-  carried = (typeof(carried)){};
+  carried = (AzCarry){};
   memset(places, 0, sizeof places);
 }

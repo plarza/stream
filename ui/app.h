@@ -2,7 +2,7 @@
 #pragma once
 #include "stream_core.h"
 #include "stream_ui.h"
-#include "stage.h"
+#include "feel.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,16 +46,9 @@ TextStyle within(TextStyle t, float max);
 void copy_text(char *to, size_t room, const char *s);
 void day_text(char out[32], const char *released);             // "Today", "3 Nov"
 void clock_text(char out[16], float seconds);
-float paragraph(float x, float y, float w, const char *s, TextStyle t, float step, bool draw);   // gives back its height
-float crawl(float x, float baseline, float w, const char *s, TextStyle t);   // one line; goes by if it is too long
-void paragraph_lit(float x, float y, float w, const char *s, TextStyle t, float step, float lit);
 
 // ---- covers: asked for when first drawn, kept while there is room, the longest unseen going first
-typedef struct {
-  int layer;       // -1: not here yet
-  float in;        // how much of it is here
-  Color color;
-} Cover;
+typedef AzCover Cover;
 Cover cover(const char *art, float points);
 void cover_soon(const char *art, float points);               // it will be wanted
 void cover_round(const char *art, float x, float y, float size, float alpha);   // an artist
@@ -66,6 +59,7 @@ void cover_again(const char *art);                            // it is another p
 
 // ---- real things
 Room room(float distance);
+Room room_of_many(float distance);                                    // the same for a wall of them: the light is as strong on each
 int sleeve(const char *art, Pose p, float size, float light);
 typedef struct { int front; float size; } Stood;              // the body in front, and how big it is
 Vec2 seen_at(int body, float x, float y, float distance);
@@ -86,8 +80,6 @@ const char *label_of(const Disc *d, const Pressing *made);
 Color label_color(const Disc *d, const Pressing *made);
 int record(int front, const Disc *d, float out, float turn);  // out of the middle of that sleeve
 int strip_of(const StreamTrack *t, float *in);                // how it sounds from end to end, for az_wave and a record's grooves; -1: not known. `in`: how much of it has come up
-void mirror_from(int first_body, float floor, float reach, float strength);        // everything since that body
-int next_body(void);
 
 // ---- fingers and wheels
 enum { SHELF = 8192 };                                        // so many covers on the wall
@@ -97,28 +89,12 @@ void wall_pointed(void);                                      // the mouse was m
 enum {
   H_NONE, H_ITEM, H_ITEM_PLAY, H_FOUND, H_RELEASE, H_ROW, H_ROW_MORE, H_SEARCH, H_CLEAR, H_ME, H_SHORTCUT,
   H_BAR, H_SCRUB, H_TOGGLE, H_NEXT, H_PREVIOUS, H_SHUFFLE, H_REPEAT, H_LYRICS, H_QUEUE, H_ADD, H_WHO, H_COVER, H_LINE, H_VOLUME,
-  H_JUMP, H_TAKE_OUT, H_GRIP, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_CLOSE,
-  H_CONNECT, H_FOLDERS, H_SONG_GRIP, H_SONG_OUT, H_DONE,
+  H_JUMP, H_TAKE_OUT, H_PLAY, H_PLAY_SHUFFLED, H_SAVE, H_DOWNLOAD, H_PIN, H_MORE, H_SORT, H_CLOSE,
+  H_CONNECT, H_FOLDERS, H_SONG_HELD, H_SONG_OUT, H_DONE,
   H_ROW_NEXT, H_SEE_COVER, H_PILL, H_FIND, H_FIND_END, H_BIO, H_AGAIN, H_STOP_DOWNLOADS, H_FORGET, H_FORGET_ALL, H_PROBLEM,
   H_QUEUE_CLEAR, H_ROUTE, H_COLOURS, H_PLAYER_MORE, H_WHO_ELSE, H_MUTE, H_BESIDE_AWAY, H_DISC, H_TOP, H_SLEEVE, H_NEWEST, H_FIELD,
 };
 void about_to(StreamId song, bool touched);                   // it is under the mouse, or under a finger: so that it plays at once
-// ---- a phone's screens are cards. One comes out of what was touched, goes with the finger that pulls it, and goes back there; what is under it steps back.
-typedef struct { Spring x, y; float fx, fy; } Held;           // by a finger that came down at fx, fy
-void held_drag(Held *h, float dx, float dy);
-void held_drift(Held *h, float dt);                            // thrown away, it goes on a little
-bool held_step(Held *h, float dt, bool finger);               // let go, it comes back
-float held_far(const Held *h);                                // 0 where it belongs, 1 as good as gone
-typedef struct { Rect cut; float round, scale, off; Vec2 move; } Card;   // off: 0 where it fills the screen
-Card card_of(const Held *h, Rect from, float round, Vec2 on_it, Vec2 there, float scale, float in);   // `on_it` on the card comes from `there`, `scale` times as large
-void card_shade(const Card *c, float alpha);                  // before it
-void card_end(int begun, const Card *c, float alpha);
-void steps_back(int begun, float by);                         // the end of what is under a card
-typedef struct { StreamId is; char now[2][256], was[2][256]; double at, seen; } Turning;
-typedef struct { char now[512], was[512]; double at, seen; } Changing;
-float changes(Changing *c, const char *art);                  // the same for a picture
-float turns(Turning *t, StreamId is, const char *a, const char *b);   // 0 to 1: from the words that were to those that are
-void play_or_pause(bool playing, float x, float y, float size, Color c);
 void button_in(float wide, AzIcon icon, float x, float y, float size, Color c, int what, const char *name);   // with no more room than that
 void button(AzIcon icon, float x, float y, float size, Color c, int what, const char *name);
 extern int hot_text;                                          // room for labels that must live until the next frame
@@ -168,7 +144,8 @@ void play_row(Feed *f, int i);
 int song_in_hand(const Feed *f);                              // which row is carried, or -1
 bool song_can_move(const Feed *f);
 int song_goes_to(void);                                       // the place it would have now
-void song_grip(Feed *f, AzPhase phase, int n, float y, float high);
+void song_hand(Feed *f, const AzHand *h, float y);             // it is carried to another place
+bool song_step(float dt);
 void press_row(Feed *f, int i);                               // plays it; with shift or command it is only picked
 bool row_picked(const Feed *f, int i);
 void pick_to(Feed *f, int i);
@@ -184,11 +161,10 @@ bool edit_key(Feed *f, int key);                              // select all, cop
 void dancing(float x, float y, Color c, bool playing);        // the bars beside what plays
 
 // A row that is pulled to the side, on a phone: to the right it plays next, to the left it is taken out.
-extern struct Swipe { int what, n; float at; bool out, lost; uint64_t key; } swipe;
+extern AzSwipe swipe;
 uint64_t thing_key(int what, int n);                          // which song, album, … a row is
 
-void swipe_drag(AzHot on, float dx, bool out, uint64_t key);
-void swipe_drop(bool gone);
+void swipe_hand(const AzHand *h, bool out);                    // out: to the left it can be taken out
 bool swipe_step(float dt);
 float swipe_draw(int what, int n, Rect r);                    // gives back how far the row is moved
 
@@ -241,9 +217,7 @@ Feed *page_keyed(void);                                       // the one that ke
 float page_in(int i);                                         // how far in, 0 to 1
 Feed *page_feed(void);                                        // the top one's
 float page_over(int i);                                       // how much it is over what is under it
-void page_pull(float dx, float dy, float x0, float y0);        // it goes with the finger, wherever it is scrolled to
-void page_drop(float across, float speed, bool gone);
-bool fades(float in);                                         // less motion was asked for: into black and out of it, in place of a flight. In front of what is drawn as if it were there
+void page_hand(const AzHand *h);                              // it goes with the finger, wherever it is scrolled to
 bool page_is_out(StreamId id);                                // its cover is away from where it stands
 AzScroll *page_scroll(void);
 void page_top(void);
@@ -266,7 +240,7 @@ void search_draw(float leaving);
 void search_chips_draw(float leaving);
 float search_in(void);
 AzScroll *search_scroll(void);
-void search_hand(AzPhase phase, float dy, float speed);
+void search_hand(const AzHand *h);
 bool search_key(int key);
 void search_close(void);
 bool search_step(float dt);
@@ -313,12 +287,11 @@ void player_reset(void);                                      // away at once
 void player_mode(PlayerMode mode);
 void player_choose(PlayerMode mode);                          // opens it there, or goes back to the cover if it is there already
 bool player_step(float dt);
-void player_hand(AzPhase phase, float dy, float speed);
+void player_hand(const AzHand *h);                            // its sheet goes with the finger: up out of the bar, and down again
 float player_in(void);
 bool player_is_open(void);
 void player_draw(void);
 bool player_key(int key);                                     // the queue's songs, by the arrow keys
-void player_lift(AzPhase phase, float dy, float speed);       // up out of the bar, under the finger
 float player_over(void);
 AzScroll *player_scroll(void);
 void dock_reset(void);
@@ -329,7 +302,7 @@ void queue_jump(int n);
 void queue_take_out(int n);
 uint64_t queue_key(int n);
 const StreamTrack *queue_track(int n);
-void queue_grip(AzPhase phase, int n, float y);
+void queue_hand(const AzHand *h);                             // a song in it is carried to another place
 
 // ---- choices, for a song or an album
 void choices_for_item(const StreamItem *it);

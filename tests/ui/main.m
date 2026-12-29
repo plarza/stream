@@ -162,6 +162,7 @@ static void settled(NSString *name) {
 }
 static void typed(const char *s) { az_text_changed(s); }
 
+static void window_shots(void);
 static void shots(void) {
   screen(false, 402, 874, 3);
   settled(@"p01-wall");
@@ -266,7 +267,8 @@ static void shots(void) {
   fake_playlists = -1;
   settled(@"p22-nothing");
   fake_playlists = had;
-
+}
+static void window_shots(void) {
   screen(true, 1440, 900, 2);
   settled(@"m01-wall");
   fake_play(9, 2, 63000);
@@ -420,7 +422,20 @@ static void film(NSString *name, double each, int n) {
     save([NSString stringWithFormat:@"%@-%02d", name, i]);
   }
 }
+static void record_films(void) {                                // it comes out as it plays, stays in its sleeve as that leaves, and goes back in when it stops
+  screen(false, 402, 874, 3);
+  fake_play(5, 1, 20000);
+  stream_toggle(NULL);
+  look(), run(.5), look();
+  ui_player(0), run(1.5), look();
+  stream_toggle(NULL);
+  film(@"record-out", .1, 6);
+  run(1), look();
+  stream_next(NULL);
+  film(@"record-next", .07, 6);
+}
 static void films(void) {
+  record_films();
   screen(false, 402, 874, 3);
   fake_play(22, 4, 75000);
   look();
@@ -965,8 +980,8 @@ static void a_song_in_the_hand_stays_under_the_finger(void) {
   anew(true, 1280, 900);
   see(1);
   page_feed()->editing = true;
-  AzHot grip = nth(H_SONG_GRIP, 4);
-  float x = grip.r.x + grip.r.w / 2, y = grip.r.y + grip.r.h / 2, h = nth(H_SONG_GRIP, 5).r.y - grip.r.y;
+  AzHot grip = nth(H_SONG_HELD, 4);
+  float x = grip.r.x + grip.r.w / 2, y = grip.r.y + grip.r.h / 2, h = nth(H_SONG_HELD, 5).r.y - grip.r.y;
   const StreamRows *rows = page_feed()->rows;
   uint64_t key = rows->rows[4].key, after = rows->rows[8].key;   // two rows down it is where 6 was: before 7, and with the first gone one further
   app.touch(AZ_TOUCH, x, y, now);
@@ -1223,10 +1238,11 @@ static void a_carried_song_goes_with_the_list(void) {
   anew(true, 1280, 900);
   see(11);
   page_feed()->editing = true;
-  AzHot h = nth(H_SONG_GRIP, 4);
+  AzHot h = nth(H_SONG_HELD, 4);
   float x = h.r.x + h.r.w / 2, y = h.r.y + h.r.h / 2;
   uint64_t after = page_feed()->rows->rows[4 + 5 + 1].key;
   app.touch(AZ_TOUCH, x, y, now);
+  app.touch(AZ_MOVE, x, y + 12, now);                         // with a mouse it is pulled
   app.touch(AZ_MOVE, x, y + 1, now);
   page_scroll()->at += h.r.h * 5;
   frame();
@@ -1235,13 +1251,15 @@ static void a_carried_song_goes_with_the_list(void) {
   SO(fake_before == after);
   frame();
   app.touch(AZ_TOUCH, x, y, now);
+  app.touch(AZ_MOVE, x, y + 12, now);                         // with a mouse it is pulled
   app.touch(AZ_MOVE, x, y + 1, now);
   page_scroll()->at += 4000;                                 // its own place is long out of sight
+  run(.01);
   frame();
   int n, seen = 0;
   const AzHot *all = az_hots(&n);
   int hand = song_in_hand(page_feed());
-  for (int i = 0; i < n; i++) seen += all[i].what == H_SONG_GRIP && all[i].n == hand && fabsf(all[i].r.y + all[i].r.h / 2 - y) < 4;
+  for (int i = 0; i < n; i++) seen += all[i].what == H_SONG_HELD && all[i].n == hand && fabsf(all[i].r.y + all[i].r.h / 2 - y) < 4;
   SO(seen);
   app.touch(AZ_GONE, x, y, now);
 }
@@ -1298,7 +1316,7 @@ static void nothing_is_left_of_a_library_that_is_closed(void) {
     anew(true, 1280, 900);
     see(1);
     page_feed()->editing = true;
-    AzHot h = k ? named("Position")[0] : nth(H_SONG_GRIP, 4);
+    AzHot h = k ? named("Position")[0] : nth(H_SONG_HELD, 4);
     float x = h.r.x + h.r.w / 2, y = h.r.y + h.r.h / 2;
     app.touch(AZ_TOUCH, x, y, now);
     app.touch(AZ_MOVE, x + 30, y + 90, now);
@@ -1663,6 +1681,66 @@ static void a_record_is_turned_by_hand(void) {
     SO(!scrubbing() && !strcmp(fake_did, "seek ") && fabsf(song_at() - at) < 1);
   }
 }
+// Rested on, a row comes off the list; the others make way, and stay so until the list has it there. There is no handle.
+static void a_row_is_lifted_and_carried(void) {
+  phone(), ui_player(2), go(1.5);
+  AzRect r = nth(H_JUMP, 1).r;
+  float x = r.x + 80, y = r.y + r.h / 2;
+  uint64_t key = queue_key(1);
+  fake_moved = 0;
+  app.touch(AZ_TOUCH, x, y, now), go(.6);
+  moves(x, y, 0, 6, 20), go(.3);
+  float third = 0;
+  int n;
+  const AzHot *all = az_hots(&n);
+  for (int i = 0; i < n; i++)
+    if (all[i].what == H_JUMP && all[i].n == 2) third = all[i].r.y;
+  SO(fabsf(third - r.y) < 2);                                 // the next one stands where it stood
+  app.touch(AZ_UP, x, y + 120, now), go(1.5);
+  SO(fake_moved == key && queue_key(3) == key);
+  app.touch(AZ_TOUCH, x, y, now), moves(x, y, 0, -8, 12);     // at once it is the list that moves
+  SO(player_scroll()->at > 40);
+  app.touch(AZ_UP, x, y - 96, now), go(1);
+}
+// What is on its way is caught where it is, and goes on from there.
+static void what_moves_can_be_caught(void) {
+  phone(), ui_player(0), go(1.5);
+  drag(200, 200, 0, 60, false);
+  float in = player_in();
+  SO(in < .95f && in > .85f);
+  app.touch(AZ_UP, 200, 260, now), run(.05);
+  float back = player_in();
+  SO(back > in && back < 1);
+  app.touch(AZ_TOUCH, 200, 260, now), moves(200, 260, 0, 9, 1), frame();
+  float caught = player_in();
+  go(.2);                                                     // and rests
+  SO(fabsf(caught - back) < .02f);
+  app.touch(AZ_UP, 200, 269, now), go(1);
+  SO(player_is_open() && player_in() == 1);
+  app.touch(AZ_TOUCH, 200, 260, now), moves(200, 260, 0, 14, 8), app.touch(AZ_UP, 200, 372, now), go(1);   // thrown: it goes though it was pulled only a little
+  SO(!player_is_open());
+}
+static int records_out(void) {                                    // how many are out of their sleeves
+  AzOut o = frame();
+  int n = 0;
+  for (int i = 0; i < o.body_count; i++) n += o.bodies[i].id[0] == 1 && !(o.bodies[i].id[2] & 9);
+  return n;
+}
+static void a_record_is_only_out_while_it_plays(void) {
+  for (int wide = 0; wide < 2; wide++) {
+    anew(wide, wide ? 1280 : 402, wide ? 800 : 874), go(.5);
+    stream_toggle(NULL);
+    ui_show(playlist(1)), go(2);
+    SO(records_out() == 0);
+    ui_player(0), go(2);
+    SO(records_out() == 0);
+    stream_toggle(NULL), go(2);
+    SO(records_out() == 1);
+    stream_toggle(NULL), go(2);
+    SO(records_out() == 0);
+    stream_toggle(NULL);
+  }
+}
 static void window_(void) { anew(true, 1280, 800), go(.5); }
 static void click(float x, float y, int n) {
   app.pointer(x, y), run(.02), frame();
@@ -1867,6 +1945,9 @@ static int check(void) {
   a_pinch_leaves_the_wall_where_it_begins();
   a_song_is_heard_as_it_is_moved_through();
   a_record_is_turned_by_hand();
+  a_row_is_lifted_and_carried();
+  what_moves_can_be_caught();
+  a_record_is_only_out_while_it_plays();
   two_clicks_mean_one();
   a_click_is_where_it_ends();
   a_song_is_dragged_to_its_place_and_to_the_queue();
@@ -2046,7 +2127,7 @@ int main(int argc, char **argv) {
     gpu = az_gpu(dev, [engine stringByAppendingPathComponent:@"build"], (AzRoom){4, 64, 128});
     if (argc > 2 && !strcmp(argv[1], "films")) {
       out = @(argv[2]);
-      films();
+      argc > 3 ? record_films() : films();
     } else if (argc > 2 && !strcmp(argv[1], "flows")) {
       out = @(argv[2]);
       flows();
@@ -2064,8 +2145,8 @@ int main(int argc, char **argv) {
       menus();
     } else if (argc > 2 && !strcmp(argv[1], "shots")) {
       out = @(argv[2]);
-      shots();
-      languages();
+      if (argc > 3) window_shots();                           // the phone's and the window's side by side: run.sh starts both
+      else shots(), languages();
     } else if (argc > 2 && !strcmp(argv[1], "records")) {
       out = @(argv[2]);
       records();

@@ -1,7 +1,9 @@
 // What plays, on the whole screen. On the iPhone in the colours of its cover; on the Mac alone on a black floor.
 #include "app.h"
 
-static Spring in_, side;         // side: 0 the cover, 1 the words or the queue
+static AzSheet sheet;
+#define in_ sheet.in             // 0 the bar, 1 the whole screen
+static Spring side;         // side: 0 the cover, 1 the words or the queue
 static PlayerMode mode, last = PLAYER_LYRICS;
 static float turn;               // of the record
 static const float TURN = .8727f;   // radians a second: eight turns a minute
@@ -10,13 +12,11 @@ static Vec2 disc_at;               // the record, where it can be taken hold of,
 static float disc_size, disc_from;
 static struct { bool on, moved; float angle; } grabbed;
 static float taken;              // 1 while it is
-static bool pulled, lifted;
-static Held held;                // the sheet it is on, on a phone
-static Spring rests;             // paused, the record goes back in a little
-static float sheet_top(void) { return mix(on.h - dock_height(), held.y.at, in_.at); }
+static Spring comes, goes;       // how far the record is out of its sleeve: only while it plays. Of the song before, on its way back in
+static float sheet_high(void) { return fmaxf(on.h - dock_height(), 1); }
 static StreamId words_of;
 static const StreamLyrics *measured;   // whose lines stand where they do
-static struct { int n; uint64_t key; float y, start; bool on; } grip;
+static AzCarry grip;
 static int queue_keyed = -1;
 static Spring pull;              // to the side, in widths: the next song comes in from the right
 static bool pulls;
@@ -26,8 +26,8 @@ static PlayerMode beside_has;
 static int beside_from;          // how many pages were open under it when it came: those opened since are over it
 static const float BESIDE = 340;
 
-float player_in(void) { return on.wide || fabsf(held.y.at) < .5f ? in_.at : fminf(in_.at, .98f); }
-float player_over(void) { return az_still && !lifted && fabsf(held.y.at) < .5f ? 0 : clampf(1 - fmaxf(sheet_top(), 0) / fmaxf(on.h - dock_height(), 1), 0, 1); }
+float player_in(void) { return in_.at; }
+float player_over(void) { return az_still && !sheet.held ? 0 : clampf(in_.at, 0, 1); }
 bool player_is_open(void) { return in_.to > 0; }
 float record_turn(void) { return turn; }
 
@@ -37,25 +37,22 @@ void player_open(PlayerMode m) {
   stream_release(p);
   if (!any) return;
   az_type_end();
-  if (in_.at < .02f) held = (Held){};
   in_.to = 1;
   if (in_.at < .02f) side.at = m != PLAYER_COVER;
-  lifted = false;
   player_mode(m);
 }
 void player_close(void) { in_.to = 0; }
 void player_reset(void) {
-  in_ = side = pull = beside = rests = (Spring){};
-  held = (Held){};
+  sheet = (AzSheet){};
+  side = pull = beside = comes = goes = (Spring){};
   shown = was_before = was_after = 0;
   pulls = false;
   mode = PLAYER_COVER;
   words_of = 0;
   stream_release(measured);
   measured = NULL;
-  grip.on = false;
+  grip = (AzCarry){};
   grabbed = (typeof(grabbed)){};
-  pulled = lifted = false;
 }
 void player_mode(PlayerMode m) {
   mode = m;
@@ -88,7 +85,7 @@ static bool lay_out(const StreamLyrics *l, float w, float size, TextStyle look, 
   }
   lines_n = l->line_count < MOST_LINES ? (int)l->line_count : MOST_LINES;
   for (int most = laid + 64; laid < lines_n && laid < most; laid++)
-    line_y[laid + 1] = line_y[laid] + (*l->lines[laid].text ? paragraph(0, 0, w, l->lines[laid].text, look, step, false) : step) + size * .62f;
+    line_y[laid + 1] = line_y[laid] + (*l->lines[laid].text ? az_paragraph(0, 0, w, l->lines[laid].text, look, step, false) : step) + size * .62f;
   if (laid < lines_n) on.moving = true;
   return laid == lines_n;
 }
@@ -166,8 +163,8 @@ static void draw_words(const StreamTrack *t, Rect r, float size, float alpha, fl
     if (l->sync != STREAM_UNSYNCED && (az_under_mouse(H_LINE, i) || az_pressed(H_LINE, i) || az_chosen(H_LINE, i))) a = fmaxf(a, .72f);
     const char *text = *l->lines[i].text ? l->lines[i].text : "♪";
     look.color = fade(WHITE, a * edge * alpha);
-    if (i == now && l->lines[i].word_count) paragraph_lit(r.x, top, r.w, text, look, step, sung(l->lines + i, i + 1 < lines_n ? l->lines[i + 1].start_ms : -1, ms));
-    else paragraph(r.x, top, r.w, text, look, step, true);
+    if (i == now && l->lines[i].word_count) az_paragraph_lit(r.x, top, r.w, text, look, step, sung(l->lines + i, i + 1 < lines_n ? l->lines[i + 1].start_ms : -1, ms));
+    else az_paragraph(r.x, top, r.w, text, look, step, true);
     if (l->sync != STREAM_UNSYNCED && alpha > .9f) az_hot((Rect){r.x, top - size, r.w, high}, H_LINE, i, kept(text));
   }
   if (l->source && *l->source) {
@@ -228,15 +225,19 @@ static void queue_head(Rect r, float y, const char *text, bool clears, float alp
   az_link(r.x + r.w, y + 30, "Clear", at_right(type(14, 600, .7f * a)), H_QUEUE_CLEAR, 0);
 }
 
-// The row in the hand is where its song is now: others may have gone, or come, since it was taken.
-static void grip_find(const StreamQueue *q) {
-  if (!grip.on) return;
-  const StreamQueued *s = queued(q, grip.n);
-  if (s && s->key == grip.key) return;
+static uint64_t queued_key(int i) {
+  const StreamQueue *q = stream_queue(core);
+  const StreamQueued *s = q ? queued(q, i) : NULL;
+  uint64_t key = s ? s->key : 0;
+  stream_release(q);
+  return key;
+}
+static bool queue_step(float dt) {
+  if (!grip.on) return false;
+  const StreamQueue *q = stream_queue(core);
   int n = queue_count(q);
-  for (int i = 0; i < n; i++)
-    if (queued(q, i)->key == grip.key) return (void)(grip.n = i);
-  grip.on = false;
+  stream_release(q);
+  return az_carry_step(&grip, dt, n, queued_key, &queue_, queue_top, queue_top + queue_view);
 }
 
 static void draw_queue(Rect r, float alpha) {
@@ -258,28 +259,23 @@ static void draw_queue(Rect r, float alpha) {
     queue_head(r, r.y + queue_y(q, a_) - HEADED - queue_.at, from, false, alpha);
   }
   if (q->autoplay_count) queue_head(r, r.y + queue_y(q, a_ + b_) - HEADED - queue_.at, "Autoplay", false, alpha);
-  grip_find(q);
-  int to = grip.on ? queue_at(q, grip.y - r.y + queue_.at) : -1;
-  if (grip.on) {                                              // carried to an end, the list comes along
-    float near = grip.y < r.y + 40 ? grip.y - r.y - 40 : grip.y > r.y + r.h - 60 ? grip.y - r.y - r.h + 60 : 0;
-    queue_.at = clampf(queue_.at + near * .12f, 0, queue_end());
-  }
+  queue_step(0);
   for (int i = queue_at(q, fmaxf(0, queue_.at - QUEUED)); i < n; i++) {
     float mid = r.y + queue_y(q, i) + QUEUED / 2 - queue_.at;
-    // The others make way for the one that is carried.
-    if (grip.on && i != grip.n) mid += i > grip.n && i <= to ? -QUEUED : i < grip.n && i >= to ? QUEUED : 0;
-    if (grip.on && i == grip.n) mid = grip.y;
-    if (mid - QUEUED * 2 > r.y + r.h) break;
+    mid += az_carry_row(&grip, i);                            // the others make way for the one that is carried
+    bool carried_ = az_carries(&grip, i);
+    if (mid - QUEUED * 2 > r.y + r.h && !carried_) break;
     const StreamTrack *t = queued(q, i)->track;
     float edge = 1 - ease(mid, r.y + r.h - 70, r.y + r.h), a = alpha * edge;
     Rect row = {r.x - 16, mid - QUEUED / 2 + 1, r.w + 32, QUEUED - 2};
-    bool lit = az_over(row) || i == queue_keyed, carried_ = grip.on && i == grip.n;
+    bool lit = az_over(row) || i == queue_keyed;
     float in = az_press(H_JUMP, i);
-    if (lit || in > 0 || carried_) az_fill(row, 12, fade(WHITE, (carried_ ? .16f : lit ? .08f : .11f * in) * a));
+    if (carried_) az_carry_plate(&grip, row, a);
+    else if (lit || in > 0) az_fill(row, 12, fade(WHITE, (lit ? .08f : .11f * in) * a));
     float dx = swipe_draw(H_JUMP, i, row);
     cover_flat((Rect){r.x + dx, mid - 22, 44, 44}, 4, art_of_song(t), a, AZ_NOTE);
     bool out = !on.wide || lit;                               // under a mouse only the row it is on offers anything
-    float room_ = r.w - 58 - (out ? on.wide ? 70 : 88 : 50);
+    float room_ = r.w - 58 - (out ? 44 : 50);
     az_text(r.x + dx + 58, mid - 3, t->title, within(type(on.wide ? 15 : 16, 520, .96f * a), room_));
     az_text(r.x + dx + 58, mid + 15, who(t), within(type(13.5f, 430, .54f * a), room_));
     if (!out) {
@@ -287,13 +283,11 @@ static void draw_queue(Rect r, float alpha) {
       clock_text(long_, t->duration_ms / 1000.f);
       az_text(r.x + r.w, mid + 5, long_, at_right(numbers(type(13, 430, .40f * a))));
     } else {
-      az_icon(AZ_CLEAR, r.x + r.w - 52, mid, 11, fade(WHITE, .5f * a));
-      az_icon(AZ_GRIP, r.x + r.w - 14, mid, 15, fade(WHITE, .5f * a));
+      az_icon(AZ_CLEAR, r.x + r.w - 10, mid, 11 * (1 - .2f * az_sprung(H_TAKE_OUT, i)), fade(WHITE, .5f * a));
     }
     if (alpha < .9f) continue;
-    az_hot((Rect){r.x - 8, row.y, r.w - 62, QUEUED}, H_JUMP, i, kept(t->title));
-    az_hot((Rect){r.x + r.w - 70, row.y, 36, QUEUED}, H_TAKE_OUT, i, "Take out of the queue");
-    az_hot((Rect){r.x + r.w - 34, row.y, 46, QUEUED}, H_GRIP, i, "Move");
+    az_hot((Rect){r.x - 8, row.y, r.w - 24, QUEUED}, H_JUMP, i, kept(t->title));   // rested on, it comes along
+    az_hot((Rect){r.x + r.w - 32, row.y, 44, QUEUED}, H_TAKE_OUT, i, "Take out of the queue");
   }
   az_unclip();
   if (alpha > .9f) az_scroll_area(&queue_, (Rect){r.x - 24, r.y, r.w + (on.wide && in_.at < .5f ? 48 : 46), r.h}, queue_end());
@@ -312,34 +306,22 @@ const StreamTrack *queue_track(int n) {                       // good while the 
   stream_release(q);
   return s ? s->track : NULL;
 }
-uint64_t queue_key(int n) {
-  const StreamQueue *q = stream_queue(core);
-  const StreamQueued *s = q ? queued(q, n) : NULL;
-  uint64_t key = s ? s->key : 0;
-  stream_release(q);
-  return key;
-}
+uint64_t queue_key(int n) { return queued_key(n); }
 void queue_take_out(int n) {
   const StreamQueue *q = stream_queue(core);
   const StreamQueued *s = q ? queued(q, n) : NULL;
   if (s) stream_queue_remove(core, &s->key, 1);
   stream_release(q);
 }
-void queue_grip(AzPhase phase, int n, float y) {
+void queue_hand(const AzHand *h) {
+  const StreamQueue *all = stream_queue(core);
+  int count = queue_count(all);
+  stream_release(all);
+  az_carry_hand(&grip, h, h->on.n, count, queued_key(h->on.n), QUEUED, &queue_);
+  if (!az_carry_done(&grip, h)) return;
   const StreamQueue *q = stream_queue(core);
-  if (phase == AZ_TOUCH) {
-    const StreamQueued *s = q ? queued(q, n) : NULL;
-    grip = (typeof(grip)){.n = n, .key = s ? s->key : 0, .on = s != NULL, .start = y};
-  }
-  grip.y = y;
-  if (phase < AZ_UP) return stream_release(q);
-  if (q) grip_find(q);
-  int count = queue_count(q), to = count ? queue_at(q, y - queue_top + queue_.at) : 0;
-  if (phase == AZ_UP && q && grip.on && to != grip.n && grip.n < count) {
-    const StreamQueued *before = queued(q, to > grip.n ? to + 1 : to);
-    stream_queue_move(core, queued(q, grip.n)->key, before ? before->key : 0);
-  }
-  grip.on = false;
+  const StreamQueued *it = q ? queued(q, grip.n) : NULL, *before = q ? queued(q, grip.to > grip.n ? grip.to + 1 : grip.to) : NULL;
+  if (it) stream_queue_move(core, it->key, before ? before->key : 0);
   stream_release(q);
 }
 
@@ -390,7 +372,7 @@ void names(const StreamTrack *t, float x, float y, float w, TextStyle s) {
   if (t->artist_count < 2 || wide > w) {
     float from = middle ? x - fminf(wide, w) / 2 : x;
     if (wide <= w && t->artist_id) return (void)az_link(from, y, t->artist, s, H_WHO, 0);
-    crawl(from, y, w, t->artist, s);
+    az_crawl(from, y, w, t->artist, s);
     Rect r = {from - 6, y - up, fminf(wide, w) + 12, high};
     if (az_over(r)) az_fill((Rect){from, y + 3.5f, fminf(wide, w), 1}, 0, fade(WHITE, .6f * alpha));
     if (alpha > .4f && t->artist_id) az_hot(r, H_WHO, 0, t->artist);
@@ -429,27 +411,30 @@ static void things(const StreamPlayer *p, Spot to, float out, float yaw, float f
   float gone = fminf(fabsf(pull.at), 1);                      // with a list beside it, one goes into the dark before it is there
   Spot from = {.x = (on.wide ? 20 : 14) + s / 2, .y = on.h - dock_height() + (on.wide ? 39 : 36), .size = s};
   float size = mix(from.size, to.size, in), x = mix(from.x, to.x, in) - on.w / 2 + pull.at * apart * q, y = on.h / 2 - mix(from.y, to.y, in);
+  float slide = out * comes.at * ease(in, .55f, 1.02f) + .05f * taken;   // under the hand it comes out a little further
   Room r = room(mix(1500, to.size * 3.4f, q));
-  r.before = (Vec2){(x + size * .2f) * q, y * q};             // in front of the jacket and its record, which turn as one thing does
-  int scene = az_scene_begin(on.w, on.h, r), first = next_body();
+  r.before = (Vec2){(x + size * .5f * slide) * q, y * q};     // in front of the jacket and its record, which turn as one thing does
+  r.dark = floor > 0 ? .8f * q : .3f;
+  int scene = az_scene_begin(on.w, on.h, r);
   float lean = on.wide && on.px >= 0 && in > .9f ? clampf(on.px / on.w - .5f, -.5f, .5f) * .18f : 0;
-  int front = sleeve(art, (Pose){.at = {x, y, 60 * sinf(q * PI) - size * .10f * az_press(H_COVER, 0)}, .yaw = (yaw + lean) * in}, size, 1 - list * ease(gone, .1f, .9f));
-  if (first != front) first = front;
-  float slide = (out + .05f * taken) * ease(in, .55f, 1.02f);   // under the hand it comes out a little further
+  static Spring near;                                         // under the mouse it comes a little nearer
+  near.to = on.wide && az_under_mouse(H_COVER, 0);
+  if (az_moves(&near, 1 / 120.f, AZ_FEEL_ROW)) az_more();
+  int front = sleeve(art, (Pose){.at = {x, y, 60 * sinf(q * PI) + size * .04f * near.at - size * .10f * az_sprung(H_COVER, 0)}, .yaw = (yaw + lean) * in}, size, 1 - list * ease(gone, .1f, .9f));
   float cut_in;
   int strip = strip_of(t, &cut_in);
   if (slide > .002f) record(front, &(Disc){t->album_id, art, *t->album ? t->album : t->title, who(t), 12, strip + 1}, slide, turn);
   if (fabsf(pull.at) > .001f) {
     const StreamTrack *other = pull.at > 0 ? p->before : p->after;
-    if (other) sleeve(art_of_song(other), (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1 - list * ease(1 - gone, .1f, .9f));
+    if (other) {
+      const char *its = art_of_song(other);
+      int b = sleeve(its, (Pose){.at = {x - copysignf(apart, pull.at), y, 0}, .yaw = yaw}, size, 1 - list * ease(1 - gone, .1f, .9f));
+      if (goes.at > .004f) record(b, &(Disc){other->album_id, its, *other->album ? other->album : other->title, who(other), 12, 0}, out * goes.at, turn);
+    }
   }
-  if (floor > 0) mirror_from(first, y - size / 2 - 2, size * .42f, .36f * q);
+  if (floor > 0) az_mirror_all(front, y - size / 2 - 2, size * .42f, .36f * q);
+  else if (fabsf(pull.at) < .999f) az_wall_shadow(front, slide, size * .20f, .80f * ease(in, .3f, 1) * (1 - ease(gone, 0, .5f)));
   az_scene_end();
-  if (floor <= 0 && fabsf(pull.at) < .001f) {
-    float px = on.w / 2 + x, py = on.h / 2 - y, seen_ = size * .90f, disc = size * .957f, k = ease(in, .3f, 1);
-    az_shadow((Rect){px - seen_ / 2 + 8, py - size / 2 + 24, seen_ - 8, size * .94f}, 8, 34, fade(BLACK, .40f * k));
-    if (slide > .1f) az_shadow((Rect){px + seen_ * slide - disc / 2 + 6, py - disc / 2 + 16, disc, disc}, disc / 2, 30, fade(BLACK, .32f * k));
-  }
   bool cut = list > 0 && gone > .001f;
   if (cut) az_clip((Rect){0, 0, on.w * mix(1, .574f, list), on.h});
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
@@ -484,7 +469,7 @@ static void feet(float x0, float x1, float y, float size, float v) {   // the ro
 // A sheet that comes up out of the bar. Its sleeve isn't on it: that flies there from the bar by itself.
 static void draw_phone(const StreamPlayer *p, float dt) {
   const StreamTrack *t = p->track;
-  float in = in_.at, top = sheet_top(), dark = ease(in, 0, .14f), v = ease(in, .08f, .55f), z = ease(side.at, 0, 1), m = on.w / 2;
+  float in = in_.at, top = az_sheet_top(&sheet, sheet_high()), dark = ease(in, 0, .14f), v = ease(in, .08f, .55f), z = ease(side.at, 0, 1), m = on.w / 2;
   Cover c = cover(art_of_song(t), 0);
   float foot = on.h - fmaxf(on.foot, 14), low = foot - 276, big = fminf(on.w * .65f, low - on.top - 86);
   Spot large = {.x = 28 + big / 2, .y = on.top + 40 + (low - on.top - 74) / 2, .size = big}, small = {.x = 28 + 29, .y = on.top + 56, .size = 58};
@@ -495,8 +480,8 @@ static void draw_phone(const StreamPlayer *p, float dt) {
   az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
   // The lighter the cover the darker its colours are laid, for the words on them.
   float bright = .2126f * c.color.r + .7152f * c.color.g + .0722f * c.color.b, tone = .69f - .36f * ease(bright, .30f, .95f);
-  static Changing cover_;                                     // one song's colours run into the next one's
-  float changed = changes(&cover_, art_of_song(t));
+  static AzChanging cover_;                                     // one song's colours run into the next one's
+  float changed = az_changes(&cover_, art_of_song(t));
   if (changed < 1) {
     Cover old = cover(cover_.was, 0);
     if (old.layer >= 0) draw_colours(p, old, dark, (Color){tone, tone, tone, 1});
@@ -507,8 +492,8 @@ static void draw_phone(const StreamPlayer *p, float dt) {
   if (v > .9f && z > .9f) az_hot((Rect){20, on.top + 19, 86, 74}, H_SLEEVE, 0, "Cover");
 
   // Its name stands under the sleeve or beside it, and goes from one to the other without crossing anything.
-  static Turning name;
-  float k = turns(&name, t->id, t->title, who(t));
+  static AzTurning name;
+  float k = az_turns(&name, t->id, t->title, who(t));
   for (int at = 0; at < 2; at++) {
     float w = v * (at ? ease(side.at, .55f, 1) : 1 - ease(side.at, 0, .35f));
     if (w < .004f) continue;
@@ -519,7 +504,7 @@ static void draw_phone(const StreamPlayer *p, float dt) {
       az_text(x, ty + by, name.was[1], within(type(small_, 480, .70f * w * gone), tw));
     }
     float come = ease(k, .3f, 1), x = tx + 14 * (1 - come);
-    crawl(x, ty, tw, t->title, display(at ? 18 : 25, w * come));
+    az_crawl(x, ty, tw, t->title, display(at ? 18 : 25, w * come));
     names(t, x, ty + by, tw, type(small_, 480, .70f * w * come));
     if (!at) sounds_like(t, x, ty + 49, false, w * come);
     button(AZ_PLUS, on.w - 42, ty + 6, 22, fade(WHITE, .9f * w), H_ADD, "Add to playlist");
@@ -543,7 +528,6 @@ static void draw_phone(const StreamPlayer *p, float dt) {
   progress(t, 28, low + 80, on.w - 56, v, true, WHITE);
   controls(p, m, low + 158, 1, (on.w - 84) / 3.64f, v);
   feet(42, on.w - 42, foot - 26, 21, v);
-  az_fill((Rect){m - 18, on.top + 4, 36, 5}, 2.5f, fade(WHITE, .34f * v));
   if (in_.to <= 0) az_unmark(before);
   // Only its upper corners are seen: it goes on below the screen.
   float round = 46 * clampf(top / 24, 0, 1);
@@ -551,8 +535,10 @@ static void draw_phone(const StreamPlayer *p, float dt) {
   else az_card_end(card, (Rect){0, top, on.w, on.h + 64}, round, 1, (Vec2){0, top});
   if (round > .5f) az_stroke((Rect){0, top, on.w, on.h + 64}, round, .75f, fade(WHITE, .20f * dark * clampf(top / 24, 0, 1)));
 
-  float out = mix(.40f, .24f, z) * (1 - .42f * rests.at);
-  things(p, (Spot){.x = mix(large.x, small.x, z), .y = mix(large.y, small.y, z) + held.y.at, .size = mix(large.size, small.size, z)}, out, -.44f, 0);
+  // By itself the sleeve stands in the middle, and all but faces you. As its record comes out it makes room for it, and turns.
+  float c_ = comes.at, alone = fminf(on.w * .74f, low - on.top - 74);
+  large.x = mix(m, large.x, c_), large.size = mix(alone, large.size, c_);
+  things(p, (Spot){.x = mix(large.x, small.x, z), .y = mix(large.y, small.y, z), .size = mix(large.size, small.size, z)}, mix(.40f, .24f, z), mix(-.14f, -.44f, mix(c_, 1, z)), 0);
   if (v > .9f && z < .1f && disc_size > 0) az_hot((Rect){disc_from, disc_at.y - disc_size / 2, disc_at.x + disc_size / 2 - disc_from, disc_size}, H_DISC, 0, "Record");
 }
 
@@ -567,8 +553,8 @@ static void draw_window(const StreamPlayer *p, float dt) {
     az_gradient((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, .15f * dark), fade(BLACK, .72f * dark), 0, 1);
   }
   float size = fminf(fminf(on.h * .58f, (on.h - 252) / 1.3f), on.w * .34f), cy = 54 + size / 2 + (on.h - 760) * .03f;
-  things(p, (Spot){.x = m - size * .22f - on.w * .205f * z, .y = cy, .size = size}, .48f, -.50f, !lit);
-  if (v > .9f) az_hot((Rect){m - size * .72f - on.w * .205f * z, cy - size / 2, size * 1.45f, size}, H_COVER, 0, "Album");
+  things(p, (Spot){.x = m - size * .22f * comes.at - on.w * .205f * z, .y = cy, .size = size}, .48f, mix(-.16f, -.50f, comes.at), !lit);
+  if (v > .9f) az_hot((Rect){m - size * (.5f + .22f * comes.at) - on.w * .205f * z, cy - size / 2, size * (1 + .45f * comes.at), size}, H_COVER, 0, "Album");
   if (v > .9f && disc_size > 0) az_hot((Rect){disc_from, disc_at.y - disc_size / 2, disc_at.x + disc_size / 2 - disc_from, disc_size}, H_DISC, 0, "Record");
   Rect r = {on.w * .575f, 64, on.w * .36f, on.h - 204};
   float a = v * ease(side.at, .55f, 1);
@@ -576,7 +562,7 @@ static void draw_window(const StreamPlayer *p, float dt) {
   else draw_queue(r, a);
 
   float y = on.h - 158 + slide, under = m - on.w * .205f * z;   // its name goes with it
-  crawl(under, y, on.w * mix(.7f, .46f, z), t->title, in_middle(display(on.w > 1500 ? 36 : 29, v)));
+  az_crawl(under, y, on.w * mix(.7f, .46f, z), t->title, in_middle(display(on.w > 1500 ? 36 : 29, v)));
   names(t, under, y + 28, on.w * mix(.6f, .44f, z), in_middle(type(17, 480, .62f * v)));
   float w = fminf(720, on.w - 240);
   progress(t, m - w / 2, y + 62, w, v, false, WHITE);
@@ -611,7 +597,7 @@ void beside_choose(PlayerMode m) {
 bool beside_step(float dt) {
   if (on.w < 960) beside.to = 0;
   if (beside_from > search_on() + pages_staying()) beside_from = search_on() + pages_staying();
-  return az_spring(&beside, dt, .38f, 0);
+  return az_moves(&beside, dt, AZ_FEEL_SHEET);
 }
 void beside_draw(void) {
   static double before;
@@ -641,13 +627,13 @@ void player_draw(void) {
     AzMark before = az_mark();                                // on its way back what is under it is touched again
     if (in_.to > 0) az_cover(false);
     float in = in_.at;
-    bool still = az_still && in < .998f && !lifted && fabsf(held.y.at) < .5f;
-    if (still && in < .5f) az_scene_skip(), fades(in);
+    bool still = az_still && in < .998f && !sheet.held;
+    if (still && in < .5f) az_scene_skip(), az_fades(on.w, on.h, in);
     else {
       if (still) in_.at = 1;
       if (on.wide) draw_window(p, dt);
       else draw_phone(p, dt);
-      if (still) in_.at = in, fades(in);
+      if (still) in_.at = in, az_fades(on.w, on.h, in);
     }
     if (in_.to <= 0) az_unmark(before);
   }
@@ -658,26 +644,30 @@ void player_draw(void) {
 
 bool player_step(float dt) {
   const StreamPlayer *p = stream_player(core);
-  bool playing = p && p->status == STREAM_PLAYING && !p->waiting, any = p && p->track;
+  bool p_plays = p && p->status == STREAM_PLAYING, playing = p_plays && !p->waiting, any = p && p->track;
   StreamId id = any ? p->track->id : 0, before = p && p->before ? p->before->id : 0, after = p && p->after ? p->after->id : 0;
   stream_release(p);
   if (id != shown) {                                          // it came from where it stood: the right for the next, the left for the one before
     if (shown && id && (in_.at > .5f || (!on.wide && in_.at < .02f))) pull.at += id == was_before && id != was_after ? -1 : id == was_after || in_.at > .5f ? 1 : 0;   // one picked out of a list comes from nowhere
     if (az_still && !pulls) pull.at = 0;
     if (fabsf(pull.at) > 1.2f) pull.at = copysignf(1.2f, pull.at);
+    if (fabsf(pull.at) > .01f) goes = (Spring){comes.at, 0, comes.speed}, comes = (Spring){};   // the record of the one before goes back into its sleeve as that leaves
     shown = id;
   }
   was_before = before;
   was_after = after;
   if (!any) in_.to = 0;
   bool moving = false;
-  if (!lifted) moving |= az_spring(&in_, dt, in_.to > 0 ? .46f : .40f, in_.to > 0 ? .06f : 0);
-  if (in_.to > 0) moving |= held_step(&held, dt, pulled);
-  else held_drift(&held, dt);
-  rests.to = !playing;
-  moving |= az_spring(&rests, dt, .55f, .10f) && in_.at > .4f;
-  moving |= az_spring(&side, dt, .40f, 0);
-  if (!pulls) moving |= az_spring(&pull, dt, .42f, 0);
+  moving |= az_sheet_step(&sheet, dt);
+  // It comes out once it plays and its sleeve is there, and goes back in as it stops.
+  bool sounds = p_plays || grabbed.on || scrubbing();
+  comes.to = sounds && fabsf(pull.at) < .25f;
+  if (in_.at < .02f) comes = (Spring){comes.to, comes.to, 0};
+  if (comes.to || !sounds) moving |= az_moves(&comes, dt, comes.to ? AZ_FEEL_COMES_OUT : AZ_FEEL_MOVE) && in_.at > .02f;
+  moving |= az_moves(&goes, dt, AZ_FEEL_SHEET);
+  moving |= az_moves(&side, dt, AZ_FEEL_SHEET);
+  moving |= queue_step(dt);
+  if (!pulls) moving |= az_moves(&pull, dt, AZ_FEEL_SHEET);
   // Eight turns a minute: a quarter of a real one's 33, which is restless to look at. It takes a moment to come up to speed, and to stop.
   static float speed;
   if (grabbed.on) speed = 0;
@@ -688,7 +678,7 @@ bool player_step(float dt) {
   if (speed < .004f && !playing) speed = 0;
   turn = fmodf(turn - speed * dt, 2 * PI);
   if (in_.at > .4f) on.slow |= speed > 0;
-  return moving || grip.on;
+  return moving;
 }
 
 // The record in the hand: turned as fast as it turns by itself, the song goes as fast as it goes by itself, on or back, and sounds so. Let go, it plays from there.
@@ -734,30 +724,10 @@ bool player_key(int key) {
   }
   return its;
 }
-// The sheet comes up out of the bar with the finger, and goes on up or back down as it is let go of.
-void player_lift(AzPhase phase, float dy, float v) {
-  float way = fmaxf(on.h - dock_height(), 1);
-  if (phase == AZ_TOUCH) {
-    player_open(PLAYER_COVER);
-    lifted = player_is_open();
-    return;
-  }
-  if (!lifted) return;
-  in_.at = clampf(in_.at - dy / way, 0, 1);
-  in_.speed = 0;
-  if (phase < AZ_UP) return;
-  lifted = false;
-  in_.speed = phase == AZ_GONE ? 0 : clampf(-v / way, -6, 6);
-  if (phase == AZ_GONE || v > 200 || (v > -200 && in_.at < .3f)) in_.to = 0;
-}
-void player_hand(AzPhase phase, float dy, float v) {           // the sheet goes with the finger
-  pulled = phase < AZ_UP;
-  if (phase < AZ_UP) return held_drag(&held, 0, dy);
-  if (phase == AZ_UP && (v > 420 || (v > -200 && held.y.at > 150))) {
-    in_.to = 0;
-    in_.speed = -clampf(v / on.h, 0, 5);
-  }
-  held.y.speed = v;
+// The sheet comes up out of the bar with the finger, and goes down with it.
+void player_hand(const AzHand *h) {
+  if (h->phase == AZ_TOUCH && !player_is_open()) player_open(PLAYER_COVER);
+  if (h->phase != AZ_TOUCH || player_is_open()) az_sheet_hand(&sheet, h, sheet_high());
 }
 
 // Pulled to the side it moves with the finger, and goes on to the song it was thrown at.
@@ -772,9 +742,9 @@ void player_pull(AzPhase phase, float dx, float v) {
   } else {
     pulls = false;
     pull.speed = v / on.w;
-    float rest = pull.at + pull.speed * .128f;
-    if (phase == AZ_UP && rest < -.35f && p && p->after) stream_next(core), host.wish(UI_FELT, NULL);
-    else if (phase == AZ_UP && rest > .35f && p && p->before) stream_back(core), host.wish(UI_FELT, NULL);
+    float rest = az_rest(pull.at, pull.speed);                // where it was thrown
+    if (phase == AZ_UP && rest < -.5f && p && p->after) stream_next(core), az_felt(AZ_TICK);
+    else if (phase == AZ_UP && rest > .5f && p && p->before) stream_back(core), az_felt(AZ_TICK);
   }
   stream_release(p);
 }

@@ -107,7 +107,7 @@ void wall_draw(float leaving) {
   float distance = on.wide ? fmaxf(on.w, on.h) * 1.05f : 1100;
   struct { Vec2 at; float size, light; } stickers[16];
   int new_ = 0, first = first_seen(n);
-  int scene = az_scene_begin(on.w, on.h, room(distance));
+  int scene = az_scene_begin(on.w, on.h, room_of_many(distance));
   for (int i = first; i < n; i++) {
     Spot s = wall_spot(i);
     if (s.y > on.h + s.size * 1.6f) break;
@@ -239,14 +239,14 @@ static void refreshed(void *context, const StreamAnswer *a) {
 void wall_refresh(void) {
   if (refreshing) return;
   refreshing = true;
-  host.wish(UI_FELT, NULL);
+  az_felt(AZ_TICK);
   stream_refresh_library(core, true, refreshed, NULL);
 }
 
 static void pull_step(void) {
   static bool far, had;
   bool has = az_scroll_held(&scroll) && !scroll.pad;
-  if (has && (scroll.at < -PULLED) != far) far = !far, host.wish(UI_FELT, NULL);   // from here on letting go asks what is new
+  if (has && (scroll.at < -PULLED) != far) far = !far, az_felt(AZ_TICK);   // from here on letting go asks what is new
   if (had && !has && far && !scroll.taken) wall_refresh();
   if (!has) far = false;
   had = has;
@@ -299,7 +299,7 @@ bool wall_step(float dt) {
   }
   if (!pinching) {
     Spring c = columns;
-    moving |= az_spring(&c, dt, .38f, .10f);
+    moving |= az_moves(&c, dt, AZ_FEEL_SHEET);
     if (c.at != columns.at) zoom_to(c.at);
     columns.speed = c.speed;
   }
@@ -310,14 +310,14 @@ bool wall_step(float dt) {
   seen = scroll.at;
   drawn_speed = toward(drawn_speed, clampf(speed, -4000, 4000), dt, 18);
   lean.to = on.wide || az_still ? 0 : -drawn_speed / 4000 * .30f;
-  moving |= az_spring(&lean, dt, .30f, .25f);
+  moving |= az_moves(&lean, dt, AZ_FEEL_LETS_GO);
   int n, down = -1, up = chosen;
   shelf(&n);
   for (int i = 0; i < n && down < 0; i++)
     if (az_pressed(H_ITEM, i)) down = i;
   if (down >= 0) pressed_at = down;
   press.to = down >= 0;
-  moving |= az_spring(&press, dt, press.to > 0 ? .16f : .34f, press.to > 0 ? 0 : .25f);
+  moving |= az_moves(&press, dt, press.to > 0 ? AZ_FEEL_PRESS : AZ_FEEL_LETS_GO);
   if (on.wide) {
     const AzHot *h = az_under();
     if (h && (h->what == H_ITEM || h->what == H_ITEM_PLAY) && fabsf(drawn_speed) < 900) up = chosen = h->n, by_key = false;

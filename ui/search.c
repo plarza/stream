@@ -8,13 +8,13 @@ static const char *filters[] = {"All", "Songs", "Lyrics", "Albums", "Artists", "
 static const StreamFilter finds[] = {STREAM_FIND_ALL, STREAM_FIND_SONGS, STREAM_FIND_LYRICS, STREAM_FIND_ALBUMS, STREAM_FIND_ARTISTS, STREAM_FIND_PLAYLISTS, STREAM_FIND_PODCASTS};
 enum { FILTERS = sizeof finds / sizeof *finds };
 
-static Spring in_;
+static AzSheet sheet;
+#define in_ sheet.in
 static char query[256];
 static StreamSearch *search;
 static StreamFilter filter;
 static Place place;
 static AzScroll list, chips = {.across = true};
-static bool pulled;
 static int keyed = -1;                                        // the row the arrow keys are on
 
 static const StreamItems *found, *shelf_items, *picked;
@@ -299,18 +299,18 @@ static void draw_line(const StreamFoundLine *l, float x, float y, float room_, f
 }
 
 // They come up from below, one a little behind the other, and go down with the finger that takes them away.
-static float below(int k) { return on.wide || (az_still && !pulled) ? 0 : (1 - clampf(in_.at, 0, 1)) * (on.h * .16f + 9 * fminf(k, 12)); }
+static float below(int k) { return on.wide || (az_still && !sheet.held) ? 0 : (1 - clampf(in_.at, 0, 1)) * (on.h * .16f + 9 * fminf(k, 12)); }
 
 static void draw_rows(float alpha) {
   float left = column_left(), w = column_width(), y0 = list_top() - list.at, h = ROW;
   int n = count(), first = n ? row_at(fmaxf(0, list.at - h)) : 0, last = n ? (int)fminf(n, row_at(on.h - y0) + 1) : 0;
   const StreamPlayer *p = stream_player(core);
-  int scene = az_scene_begin(on.w, on.h, room(1300));
+  int scene = az_scene_begin(on.w, on.h, room_of_many(1300));
   for (int i = first; i < last; i++) {
     StreamItem it = *search_item(i);
     if (it.kind == STREAM_ARTIST) continue;
     float y = y0 + row_y(i) + h / 2 + below(i - first), size = 54;
-    stand(&it, (Pose){.at = {left + 16 + size / 2 - on.w / 2 + (swipe.what == H_FOUND && swipe.n == i ? swipe.at : 0), on.h / 2 - y, 0}, .yaw = .30f}, size, 1);
+    stand(&it, (Pose){.at = {left + 16 + size / 2 - on.w / 2 + (swipe.what == H_FOUND && swipe.n == i ? swipe.at.at : 0), on.h / 2 - y, 0}, .yaw = .30f}, size, 1);
   }
   az_scene_end();
   for (int i = first; i < last; i++) {
@@ -447,7 +447,7 @@ void head_draw(float alpha) {
 
 bool search_step(float dt) {
   bool moving = false;
-  if (!pulled) moving |= az_spring(&in_, dt, .34f, 0);
+  moving |= az_sheet_step(&sheet, dt);
   if (in_.to <= 0 && in_.at < .004f && *query) {
     *query = 0;
     filter = STREAM_FIND_ALL;
@@ -457,11 +457,9 @@ bool search_step(float dt) {
   return moving;
 }
 AzScroll *search_scroll(void) { return &list; }
-void search_hand(AzPhase phase, float dy, float speed) {      // pulled down it goes
-  pulled = phase < AZ_UP;
-  in_.at = clampf(in_.at - dy / (on.h * .5f), 0, 1);
-  in_.speed = 0;
-  if (phase == AZ_UP && (in_.at < .80f || speed > 500)) search_end();
+void search_hand(const AzHand *h) {                           // pulled down it goes
+  az_sheet_hand(&sheet, h, on.h * .5f);
+  if (!in_.to) search_end();
 }
 
 void search_open(int n) {
@@ -525,9 +523,9 @@ void search_close(void) {
   stream_history_close(history_feed);
   found = shelf_items = picked = NULL;
   found_at = asked = shelf_at = history_at = 0;
-  finished = pulled = false;
+  finished = false;
   *query = 0;
-  in_ = (Spring){};
+  sheet = (AzSheet){};
   history = NULL;
   ranked_n = 0;
   search = NULL;

@@ -284,11 +284,11 @@ No tabs, sidebars or menus of sections. No text that only explains or fills a ga
 | Search | The field on top. A list with 3D covers: what's here at once, then Spotify and SoundCloud. Pulling the library down opens it |
 | You | The picture beside the search opens the settings, the engine's menu (`Shared/StageSettings.swift` has the rows) |
 | Bar | The bottom of the page, edge to edge: cover, play, next, and the playback line, which can be dragged |
-| Page | The cover flies up and its record slides out; the songs under it |
-| Player | The same, larger. Lyrics and the queue take the cover's place |
-| Away | Everything opened is a card: it comes out of what was touched, goes with the finger that pulls it down, and back into where it came from, while what is under it steps back. There are no back buttons. In settings a page pushes the one before aside: a swipe to the right goes back to it, one down closes all |
+| Page | The cover flies up, the songs under it. Its record is out of it only while it plays |
+| Player | The same, larger: the sleeve in the middle, and as it plays it makes room for its record. Lyrics and the queue take the cover's place |
+| Away | Everything opened is a card: it comes out of what was touched, goes with the finger that pulls it down, and back into where it came from, while what is under it steps back. There are no back buttons, and no handles: nothing says that it can be pulled, since all of it can. In settings a page pushes the one before aside: a swipe to the right goes back to it, one down closes all |
 | Aside | A song pulled right plays next, left is taken out of your playlist or the queue. The bar and the player's cover pull to the next song or the one before. The wall pulled down asks Spotify what is new |
-| Hold | A song, a cover or the bar: play next, queue, playlist, album, artist, download |
+| Hold | A song, a cover or the bar: play next, queue, playlist, album, artist, download. A song in the queue, or in a playlist that is being edited, comes off the list instead, to be carried to another place |
 
 **Mac**
 
@@ -305,7 +305,7 @@ No tabs, sidebars or menus of sections. No text that only explains or fills a ga
 
 Glass only where something floats over the page: the search field, the bar, menus and settings, always dark enough to read on (`az_panel`). Whatever is long and low is a capsule: the engine sees to it.
 
-Records are records: a jacket of folded card with the disc between its two sheets, which comes out of it on a page and in the player, not in the library. How the most played ones were really pressed, and photographs of their labels, are in `ui/pressings.h` and `Shared/Pressings`; the rest are black with a printed label. Artists are flat circles.
+Records are records: a jacket of folded card with the disc between its two sheets, which comes out of it on a page and in the player only while its music plays, and goes back in when that stops. They are lit, shaded and worn like photographs of real ones: the engine has how (`engine/README.md`, The light). How the most played ones were really pressed, and photographs of their labels, are in `ui/pressings.h` and `Shared/Pressings`; the rest are black with a printed label. Artists are flat circles.
 
 ## System integration
 
