@@ -9,10 +9,10 @@ rust-version = "1.100"
 publish = false
 
 [dependencies]
-aza-server = { path = ".deps/protocol/server/crates/server", features = ["relay"] }
+aza-server = { path = ".deps/std/protocol/server/crates/server", features = ["relay"] }
 
 [dev-dependencies]
-aza = { path = ".deps/protocol/crates/aza" }
+aza = { path = ".deps/std/crates/aza" }
 serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 

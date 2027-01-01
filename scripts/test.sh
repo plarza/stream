@@ -94,7 +94,7 @@ interface() {
 robot() {
   # Somebody who has all day opens all there is, at seven sizes, and a list moves as the system's do.
   if fresh $T/.robot ui tests/ui core/stream_core.h deps.lock; then
-    local e=.deps/ui/engine
+    local e=.deps/std/engine
     budget 100 "robot" $T/robot.log tests/ui/run.sh robot 160 || { rm -f $T/.robot; grep -v '^[0-9]' $T/robot.log | head -40; return 1; }
     clang -std=gnu23 -fobjc-arc -w -I$e/src $e/tests/scroll.m $e/src/*.c -framework AppKit -o $T/scroll && $T/scroll || return 1
     touch $T/.robot

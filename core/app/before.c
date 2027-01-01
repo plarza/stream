@@ -820,7 +820,7 @@ void stream_adopt_old_files(StreamCore *core) {
 static bool write_dates(AzaTx *tx, void *context) {
   const StreamTexts *ids = context;
   // Before anything made since the update.
-  for (size_t i = 0; i < ids->count; i++) aza_set(tx, "playlists", ids->items[i], "made", v_int(1700000000000 - (int64_t)i));
+  for (size_t i = 0; i < ids->count; i++) aza_set_field(tx, "playlists", ids->items[i], "made", v_int(1700000000000 - (int64_t)i));
   stream_db_set(aza_tx_db(tx), "dated", AZA_STR("1"));
   return aza_db_good(aza_tx_db(tx));
 }

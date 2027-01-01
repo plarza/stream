@@ -7,7 +7,7 @@ options:
   createIntermediateGroups: true
 packages:
   # Unpacked by deps.sh until they're published.
-  AzaUI: { path: .deps/ui }
+  AzaUI: { path: .deps/std }
   # The aza client in C, with the store and sync that the core stands on. AzaUI finds its AzaKit in it by the folder's name.
   Protocol: { path: .deps/kit/protocol }
 settings:
@@ -27,7 +27,7 @@ settings:
     SWIFT_COMPILATION_MODE: wholemodule
     # The interface: C, on aza's engine.
     SWIFT_OBJC_BRIDGING_HEADER: ui/Bridging.h
-    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/ui", "$(SRCROOT)/.deps/ui/engine/src", "$(SRCROOT)/.deps/ui/engine/hosts", "$(SRCROOT)/core", "$(SRCROOT)/.deps/protocol/c"]
+    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/ui", "$(SRCROOT)/.deps/std/engine/src", "$(SRCROOT)/.deps/std/engine/hosts", "$(SRCROOT)/core", "$(SRCROOT)/.deps/std/c"]
     GCC_C_LANGUAGE_STANDARD: gnu23
     CLANG_ENABLE_OBJC_ARC: YES
 targets:
@@ -39,7 +39,7 @@ targets:
         basedOnDependencyAnalysis: false
     postCompileScripts: &shaders
       - name: Shaders
-        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
+        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/std/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
         basedOnDependencyAnalysis: false
     platform: iOS
     scheme: {}
@@ -56,11 +56,11 @@ targets:
         excludes: ["bench/**", "tests/**", "build/**"]
       - path: ui
         includes: ["*.c"]
-      - path: .deps/ui/engine/src
+      - path: .deps/std/engine/src
         excludes: ["*.h"]
-      - path: .deps/ui/engine/hosts
+      - path: .deps/std/engine/hosts
         includes: [metal.m, view.m, pictures.m]
-      - path: .deps/ui/engine/assets/SF.ttf
+      - path: .deps/std/engine/assets/SF.ttf
         buildPhase: resources
     dependencies:
       - package: AzaUI
@@ -128,11 +128,11 @@ targets:
         excludes: ["bench/**", "tests/**", "build/**"]
       - path: ui
         includes: ["*.c"]
-      - path: .deps/ui/engine/src
+      - path: .deps/std/engine/src
         excludes: ["*.h"]
-      - path: .deps/ui/engine/hosts
+      - path: .deps/std/engine/hosts
         includes: [metal.m, view.m, pictures.m]
-      - path: .deps/ui/engine/assets/SF.ttf
+      - path: .deps/std/engine/assets/SF.ttf
         buildPhase: resources
     dependencies:
       - package: AzaUI

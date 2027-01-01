@@ -291,7 +291,7 @@ typedef struct {
 
 static bool write_field(AzaTx *tx, void *context) {
   const Field *its = context;
-  aza_set(tx, its->collection, its->id, its->field, its->value);
+  aza_set_field(tx, its->collection, its->id, its->field, its->value);
   return aza_db_good(aza_tx_db(tx));
 }
 
@@ -561,7 +561,7 @@ static bool write_name(AzaTx *tx, void *context) {
   const Edit *edit = context;
   AzaStr before = aza_one_str(aza_tx_db(tx), &edit->step->arena, "SELECT name FROM playlists WHERE id = ?1", "t", edit->id);
   edit->step->before = before.at;
-  aza_set(tx, "playlists", aza_str(edit->id), "name", v_text(edit->name));
+  aza_set_field(tx, "playlists", aza_str(edit->id), "name", v_text(edit->name));
   return aza_db_good(aza_tx_db(tx));
 }
 
@@ -656,7 +656,7 @@ static bool write_moved(AzaTx *tx, void *context) {
   edit->step->rows.count = 0;
   step_row(edit->step, aza_str(edit->key));
   edit->step->before = place.at;
-  aza_set(tx, "entries", aza_str(edit->key), "position", v_str(aza_order_between(&arena, last, after)));
+  aza_set_field(tx, "entries", aza_str(edit->key), "position", v_str(aza_order_between(&arena, last, after)));
   aza_arena_free(&arena);
   return aza_db_good(aza_tx_db(tx));
 }
@@ -694,11 +694,11 @@ static bool write_back(AzaTx *tx, void *context) {
   back->gone = !aza_one_str(aza_tx_db(tx), &scratch, "SELECT id FROM playlists WHERE id = ?1", "t", step->playlist).at;
   aza_arena_free(&scratch);
   if (back->gone) return aza_db_good(aza_tx_db(tx));  // deleted since, maybe on another device
-  if (step->what == NAMED && step->before) aza_set(tx, "playlists", aza_str(step->playlist), "name", v_text(step->before));
+  if (step->what == NAMED && step->before) aza_set_field(tx, "playlists", aza_str(step->playlist), "name", v_text(step->before));
   for (size_t i = 0; i < step->rows.count; i++) {
     AzaStr row = aza_str(step->rows.items[i].id);
     if (step->what == PUT_IN) back->count += aza_erase(tx, "entries", row);
-    else if (step->what == MOVED) back->count += step->before && aza_set(tx, "entries", row, "position", v_text(step->before));
+    else if (step->what == MOVED) back->count += step->before && aza_set_field(tx, "entries", row, "position", v_text(step->before));
     else back->count += aza_insert(tx, "entries", row, (AzaSet[]){{"position", v_str(step->rows.items[i].position)}, {"song", v_str(step->rows.items[i].song)}}, 2);
   }
   back->name = aza_one_str(aza_tx_db(tx), &back->arena, "SELECT name FROM playlists WHERE id = ?1", "t", step->playlist);

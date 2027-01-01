@@ -7,7 +7,7 @@ your devices share. `stream_core.h` is all an app sees of it, and says how it's 
 - `sound`: files to the ear. Ogg Vorbis, FLAC and MP3 are decoded here, the rest by the system; the queue, the player,
   the resampler, the ring the audio device empties.
 - `services`: Spotify's Web API and streaming servers, SoundCloud, Last.fm, LRCLIB.
-- `../.deps/protocol/c`: what every app's core stands on: text, JSON, HTTP, threads, the store, sync, the aza account.
+- `../.deps/std/c`: what every app's core stands on: text, JSON, HTTP, threads, the store, sync, the aza account.
 
 Nothing but what macOS and iOS bring: SQLite, zlib, ICU, NSURLSession, Network, AudioToolbox, Security.
 
@@ -16,7 +16,7 @@ Nothing but what macOS and iOS bring: SQLite, zlib, ICU, NSURLSession, Network, 
 The app compiles these files itself (`project.yml`), and protocol's through the package at `.deps/kit/protocol`, which is
 also AzaUI's `AzaKit`. There is nothing to run before it but `deps.sh`.
 
-By itself: `make`, with `../../protocol/c` where that checkout is, else `.deps`. `make -j4 test` runs the tests,
+By itself: `make`, with `../../std/c` where that checkout is, else `.deps`. `make -j4 test` runs the tests,
 and again with `SAN=address,undefined` and `SAN=thread`; `../scripts/test.sh core` runs each test of all three as a process
 of its own, as many at once as there is room for (`tests/run.c`). While
 several people write, each builds a part for themselves: `make run-services WHO=me PARTS=services AZA_PARTS=`.
