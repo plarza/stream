@@ -59,7 +59,7 @@ targets:
       - path: .deps/std/engine/src
         excludes: ["*.h"]
       - path: .deps/std/engine/hosts
-        includes: [metal.m, view.m, pictures.m]
+        includes: [metal.m, view.m, pictures.m, words.m, stranger.m, editor.m]
       - path: .deps/std/engine/assets/SF.ttf
         buildPhase: resources
     dependencies:
@@ -131,7 +131,7 @@ targets:
       - path: .deps/std/engine/src
         excludes: ["*.h"]
       - path: .deps/std/engine/hosts
-        includes: [metal.m, view.m, pictures.m]
+        includes: [metal.m, view.m, pictures.m, words.m, stranger.m, editor.m]
       - path: .deps/std/engine/assets/SF.ttf
         buildPhase: resources
     dependencies:

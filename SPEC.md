@@ -12,10 +12,10 @@ own audio files as one library. Built for one user and sideloaded, never shipped
 ## Architecture
 
 ```
-The interface, in C (`ui/`) on aza's engine (aza/ui, `engine/`), on a thread of its own
+The interface, in C (`ui/`) on aza's engine (aza/std, `engine/`), on a thread of its own
   │  looks at the core every frame: snapshots that never change, and generations that say when there is another
   ▼
-The core, in C (`core/`, all of it seen through `stream_core.h`), on aza's base, store, sync and account in C (aza/protocol, `c/`)
+The core, in C (`core/`, all of it seen through `stream_core.h`), on aza's base, store, sync and account in C (aza/std, `c/`)
   ├─ sound      its own decoders, ring, queue: the only path from any source to the speaker
   ├─ services   Spotify (its access points, keys and catalogue), SoundCloud, Last.fm, lyrics
   └─ app        one SQLite of everything known here, lists, pages, search, playlists, downloads, your files, sync,

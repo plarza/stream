@@ -31,7 +31,7 @@ For Spotify, make an app at developer.spotify.com with the redirect URI
 2. **Decode.** One decoder for every source fills an eleven-second ring that the audio device
    empties: on the beat from one song into the next, gapless on the frame within an album, at the quality the file has, with ReplayGain or Spotify's
    normalization. It wakes the processor a few times a second.
-3. **Show.** [`ui/`](ui/) draws both apps in C, on the engine in aza/ui: one Metal layer, and nothing
+3. **Show.** [`ui/`](ui/) draws both apps in C, on the engine in aza/std: one Metal layer, and nothing
    runs while nothing moves.
 4. **Touch.** Drag through a song and hear what is under the finger; turn its record and it sounds as it is turned. The whole
    song is listened to in some 40 milliseconds, and stands on its line and in the record's grooves.
