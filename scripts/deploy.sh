@@ -18,6 +18,6 @@ mac() {
 }
 phone() {
   made phone
-  "${UI:-../ui}/scripts/phone.sh" build/ship/Stream.xcarchive/Products/Applications/Stream.app
+  "${STD:-../std}/scripts/phone.sh" build/ship/Stream.xcarchive/Products/Applications/Stream.app
 }
 case "${1:-both}" in mac) mac ;; phone) phone ;; *) mac; phone ;; esac
