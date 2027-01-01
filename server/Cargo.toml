@@ -12,7 +12,7 @@ publish = false
 aza-server = { path = ".deps/std/protocol/server/crates/server", features = ["relay"] }
 
 [dev-dependencies]
-aza = { path = ".deps/std/crates/aza" }
+aza = { path = ".deps/std/protocol/crates/aza" }
 serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 

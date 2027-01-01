@@ -1,9 +1,8 @@
 #!/bin/sh
-# Unpacks our shared repositories, protocol and ui, at the commits in deps.lock into .deps/ (ignored): azalab-1 gets
-# only this folder. From the checkouts beside this one, or from the forge. Usage: ./deps.sh [latest]
+# Unpacks aza std at the commit in deps.lock into .deps/std (ignored): azalab-1 gets only this folder. From the checkout beside this one, or from the forge. Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
-repos=../..
+repos=${AZA_REPOS:-../..}
 if [ "${1:-}" = latest ]; then
   while read -r name _; do echo "$name $(git -C "$repos/$name" rev-parse main)"; done < deps.lock > .deps.new; mv .deps.new deps.lock
 fi
